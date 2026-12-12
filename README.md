@@ -51,7 +51,8 @@ nodeset-linker explain --node JobStateEnum examples/config.yaml
 nodeset-linker stats  out/reduced.xml
 nodeset-linker validate out/reduced.xml                          # semantic checks only
 nodeset-linker validate out/reduced.xml --schema tests/data/schema/UANodeSet.xsd
-nodeset-linker validate out/reduced.xml --best-practices        # OPC 11030 findings, never gating
+nodeset-linker validate out/reduced.xml --best-practices        # OPC 11030 findings, non-gating
+nodeset-linker validate draft.xml --fail-on-best-practices      # opt-in authoring gate
 nodeset-linker diff old.xml new.xml                              # what changed semantically
 nodeset-linker diff old.xml new.xml --json --fail-on-breaking    # CI gate
 ```
@@ -358,7 +359,9 @@ is semantic validation only and says nothing about the schema.
 mandatory self-containing declarations (§7.10), `NamespaceIndex` values written into text (§13.3),
 and extra fields on audit-event subtypes (§15). Findings are advisory or information and carry the
 rule slug the diff report uses as well, so `BP-Naming-PascalCase` names one rule in both places.
-None of them change the exit code: a best-practice violation is not a modelling error.
+None of them change the exit code by default: a best-practice violation is not a modelling error.
+For a draft-authoring CI gate, `--fail-on-best-practices` runs the same checks and exits 1 when
+any advisory or information finding is present. It does not change or rewrite the NodeSet.
 
 The written file is checked against the official schema in `tests/data/schema/UANodeSet.xsd`
 (`tests/test_schema_compliance.py`, and `tests/test_compliance.py` compares the semantics of a

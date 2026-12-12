@@ -186,7 +186,14 @@ def stats(output: Path) -> None:
     is_flag=True,
     help="Also report OPC 11030 best practices; advisory findings never fail the command.",
 )
-def validate(output: Path, schema: Path | None, best_practices: bool) -> None:
+@click.option(
+    "--fail-on-best-practices",
+    is_flag=True,
+    help="Exit with code 1 when the best-practice check finds any advisory or information item.",
+)
+def validate(
+    output: Path, schema: Path | None, best_practices: bool, fail_on_best_practices: bool
+) -> None:
     """Validate a produced NodeSet: semantics, and the XSD when ``--schema`` is given.
 
     Without ``--schema`` this is *semantic* validation only — reference targets, type
@@ -197,11 +204,13 @@ def validate(output: Path, schema: Path | None, best_practices: bool) -> None:
     dependency: references into it are accepted, references into any other namespace that
     the file does not contain are errors.
 
-    ``--best-practices`` adds the OPC 11030 lint pass on top of the semantic findings.  Its
-    findings are advisory and information only, so they are printed but never change the exit
-    code: a lint finding says *look at this*, not *this broke*.
+    ``--best-practices`` adds the OPC 11030 lint pass on top of the semantic findings. Its
+    findings are advisory and information only, so they do not change the exit code by default.
+    ``--fail-on-best-practices`` opts into a draft-authoring gate and runs the same pass even when
+    ``--best-practices`` was not separately specified.
     """
     failures = 0
+    lint_report: LintReport | None = None
     if schema is not None:
         failures += _validate_schema(output, schema)
     try:
@@ -210,10 +219,14 @@ def validate(output: Path, schema: Path | None, best_practices: bool) -> None:
         _fail(str(exc))
     report = validate_model(model, external=declared_external_namespaces(model))
     _render_validation(report)
-    if best_practices:
-        _render_lint(lint_model(model))
+    if best_practices or fail_on_best_practices:
+        lint_report = lint_model(model)
+        _render_lint(lint_report)
     if not report.ok:
         failures += len(report.errors)
+    if fail_on_best_practices and lint_report is not None and lint_report.findings:
+        click.echo("Returning exit code 1: best-practice authoring findings found.", err=True)
+        failures += len(lint_report.findings)
     if failures:
         raise SystemExit(1)
 

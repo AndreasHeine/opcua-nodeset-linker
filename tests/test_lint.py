@@ -628,3 +628,17 @@ class TestCli:
         result = CliRunner().invoke(main, ["validate", str(MACHINERY)])
         assert result.exit_code == 0
         assert "best practices" not in result.output
+
+    def test_authoring_gate_fails_only_when_opted_in(self) -> None:
+        result = CliRunner().invoke(
+            main,
+            ["validate", str(MACHINERY), "--fail-on-best-practices"],
+        )
+        assert result.exit_code == 1
+        assert "best practices" in result.output
+        assert "authoring findings" in result.output
+
+    def test_best_practice_findings_remain_non_gating_by_default(self) -> None:
+        result = CliRunner().invoke(main, ["validate", str(MACHINERY), "--best-practices"])
+        assert result.exit_code == 0
+        assert "best practices" in result.output
