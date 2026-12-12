@@ -359,12 +359,13 @@ is semantic validation only and says nothing about the schema.
 mandatory self-containing declarations (§7.10), `NamespaceIndex` values written into text (§13.3),
 and extra fields on audit-event subtypes (§15). Findings are advisory or information and carry the
 rule slug the diff report uses as well, so `BP-Naming-PascalCase` names one rule in both places.
-The pass also reports a supplemental advisory when a custom structured datatype has no
-`HasEncoding` reference; this is a review heuristic, not an OPC 11030 clause-level conformance
-claim. None of these findings change the exit code by default: a best-practice violation is not a
-modelling error. For a draft-authoring CI gate, `--fail-on-best-practices` runs the same checks and
-exits 1 when any advisory or information finding is present. It does not change or rewrite the
-NodeSet.
+The pass also reports supplemental review findings when a custom structured datatype has no
+`HasEncoding` reference or a model-table entry has no `ModelVersion`. These are advisory/information
+heuristics, not OPC 11030 clause-level conformance claims; version applicability still requires
+review against the target specification. None of these findings change the exit code by default: a
+best-practice violation is not a modelling error. For a draft-authoring CI gate,
+`--fail-on-best-practices` runs the same checks and exits 1 when any advisory or information finding
+is present. It does not change or rewrite the NodeSet.
 
 The written file is checked against the official schema in `tests/data/schema/UANodeSet.xsd`
 (`tests/test_schema_compliance.py`, and `tests/test_compliance.py` compares the semantics of a

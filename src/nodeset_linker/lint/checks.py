@@ -678,6 +678,22 @@ def _namespace_uri_findings(model: SemanticModel) -> list[LintFinding]:
     return found
 
 
+def _model_version_findings(model: SemanticModel) -> list[LintFinding]:
+    """Ask authors to review missing ModelVersion without asserting version applicability."""
+    found: list[LintFinding] = []
+    for uri, info in sorted(model.models.items()):
+        if uri == UA_NAMESPACE_URI or info.model_version:
+            continue
+        found.append(
+            finding(
+                _rule("MODEL_VERSION_NOT_DECLARED"),
+                f"Model {uri} does not declare ModelVersion; review whether the target "
+                "NodeSet and OPC UA specification version require it",
+            )
+        )
+    return found
+
+
 def _datatype_encoding_findings(model: SemanticModel) -> list[LintFinding]:
     """Flag custom structured types that declare no encoding relationship to review."""
     found: list[LintFinding] = []
@@ -716,6 +732,7 @@ def run(model: SemanticModel) -> list[LintFinding]:
         _audit_event_findings,
         _document_findings,
         _namespace_uri_findings,
+        _model_version_findings,
         _datatype_encoding_findings,
     )
     for check in checks:
