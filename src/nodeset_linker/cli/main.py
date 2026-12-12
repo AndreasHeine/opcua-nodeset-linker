@@ -432,8 +432,8 @@ def diff(
     result = diff_models(
         old_model,
         new_model,
-        old_source=str(old),
-        new_source=str(new),
+        old_source=old.as_posix(),
+        new_source=new.as_posix(),
         reduced_export=reduced_export,
     )
     result.impact_limit = impact_limit

@@ -637,7 +637,10 @@ class TestCli:
         new = write(tmp_path, "new.xml", BASE.replace("</UANodeSet>", ADDED_TYPE + "</UANodeSet>"))
         result = CliRunner().invoke(main, ["diff", str(old), str(new), "--json"])
         assert result.exit_code == 0, result.output
-        assert json.loads(result.output)["added_nodes"][0]["label"] == "MachineHealthType"
+        payload = json.loads(result.output)
+        assert payload["old"] == old.as_posix()
+        assert payload["new"] == new.as_posix()
+        assert payload["added_nodes"][0]["label"] == "MachineHealthType"
 
     def test_diff_no_change(self, tmp_path) -> None:
         old = write(tmp_path, "old.xml", BASE)

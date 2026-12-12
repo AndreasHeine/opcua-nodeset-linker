@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
-  "old": "examples\\demo4\\original.xml",
-  "new": "examples\\demo4\\modified.xml",
+  "old": "examples/demo4/original.xml",
+  "new": "examples/demo4/modified.xml",
   "paper": "OPC 11030 v1.03.03 \u2014 Best Practices for Companion Models",
   "summary": {
     "old_nodes": 1110,

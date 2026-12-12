@@ -36,8 +36,8 @@ def generate_demo_reports(
                     cli,
                     [
                         "diff",
-                        str(source / "original.xml"),
-                        str(source / "modified.xml"),
+                        (source / "original.xml").as_posix(),
+                        (source / "modified.xml").as_posix(),
                         "--impact",
                         f"--{report_format}",
                         "--output",
