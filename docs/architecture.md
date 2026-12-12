@@ -78,9 +78,9 @@ objects and returns domain objects.
 | `exporter/` | Writes the retained subset as a self-contained `UANodeSet`; assigns namespace indexes and the `ServerUris` table here and nowhere else, re-indexes qualified browse names from the URI of the name, writes the `DataTypeField` attributes it kept, and runs the validator again when `export(validate=True)` is called directly. | Yes (write) |
 | `reports/` | Statistics, dependency report, namespace report, validation text. | No |
 | `explain/` | Answers "why is this node retained" with the concrete dependency path. | No |
-| `diff/` | Compares two `SemanticModel`s by URI identity — namespace, identifier and server qualification: added/removed/modified/renumbered nodes, reference, definition and modelling-rule changes, namespace totals, breaking classification, merge conflicts a tolerant merge carried through, impact through the dependency graph, and console/markdown/HTML/JSON rendering (HTML folds node sections into one collapsible block per namespace). XML is never compared. | No |
+| `diff/` | Compares two `SemanticModel`s by URI identity — namespace, identifier and server qualification: `identity.py` owns stable identity text and `index.py` builds the identity-keyed lookup and hierarchy indexes; the engine compares added/removed/modified/renumbered nodes, references, definitions and modelling rules, then reports namespace totals, rule verdicts, impact, and console/markdown/HTML/JSON rendering. XML is never compared. | No |
 | `config/` | Pydantic-validated YAML configuration; custom rule translation. | File IO only |
-| `cli/` | Click commands `analyze`, `link`, `explain`, `stats`, `validate`, `diff`; rich rendering. `diff` reads a NodeSet file or a split-export bundle as each side and scopes a report with `--namespace`, `--exclude-namespace` and `--node-class`. | No |
+| `cli/` | Click commands `analyze`, `link`, `explain`, `stats`, `validate`, `diff`; rich rendering. `stats`, `validate` and `diff` read a NodeSet file or split-export bundle; `diff` scopes a report with `--namespace`, `--exclude-namespace` and `--node-class`. | No |
 | `pipeline.py` | The single ordered composition of all layers. | No |
 
 ### Split export
