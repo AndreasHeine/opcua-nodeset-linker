@@ -121,7 +121,9 @@ class TestCli:
         )
 
         result = CliRunner().invoke(
-            main, ["validate", str(bundle), "--schema", str(NODESET_SCHEMA)]
+            main,
+            ["validate", str(bundle), "--schema", str(NODESET_SCHEMA)],
+            env={"COLUMNS": "1000"},
         )
 
         assert result.exit_code == 1, result.output
