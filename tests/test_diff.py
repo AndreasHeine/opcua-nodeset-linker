@@ -625,6 +625,50 @@ class TestCli:
         assert result.exit_code == 0
         assert "No semantic differences found." in result.output
 
+    def test_validate_flag_rejects_invalid_diff_input_before_comparison(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        invalid = BASE.replace(
+            "</References>",
+            '<Reference ReferenceType="HasComponent">ns=1;i=99999</Reference></References>',
+            1,
+        )
+        new = write(tmp_path, "new.xml", invalid)
+
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--validate"])
+
+        assert result.exit_code == 1, result.output
+        assert "REF_TARGET_MISSING" in result.output
+        assert "new input failed semantic validation" in result.output
+        assert "No semantic differences found." not in result.output
+
+    def test_validate_flag_rejects_invalid_old_input(self, tmp_path) -> None:
+        invalid = BASE.replace(
+            "</References>",
+            '<Reference ReferenceType="HasComponent">ns=1;i=99999</Reference></References>',
+            1,
+        )
+        old = write(tmp_path, "old.xml", invalid)
+        new = write(tmp_path, "new.xml", BASE)
+
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--validate"])
+
+        assert result.exit_code == 1, result.output
+        assert "old input failed semantic validation" in result.output
+        assert "REF_TARGET_MISSING" in result.output
+
+    def test_diff_validation_remains_opt_in(self, tmp_path) -> None:
+        invalid = BASE.replace(
+            "</References>",
+            '<Reference ReferenceType="HasComponent">ns=1;i=99999</Reference></References>',
+            1,
+        )
+        old = write(tmp_path, "old.xml", invalid)
+        new = write(tmp_path, "new.xml", invalid)
+
+        result = CliRunner().invoke(main, ["diff", str(old), str(new)])
+
+        assert result.exit_code == 0, result.output
+        assert "No semantic differences found." in result.output
     def test_fail_on_breaking_exits_1(self, tmp_path) -> None:
         old = write(tmp_path, "old.xml", BASE)
         new = write(

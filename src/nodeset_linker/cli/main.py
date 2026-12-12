@@ -308,6 +308,12 @@ def validate(
     "were externalized (§11.2), not removed (§3.2.16), so they are information.",
 )
 @click.option(
+    "--validate",
+    "validate_inputs",
+    is_flag=True,
+    help="Run semantic validation on both complete inputs before comparing them.",
+)
+@click.option(
     "--namespace",
     "include_namespaces",
     multiple=True,
@@ -353,6 +359,7 @@ def diff(
     show_release: bool,
     baseline: Path | None,
     reduced_export: bool,
+    validate_inputs: bool,
     include_namespaces: tuple[str, ...],
     exclude_namespaces: tuple[str, ...],
     node_classes: tuple[str, ...],
@@ -370,6 +377,10 @@ def diff(
     Each side may be one NodeSet file *or a split-export bundle* — a directory holding
     ``manifest.json`` (or that manifest itself): its namespace files are merged into one
     model, so a namespace-split release compares as the model it replaced.
+
+    ``--validate`` validates each complete input semantically before any namespace or node-class
+    scoping. It is opt-in so existing diff workflows retain their current behavior. It does not
+    perform XSD validation.
 
     ``--namespace``, ``--exclude-namespace`` and ``--node-class`` scope the comparison. They
     filter *both* models, so a namespace or node class left out is simply not reported, and
@@ -398,6 +409,14 @@ def diff(
             _fail(f"no nodeset file at {path}")
     old_model = _load_model(_bundle_files(old, "old"), "old")
     new_model = _load_model(_bundle_files(new, "new"), "new")
+    if validate_inputs:
+        for label, model in (("old", old_model), ("new", new_model)):
+            validation = validate_model(
+                model, external=declared_external_namespaces(model)
+            )
+            _render_validation(validation)
+            if not validation.ok:
+                _fail(f"{label} input failed semantic validation")
     _validate_namespace_filters([old_model, new_model], include_namespaces, exclude_namespaces)
     old_model = _scoped(old_model, include_namespaces, exclude_namespaces, node_classes)
     new_model = _scoped(new_model, include_namespaces, exclude_namespaces, node_classes)

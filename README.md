@@ -54,6 +54,7 @@ nodeset-linker validate out/reduced.xml --schema tests/data/schema/UANodeSet.xsd
 nodeset-linker validate out/reduced.xml --best-practices        # OPC 11030 findings, non-gating
 nodeset-linker validate draft.xml --fail-on-best-practices      # opt-in authoring gate
 nodeset-linker diff old.xml new.xml                              # what changed semantically
+nodeset-linker diff old.xml new.xml --validate --fail-on-breaking # validate inputs + CI gate
 nodeset-linker diff old.xml new.xml --json --fail-on-breaking    # CI gate
 ```
 
@@ -387,6 +388,7 @@ nodeset-linker diff old.xml new.xml --context consumer.xml  # count consumers ou
 nodeset-linker diff old.xml new.xml --breaking         # only what a consumer could break on
 nodeset-linker diff old.xml new.xml --no-advisory      # drop advisory findings from the report
 nodeset-linker diff old.xml new.xml --reduced-export   # the new file is a Linker export
+nodeset-linker diff old.xml new.xml --validate         # semantically validate both inputs first
 nodeset-linker diff old.xml new-dir/                   # a split-export bundle is one model
 nodeset-linker diff old.xml new.xml --namespace Machinery      # report one namespace only
 nodeset-linker diff old.xml new.xml --exclude-namespace UA     # drop a namespace from both sides

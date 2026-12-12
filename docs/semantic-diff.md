@@ -221,7 +221,7 @@ nodeset-linker diff old.xml new.xml [--json | --markdown | --html] [--impact]
                     [--impact-limit N] [--context FILE ...]
                     [--breaking] [--advisory/--no-advisory]
                     [--namespace URI_OR_ALIAS ...] [--exclude-namespace URI_OR_ALIAS ...]
-                    [--node-class CLASS ...]
+                    [--node-class CLASS ...] [--validate]
                     [--fail-on-breaking] [--fail-on-advisory] [--waive RULE_ID ...]
                     [--waiver-file FILE] [--accept-breaking]
                     [--release-verdict] [--baseline DIR|manifest.json] [-o FILE]
@@ -230,6 +230,8 @@ nodeset-linker diff old.xml new.xml [--json | --markdown | --html] [--impact]
 * exactly **two inputs**; each is a NodeSet file, or a split-export **bundle** — a directory
   holding `manifest.json`, or that manifest itself — whose namespace files are merged into one
   `SemanticModel` (`_bundle_files` + `load_nodesets(..., tolerate_duplicates=True)`);
+* `--validate` validates both complete semantic models before report scoping; it is opt-in and does
+  not perform XSD validation. Invalid inputs fail before a semantic diff is rendered;
 * an inconsistent re-declaration inside one side does not abort the run: the first declaration is
   kept and the diff reports an advisory `BP-Merge-Conflict` naming both documents (§3.2.17);
 * impact is computed whenever `--impact`, `--breaking`, `--fail-on-breaking` or `--context` is
