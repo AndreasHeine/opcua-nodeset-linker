@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from importlib.resources import files
 from pathlib import Path
 
+import jsonschema
 import pytest
 from click.testing import CliRunner
 from tests.conftest import MACHINERY
@@ -165,3 +167,21 @@ def test_impact_keys_are_additive(tmp_path: Path, rich_pair: tuple[str, str]) ->
     assert frozenset(document) >= TOP_LEVEL
     for entry in [*document["added_nodes"], *document["removed_nodes"], *document["modified_nodes"]]:
         assert {"impacted_nodes", "impacted_labels", "impact_count"} <= frozenset(entry)
+
+
+def test_diff_payload_validates_against_published_schema(
+    tmp_path: Path, rich_pair: tuple[str, str]
+) -> None:
+    old, new = rich_pair
+    document = payload(tmp_path, old, new, "--impact", "--release-verdict")
+    schema = json.loads(
+        files("nodeset_linker")
+        .joinpath("data", "diff-report.schema.json")
+        .read_text(encoding="utf-8")
+    )
+
+    jsonschema.validate(document, schema)
+
+    document["schema_version"] = "99.0"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(document, schema)

@@ -39,6 +39,7 @@ dev = [
     "ruff>=0.6",
     "types-PyYAML",
     "types-networkx",
+    "jsonschema>=4.22",
 ]
 
 [project.scripts]
@@ -46,7 +47,10 @@ nodeset-linker = "nodeset_linker.cli.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nodeset_linker"]
-include = ["src/nodeset_linker/data/UANodeSet.xsd"]
+include = [
+    "src/nodeset_linker/data/UANodeSet.xsd",
+    "src/nodeset_linker/data/*.schema.json",
+]
 
 [tool.ruff]
 line-length = 100

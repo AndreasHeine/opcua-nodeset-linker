@@ -533,7 +533,10 @@ applied, how many nodes depend on it:
 
 Keys are only ever added, never dropped or renamed, and `"schema_version"` says which shape a
 consumer is reading. A split-export bundle's `manifest.json` carries its own `"schema_version"`
-for the same reason. A waived finding gains `"waived": true` and
+for the same reason. The published schemas are included in the package:
+[diff report](src/nodeset_linker/data/diff-report.schema.json) and
+[split manifest](src/nodeset_linker/data/split-manifest.schema.json). They validate the stable core
+and allow unknown keys for additive evolution. A waived finding gains `"waived": true` and
 `"waived_by"`; a run that used waiver flags adds the top-level `"waivers"` block
 (`accepted_breaking`, `waived_changes`, `ignored`). Without waiver flags nothing extra appears.
 

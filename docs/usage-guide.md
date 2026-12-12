@@ -169,7 +169,9 @@ The manifest has this shape:
 ```
 
 `schema_version` versions this shape: keys are added over time, never renamed or dropped, so a
-reader ignores keys it does not know. A namespace entry also carries the release metadata the
+reader ignores keys it does not know. The split manifest schema is shipped at
+[`src/nodeset_linker/data/split-manifest.schema.json`](../src/nodeset_linker/data/split-manifest.schema.json).
+A namespace entry also carries the release metadata the
 namespace declared — `alias`, `version`, `publication_date`, `model_version`, `xml_schema_uri` —
 which is what `diff --release-verdict --baseline <bundle>` reads back to tell whether a URI was
 already published (§11.1, §11.3). The same bundle is a `diff` input: `diff old.xml out/split/`
