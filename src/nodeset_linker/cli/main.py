@@ -686,7 +686,7 @@ def _validate_schema(output: Path, schema: Path) -> int:
         return 0
     console.print(f"[red]schema errors in {output}[/]")
     for error in xsd.error_log:
-        console.print(f"  [red]line {error.line_number}: {error.message}[/]")
+        console.print(f"  [red]line {error.line}: {error.message}[/]")
     return 1
 
 
