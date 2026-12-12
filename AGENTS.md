@@ -86,8 +86,8 @@ and exposes `nodeset-linker = nodeset_linker.cli.main:main`.
   enum (`None` selects rule-less nodes; `NO_RULE`'s *value* is `None` and enum members are truthy, so
   detect the member, never the value). Configs reject unknown keys (`extra="forbid"`), and rule errors
   name the YAML spellings a user types, not the dataclass fields.
-- `validate` and `stats` take **one file**; only `diff` accepts a split-export bundle directory
-  (`manifest.json`).
+- `validate`, `stats`, and `diff` accept a split-export bundle directory or its `manifest.json`;
+  validation loads namespace files as one semantic model and schema-checks every file individually.
 - Severity buckets are BREAKING / ADVISORY / INFO; advisory findings are review hints and must not
   become breaking. Waivers mark findings without deleting them — the report keeps severity, rule id and
   a `[waived]` marker; breaking findings are not waivable.

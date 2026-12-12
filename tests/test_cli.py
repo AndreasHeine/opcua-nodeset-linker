@@ -72,6 +72,98 @@ class TestCli:
         assert result.exit_code == 0, result.output
         assert '"nodes"' in result.output
 
+    def test_validate_and_stats_accept_a_split_bundle(self, tmp_path) -> None:
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+        (bundle / "machinery.xml").write_text(
+            (DATA / "machinery.xml").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (bundle / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "export_mode": "split",
+                    "namespaces": [
+                        {"uri": "http://opcfoundation.org/UA/Machinery/", "output_file": "machinery.xml"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        validation = CliRunner().invoke(main, ["validate", str(bundle)])
+        statistics = CliRunner().invoke(main, ["stats", str(bundle / "manifest.json")])
+
+        assert validation.exit_code == 0, validation.output
+        assert "validation passed" in validation.output
+        assert statistics.exit_code == 0, statistics.output
+        assert '"nodes"' in statistics.output
+
+    def test_bundle_schema_validation_checks_every_namespace_file(self, tmp_path) -> None:
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+        source = (DATA / "machinery.xml").read_text(encoding="utf-8")
+        (bundle / "valid.xml").write_text(source, encoding="utf-8")
+        (bundle / "invalid.xml").write_text(
+            source.replace("<UANodeSet", '<UANodeSet Bogus="1"', 1), encoding="utf-8"
+        )
+        (bundle / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "export_mode": "split",
+                    "namespaces": [
+                        {"uri": "valid", "output_file": "valid.xml"},
+                        {"uri": "invalid", "output_file": "invalid.xml"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        result = CliRunner().invoke(
+            main,
+            ["validate", str(bundle), "--schema", str(NODESET_SCHEMA)],
+            env={"COLUMNS": "1000"},
+        )
+
+        assert result.exit_code == 1, result.output
+        assert "schema validation passed" in result.output
+        assert "schema errors in" in result.output
+        assert "invalid.xml" in result.output
+
+    def test_bundle_reports_invalid_utf8_manifest_without_traceback(self, tmp_path) -> None:
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+        (bundle / "manifest.json").write_bytes(bytes((255,)))
+
+        result = CliRunner().invoke(main, ["validate", str(bundle)])
+
+        assert result.exit_code == 1
+        assert "cannot read bundle manifest" in result.output
+        assert "Traceback" not in result.output
+
+    def test_bundle_rejects_unknown_manifest_schema_version(self, tmp_path) -> None:
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+        (bundle / "machinery.xml").write_text(
+            (DATA / "machinery.xml").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (bundle / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "99.0",
+                    "export_mode": "split",
+                    "namespaces": [{"uri": "x", "output_file": "machinery.xml"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        result = CliRunner().invoke(main, ["validate", str(bundle)])
+
+        assert result.exit_code == 1, result.output
+        assert "unsupported bundle manifest schema_version" in result.output
+
     def test_validate_passes(self, tmp_path) -> None:
         CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
         result = CliRunner().invoke(main, ["validate", str(tmp_path / "reduced.xml")])
@@ -175,6 +267,14 @@ class TestCli:
         broken.write_text("<UANodeSet", encoding="utf-8")  # truncated document
         for command in ("stats", "validate"):
             result = CliRunner().invoke(main, [command, str(broken)])
+            assert result.exit_code == 1, result.output
+            assert "error:" in result.output
+            assert "Traceback" not in result.output
+
+    def test_missing_input_files_fail_without_tracebacks(self, tmp_path) -> None:
+        missing = tmp_path / "missing.xml"
+        for command in ("stats", "validate"):
+            result = CliRunner().invoke(main, [command, str(missing)])
             assert result.exit_code == 1, result.output
             assert "error:" in result.output
             assert "Traceback" not in result.output

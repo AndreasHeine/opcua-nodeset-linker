@@ -157,11 +157,11 @@ dependent nodes rather than the sum of the per-finding counts. The
 
 ## 3. Generate analysis reports and test the CI gate
 
-The generated [Markdown report](diff.md) and [JSON report](diff.json) are included:
+The generated [Markdown report](diff.md) and [JSON report](diff.json) are included. From the
+repository root, regenerate both demo3 and demo4 reports with:
 
 ```powershell
-nodeset-linker diff examples\demo4\original.xml examples\demo4\modified.xml --impact --markdown --output examples\demo4\diff.md
-nodeset-linker diff examples\demo4\original.xml examples\demo4\modified.xml --impact --json --output examples\demo4\diff.json
+.venv\Scripts\python.exe scripts\regenerate_demo_reports.py
 nodeset-linker diff examples\demo4\original.xml examples\demo4\modified.xml --impact --fail-on-breaking
 $LASTEXITCODE
 ```

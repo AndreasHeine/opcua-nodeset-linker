@@ -16,9 +16,17 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from typing import Self
+from dataclasses import dataclass, replace
 
+from nodeset_linker.diff.identity import (
+    Identity,
+    _identity_node,
+    _identity_parts,
+    _identity_text,
+    _reference_name,
+    identity,
+)
+from nodeset_linker.diff.index import ModelIndex
 from nodeset_linker.diff.model import (
     BreakingChange,
     Change,
@@ -35,7 +43,6 @@ from nodeset_linker.models.dependency import MandatoryLevel
 from nodeset_linker.models.identifiers import (
     UA_NAMESPACE_URI,
     ExpandedNodeId,
-    NodeId,
     QualifiedName,
 )
 from nodeset_linker.models.namespace import ModelInfo, Namespace, alias_from_uri
@@ -54,14 +61,9 @@ from nodeset_linker.models.node import (
     mandatory_level_of,
 )
 from nodeset_linker.models.node_class import ModellingRule, NodeClass, NodeRole
-from nodeset_linker.models.standard import STANDARD_DATA_TYPE_NAMES
 from nodeset_linker.models.version import canonical, is_semantic, versions_equal
 from nodeset_linker.repository.model import MergeConflict, SemanticModel
 from nodeset_linker.validator.semantic import ExternalSet, declared_external_namespaces
-
-#: Diff identity: namespace URI, local identifier, and the server the identifier is qualified
-#: against.  An index is a document property; a server URI is part of the node's identity.
-Identity = tuple[str, NodeId, str | None]
 
 #: Removing one of these references breaks a contract instead of only navigation.
 HARD_REFERENCES = frozenset(
@@ -155,98 +157,6 @@ class NamespaceTotals:
     nodes: int = 0
     references: int = 0
     datatypes: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class ModelIndex:
-    """A model plus the identity-keyed node lookup the diff needs.
-
-    Identity is `(namespaceUri, identifier, serverUri)` — the same triple an
-    ``ExpandedNodeId`` compares on.  ``ServerUri`` is part of it on purpose: an identifier
-    qualified against another server names a different node than the same identifier in this
-    server's own address space, and leaving it out would make a re-qualification invisible and
-    let server-qualified twins overwrite each other in the index.
-    """
-
-    model: SemanticModel
-    nodes: dict[Identity, UANode]
-    #: Supertypes per node and subtype children per type, read from the HasSubtype edges.
-    #: The hierarchy rules need these (§3.2.9, §3.2.10, §3.2.15).
-    supertypes: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    subtypes: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    #: Argument variables per method, keyed by the method's identity text.  Built once
-    #: so method-signature changes do not rescan the whole model per method.
-    arguments: dict[str, list[ExpandedNodeId]] = field(default_factory=dict)
-
-    @classmethod
-    def of(cls, model: SemanticModel) -> Self:
-        nodes = {identity(n.node_id): n for n in model.iter_nodes()}
-        parents: dict[str, tuple[str, ...]] = {}
-        children: dict[str, list[str]] = {}
-        arguments: dict[str, list[ExpandedNodeId]] = {}
-        for node in nodes.values():
-            own = _identity_text(node.node_id)
-            for reference in node.references:
-                if _reference_name(reference) != "HasSubtype":
-                    continue
-                target = _identity_text(reference.target)
-                parent, child = (own, target) if reference.is_forward else (target, own)
-                parents[child] = tuple(sorted({*parents.get(child, ()), parent}))
-                children.setdefault(parent, []).append(child)
-            if isinstance(node, UAVariable):
-                # An argument hangs on its method by ParentNodeId or an inverse HasProperty;
-                # record it under the method instead of scanning for it later.
-                method_ids: list[ExpandedNodeId] = [
-                    *([node.parent_node_id] if node.parent_node_id is not None else []),
-                    *(
-                        ref.target
-                        for ref in node.references
-                        if _reference_name(ref) == "HasProperty" and not ref.is_forward
-                    ),
-                ]
-                for method_id in method_ids:
-                    arguments.setdefault(_identity_text(method_id), []).append(node.node_id)
-        return cls(
-            model=model,
-            nodes=nodes,
-            supertypes=parents,
-            subtypes={key: tuple(sorted(values)) for key, values in children.items()},
-            arguments=arguments,
-        )
-
-    def node(self, node_id: ExpandedNodeId) -> UANode | None:
-        return self.nodes.get(identity(node_id))
-
-    def label(self, node_id: ExpandedNodeId) -> str:
-        """Name plus stable identifier, with offline standard datatype fallbacks."""
-        node = self.node(node_id)
-        identifier = (
-            node_id.identifier.as_xml()
-            if node_id.namespace == UA_NAMESPACE_URI and node_id.server_uri is None
-            else node_id.as_xml()
-        )
-        name: str | None = None
-        if node is not None:
-            name = node.browse_name.name or node.display_name
-        if not name and node_id.namespace == UA_NAMESPACE_URI and node_id.server_uri is None:
-            name = STANDARD_DATA_TYPE_NAMES.get(identifier)
-        return f"{name} ({identifier})" if name and name != identifier else identifier
-
-    def alias(self, uri: str) -> str:
-        namespace = self.model.namespaces.get(uri)
-        if namespace and namespace.alias:
-            return namespace.alias
-        return alias_from_uri(uri) or uri
-
-
-def identity(node_id: ExpandedNodeId) -> Identity:
-    """URI identity of a node — namespace, identifier, and server qualification.
-
-    The OPC UA identity of a node is its `NodeId` within a namespace, plus the `ServerUri` when
-    the identifier points into another server's address space (OPC 10000-6). A node re-qualified
-    against another server is therefore a different node, not the same one spelled differently.
-    """
-    return (node_id.namespace, node_id.identifier, node_id.server_uri)
 
 
 def diff_models(
@@ -2006,11 +1916,6 @@ def _deprecation_target_name(index: ModelIndex, target: str) -> str | None:
     return node.browse_name.name if DEPRECATION_OBJECT_NAME.search(node.browse_name.name) else None
 
 
-def _reference_name(ref: Reference) -> str:
-    """The name of a reference's type, as the document spelled it."""
-    return ref.type_name or (str(ref.reference_type) if ref.reference_type is not None else "")
-
-
 def _reference_key(ref: Reference) -> tuple[str, str, bool]:
     """Identity key of a reference: reference type identity, target identity, direction.
 
@@ -2052,41 +1957,6 @@ def _same_target(
     if old_value is None or new_value is None:
         return False
     return _resolve(_identity_text(old_value), moved) == _resolve(_identity_text(new_value), moved)
-
-
-#: Separator of the internal identity text.  An XML attribute value cannot carry a control
-#: character (a document containing one is not well-formed), so it can never appear in a
-#: NamespaceUri, a NodeId or a ServerUri.  ``|`` can: ``s=…`` identifiers may legally contain
-#: it, and splitting on it would read back a different identifier — with an ``svu=`` part
-#: present, even the identifier itself was corrupted.
-_IDENTITY_SEPARATOR = "\x1f"
-
-
-def _identity_text(node_id: ExpandedNodeId) -> str:
-    """Identity as text: `namespace␟identifier␟server`, the third part empty when unqualified.
-
-    The server part belongs here for the same reason it belongs to :func:`identity`: a
-    server-qualified identifier is a different node, and a text without it would merge the two.
-    This text is a key inside the engine only — a report spells identifiers with
-    :meth:`ExpandedNodeId.as_xml`, never with this encoding.
-    """
-    return _IDENTITY_SEPARATOR.join(
-        (node_id.namespace, node_id.identifier.as_xml(), node_id.server_uri or "")
-    )
-
-
-def _identity_parts(identity_text: str) -> tuple[str, str, str | None]:
-    """The namespace, identifier and server an identity text encodes."""
-    namespace, local, server = identity_text.split(_IDENTITY_SEPARATOR)
-    return namespace, local, server or None
-
-
-def _identity_node(identity_text: str) -> ExpandedNodeId:
-    """The identifier an identity text describes."""
-    namespace, local, server = _identity_parts(identity_text)
-    return ExpandedNodeId(
-        identifier=NodeId.parse(local), namespace_uri=namespace, server_uri=server
-    )
 
 
 def _lookup(index: ModelIndex, identity_text: str) -> UANode | None:

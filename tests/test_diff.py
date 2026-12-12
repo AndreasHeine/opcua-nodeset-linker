@@ -39,6 +39,7 @@ from nodeset_linker.diff import (
     total_impact,
 )
 from nodeset_linker.diff.model import NamespaceChange, SemanticDiff
+from nodeset_linker.graph.engine import SemanticGraph
 from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId, QualifiedName
 from nodeset_linker.models.node import (
     Definition,
@@ -480,6 +481,26 @@ class TestImpact:
         apply_impact(diff, old_model, new_model)
         assert "Total Impact" in console_text(diff, impact=True)
 
+    def test_incoming_edges_are_cached_across_repeated_impact_walks(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        old_model, new_model, diff = diff_texts(
+            tmp_path, BASE, remove_node(BASE, "ns=1;i=2100")
+        )
+        calls: dict[tuple[int, ExpandedNodeId], int] = {}
+        original = SemanticGraph.in_edges
+
+        def counted(graph, node_id):
+            key = (id(graph), node_id)
+            calls[key] = calls.get(key, 0) + 1
+            return original(graph, node_id)
+
+        monkeypatch.setattr(SemanticGraph, "in_edges", counted)
+        apply_impact(diff, old_model, new_model)
+
+        assert calls
+        assert max(calls.values()) == 1
+
 
 class TestOutputFormats:
     def test_json_shape(self, tmp_path) -> None:
@@ -616,7 +637,10 @@ class TestCli:
         new = write(tmp_path, "new.xml", BASE.replace("</UANodeSet>", ADDED_TYPE + "</UANodeSet>"))
         result = CliRunner().invoke(main, ["diff", str(old), str(new), "--json"])
         assert result.exit_code == 0, result.output
-        assert json.loads(result.output)["added_nodes"][0]["label"] == "MachineHealthType"
+        payload = json.loads(result.output)
+        assert payload["old"] == old.as_posix()
+        assert payload["new"] == new.as_posix()
+        assert payload["added_nodes"][0]["label"] == "MachineHealthType"
 
     def test_diff_no_change(self, tmp_path) -> None:
         old = write(tmp_path, "old.xml", BASE)
@@ -625,6 +649,50 @@ class TestCli:
         assert result.exit_code == 0
         assert "No semantic differences found." in result.output
 
+    def test_validate_flag_rejects_invalid_diff_input_before_comparison(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        invalid = BASE.replace(
+            "</References>",
+            '<Reference ReferenceType="HasComponent">ns=1;i=99999</Reference></References>',
+            1,
+        )
+        new = write(tmp_path, "new.xml", invalid)
+
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--validate"])
+
+        assert result.exit_code == 1, result.output
+        assert "REF_TARGET_MISSING" in result.output
+        assert "new input failed semantic validation" in result.output
+        assert "No semantic differences found." not in result.output
+
+    def test_validate_flag_rejects_invalid_old_input(self, tmp_path) -> None:
+        invalid = BASE.replace(
+            "</References>",
+            '<Reference ReferenceType="HasComponent">ns=1;i=99999</Reference></References>',
+            1,
+        )
+        old = write(tmp_path, "old.xml", invalid)
+        new = write(tmp_path, "new.xml", BASE)
+
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--validate"])
+
+        assert result.exit_code == 1, result.output
+        assert "old input failed semantic validation" in result.output
+        assert "REF_TARGET_MISSING" in result.output
+
+    def test_diff_validation_remains_opt_in(self, tmp_path) -> None:
+        invalid = BASE.replace(
+            "</References>",
+            '<Reference ReferenceType="HasComponent">ns=1;i=99999</Reference></References>',
+            1,
+        )
+        old = write(tmp_path, "old.xml", invalid)
+        new = write(tmp_path, "new.xml", invalid)
+
+        result = CliRunner().invoke(main, ["diff", str(old), str(new)])
+
+        assert result.exit_code == 0, result.output
+        assert "No semantic differences found." in result.output
     def test_fail_on_breaking_exits_1(self, tmp_path) -> None:
         old = write(tmp_path, "old.xml", BASE)
         new = write(

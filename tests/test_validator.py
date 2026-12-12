@@ -14,6 +14,7 @@ from tests.conftest import (
 )
 
 from nodeset_linker.models.identifiers import ExpandedNodeId, QualifiedName
+from nodeset_linker.models.namespace import ModelInfo
 from nodeset_linker.models.node import Reference, UADataType, UANode
 from nodeset_linker.models.node_class import NodeClass, NodeRole
 from nodeset_linker.repository.model import build_model
@@ -119,6 +120,28 @@ class TestValidation:
         not_encoding = make_object("Blob", 2010)
         report = validate_model(build_model([structure, not_encoding]))
         assert any(f.code == "ENCODING_CLASS_MISMATCH" for f in report.errors)
+
+    def test_required_model_warning_distinguishes_unloaded_from_externalized(self) -> None:
+        consumer_uri = "http://example.com/Consumer/"
+        dependency_uri = "http://example.com/Provider/"
+        model = build_model([])
+        model.models[consumer_uri] = ModelInfo(
+            namespace_uri=consumer_uri,
+            required_models=(dependency_uri,),
+        )
+
+        unloaded = validate_model(model)
+        unloaded_finding = next(
+            item for item in unloaded.warnings if item.code == "REQUIRED_MODEL_MISSING"
+        )
+        assert "not loaded" in unloaded_finding.message
+        assert "externalized" not in unloaded_finding.message
+
+        externalized = validate_model(model, external=frozenset({dependency_uri}))
+        externalized_finding = next(
+            item for item in externalized.warnings if item.code == "REQUIRED_MODEL_MISSING"
+        )
+        assert "externalized and not loaded" in externalized_finding.message
 
     def test_namespace_not_declared_is_warning(self) -> None:
         foreign = UANode(

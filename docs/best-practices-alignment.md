@@ -129,6 +129,15 @@ rules, not by deprecation alone. **aligned**.
 `AUDIT_EVENT_SUBTYPE_ADDS_FIELDS` → `BP-AuditEvent-ExtraFields`: an audit-event subtype that adds
 fields is reported. **aligned**.
 
+## Supplemental authoring heuristic outside OPC 11030
+
+`DATATYPE_ENCODING_MISSING` (`OPC-UA-Datatype-Encoding-Missing`) advises a review when a custom
+structured datatype has no `HasEncoding` reference. `MODEL_VERSION_NOT_DECLARED`
+(`OPC-UA-ModelVersion-Missing`) asks authors to review a model-table entry without `ModelVersion`.
+Both are intentionally advisory, have no OPC 11030 clause citation, and do not assert whether a
+specific NodeSet/specification version requires the metadata. They are not clause-alignment results
+or runtime-conformance guarantees.
+
 ## Where the implementation is still looser than the paper
 
 These were the open items; each is tracked with its own entry in [Semantic Diff](semantic-diff.md)

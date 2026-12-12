@@ -55,8 +55,10 @@ nodeset-linker explain --node JobStateEnum examples/config.yaml
 nodeset-linker stats  out/reduced.xml
 nodeset-linker validate out/reduced.xml                          # semantic checks only
 nodeset-linker validate out/reduced.xml --schema tests/data/schema/UANodeSet.xsd
-nodeset-linker validate out/reduced.xml --best-practices        # OPC 11030 findings, never gating
+nodeset-linker validate out/reduced.xml --best-practices        # OPC 11030 findings, non-gating
+nodeset-linker validate draft.xml --fail-on-best-practices      # opt-in authoring gate
 nodeset-linker diff old.xml new.xml                              # what changed semantically
+nodeset-linker diff old.xml new.xml --validate --fail-on-breaking # validate inputs + CI gate
 nodeset-linker diff old.xml new.xml --json --fail-on-breaking    # CI gate
 ```
 
@@ -114,6 +116,8 @@ export:
 
 Split export writes one XML file per namespace with retained nodes, plus `manifest.json`.
 It changes serialization only: reduction, retention and semantic validation are unchanged.
+`validate out/split/` validates the namespace files as one semantic model; adding `--schema` also
+checks every XML file individually. `stats out/split/` reports aggregate bundle counts.
 Nodes are never duplicated or reassigned; cross-file references remain intact. External
 models are still supplied by the consumer and do not get output files. Namespace 0 gets its
 own `UA.xml` when its declarations are retained rather than externalized.
@@ -362,7 +366,13 @@ is semantic validation only and says nothing about the schema.
 mandatory self-containing declarations (§7.10), `NamespaceIndex` values written into text (§13.3),
 and extra fields on audit-event subtypes (§15). Findings are advisory or information and carry the
 rule slug the diff report uses as well, so `BP-Naming-PascalCase` names one rule in both places.
-None of them change the exit code: a best-practice violation is not a modelling error.
+The pass also reports supplemental review findings when a custom structured datatype has no
+`HasEncoding` reference or a model-table entry has no `ModelVersion`. These are advisory/information
+heuristics, not OPC 11030 clause-level conformance claims; version applicability still requires
+review against the target specification. None of these findings change the exit code by default: a
+best-practice violation is not a modelling error. For a draft-authoring CI gate,
+`--fail-on-best-practices` runs the same checks and exits 1 when any advisory or information finding
+is present. It does not change or rewrite the NodeSet.
 
 The written file is checked against the official schema in `tests/data/schema/UANodeSet.xsd`
 (`tests/test_schema_compliance.py`, and `tests/test_compliance.py` compares the semantics of a
@@ -384,6 +394,7 @@ nodeset-linker diff old.xml new.xml --context consumer.xml  # count consumers ou
 nodeset-linker diff old.xml new.xml --breaking         # only what a consumer could break on
 nodeset-linker diff old.xml new.xml --no-advisory      # drop advisory findings from the report
 nodeset-linker diff old.xml new.xml --reduced-export   # the new file is a Linker export
+nodeset-linker diff old.xml new.xml --validate         # semantically validate both inputs first
 nodeset-linker diff old.xml new-dir/                   # a split-export bundle is one model
 nodeset-linker diff old.xml new.xml --namespace Machinery      # report one namespace only
 nodeset-linker diff old.xml new.xml --exclude-namespace UA     # drop a namespace from both sides
@@ -526,7 +537,10 @@ applied, how many nodes depend on it:
 
 Keys are only ever added, never dropped or renamed, and `"schema_version"` says which shape a
 consumer is reading. A split-export bundle's `manifest.json` carries its own `"schema_version"`
-for the same reason. A waived finding gains `"waived": true` and
+for the same reason. The published schemas are included in the package:
+[diff report](src/nodeset_linker/data/diff-report.schema.json) and
+[split manifest](src/nodeset_linker/data/split-manifest.schema.json). They validate the stable core
+and allow unknown keys for additive evolution. A waived finding gains `"waived": true` and
 `"waived_by"`; a run that used waiver flags adds the top-level `"waivers"` block
 (`accepted_breaking`, `waived_changes`, `ignored`). Without waiver flags nothing extra appears.
 
