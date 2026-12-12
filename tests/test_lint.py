@@ -211,13 +211,23 @@ def enum_type(
 def structure_type(
     browse: str, number: int, fields: tuple[tuple[str, ExpandedNodeId], ...]
 ) -> UADataType:
-    return data_type(browse, number, definition=structure_definition(fields))
+    return data_type(
+        browse,
+        number,
+        refs=(_ref("HasEncoding", _id(number + 100_000)),),
+        definition=structure_definition(fields),
+    )
 
 
 def structure_of(
     number: int, fields: tuple[StructureField, ...], browse: str = "JobDataType"
 ) -> UADataType:
-    return data_type(browse, number, definition=Definition(kind="Structure", fields=fields))
+    return data_type(
+        browse,
+        number,
+        refs=(_ref("HasEncoding", _id(number + 100_000)),),
+        definition=Definition(kind="Structure", fields=fields),
+    )
 
 
 def reference_type(
@@ -292,7 +302,7 @@ def clean_model() -> list[UANode]:
     pump_status = data_type(
         "PumpStatusDataType",
         9010,
-        refs=subtypes(ua(24)),
+        refs=(*subtypes(ua(24)), _ref("HasEncoding", _id(100_010))),
         definition=structure_definition((("State", _id(9011)), ("ErrorCode", ua(23)))),
     )
     pump_state = data_type(
@@ -602,6 +612,42 @@ class TestSeverityDiscipline:
     def test_slugs_are_shared_with_the_diff_registry(self) -> None:
         slugs = {rule.rule_id for rule in LINT_RULES.values()}
         assert {"BP-Naming-PascalCase", "BP-Filename-Convention"} <= slugs
+
+    def test_structured_datatype_without_encoding_reference_is_reported(self) -> None:
+        node = data_type(
+            "PumpDataType",
+            9000,
+            definition=structure_definition((("State", UA_STATUS_CODE),)),
+        )
+        report = lint([node])
+
+        item = next(item for item in report.findings if item.code == "DATATYPE_ENCODING_MISSING")
+        assert item.rule_id == "OPC-UA-Datatype-Encoding-Missing"
+        assert item.node_id == _id(9000)
+        assert "HasEncoding" in item.message
+
+    def test_structured_datatype_with_encoding_reference_is_not_reported(self) -> None:
+        node = data_type(
+            "PumpDataType",
+            9000,
+            refs=(_ref("HasEncoding", _id(9001)),),
+            definition=structure_definition((("State", UA_STATUS_CODE),)),
+        )
+
+        assert "DATATYPE_ENCODING_MISSING" not in codes(lint([node]))
+
+    def test_enum_datatype_does_not_require_encoding_completeness_lint(self) -> None:
+        assert "DATATYPE_ENCODING_MISSING" not in codes(lint([enum_type("PumpStateEnum", 9000)]))
+
+    def test_standard_namespace_datatype_is_not_checked_for_companion_encoding(self) -> None:
+        standard_type = data_type(
+            "StandardPayload",
+            9000,
+            definition=structure_definition((("State", UA_STATUS_CODE),)),
+            namespace=UA_NS,
+        )
+
+        assert "DATATYPE_ENCODING_MISSING" not in codes(lint([standard_type]))
 
     def test_summary_counts_the_severity_buckets(self) -> None:
         report = lint([], namespaces={VENDOR_NS: Namespace(uri="http://vendor.example.com/acme")})

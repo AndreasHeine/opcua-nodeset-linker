@@ -129,6 +129,13 @@ rules, not by deprecation alone. **aligned**.
 `AUDIT_EVENT_SUBTYPE_ADDS_FIELDS` → `BP-AuditEvent-ExtraFields`: an audit-event subtype that adds
 fields is reported. **aligned**.
 
+## Supplemental authoring heuristic outside OPC 11030
+
+`DATATYPE_ENCODING_MISSING` (`OPC-UA-Datatype-Encoding-Missing`) advises a review when a custom
+structured datatype has no `HasEncoding` reference. This is intentionally advisory and has no
+OPC 11030 clause citation: the applicable encoding requirements depend on the datatype and target
+OPC UA version. It is not counted as a clause-alignment result or a runtime-encodability guarantee.
+
 ## Where the implementation is still looser than the paper
 
 These were the open items; each is tracked with its own entry in [Semantic Diff](semantic-diff.md)

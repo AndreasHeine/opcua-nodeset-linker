@@ -1,9 +1,10 @@
 """Lint rules for a single information model — how a model is *written*, not how it changed.
 
-The checks come from the OPC UA whitepaper *Best Practices for Companion Models*
+Most checks come from the OPC UA whitepaper *Best Practices for Companion Models*
 (OPC 11030): naming (§2), StatusCodes (§4), structure and containment limits (§7.9, §7.10),
-BrowseNames in text (§13.3) and audit events (§15).  Like the diff rules, every rule carries a
-stable slug and the clause is only a provenance hint.
+BrowseNames in text (§13.3) and audit events (§15). The datatype encoding-declaration check is a
+supplemental advisory heuristic, not a clause-level OPC 11030 conformance claim. Like the diff
+rules, every rule carries a stable slug; a clause is a provenance hint when one applies.
 
 A lint finding is never ``BREAKING``: naming and limits do not break a consumer that already
 reads the published model.  A structurally invalid model is not a lint finding either — that is
@@ -187,6 +188,13 @@ LINT_RULES: dict[str, LintRule] = {
         "base specification defines them; say more with DiagnosticInfo instead.",
         "BP-StatusCode-NotAllowed",
         "4",
+    ),
+    "DATATYPE_ENCODING_MISSING": LintRule(
+        "DATATYPE_ENCODING_MISSING",
+        Severity.ADVISORY,
+        "A custom structured DataType has no HasEncoding reference; review the required "
+        "encoding declarations for the target application and OPC UA version.",
+        "OPC-UA-Datatype-Encoding-Missing",
     ),
     "STRUCTURE_OPTIONAL_FIELDS_LIMIT": LintRule(
         "STRUCTURE_OPTIONAL_FIELDS_LIMIT",
