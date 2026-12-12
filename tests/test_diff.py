@@ -39,6 +39,7 @@ from nodeset_linker.diff import (
     total_impact,
 )
 from nodeset_linker.diff.model import NamespaceChange, SemanticDiff
+from nodeset_linker.graph.engine import SemanticGraph
 from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId, QualifiedName
 from nodeset_linker.models.node import (
     Definition,
@@ -479,6 +480,26 @@ class TestImpact:
         )
         apply_impact(diff, old_model, new_model)
         assert "Total Impact" in console_text(diff, impact=True)
+
+    def test_incoming_edges_are_cached_across_repeated_impact_walks(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        old_model, new_model, diff = diff_texts(
+            tmp_path, BASE, remove_node(BASE, "ns=1;i=2100")
+        )
+        calls: dict[tuple[int, ExpandedNodeId], int] = {}
+        original = SemanticGraph.in_edges
+
+        def counted(graph, node_id):
+            key = (id(graph), node_id)
+            calls[key] = calls.get(key, 0) + 1
+            return original(graph, node_id)
+
+        monkeypatch.setattr(SemanticGraph, "in_edges", counted)
+        apply_impact(diff, old_model, new_model)
+
+        assert calls
+        assert max(calls.values()) == 1
 
 
 class TestOutputFormats:

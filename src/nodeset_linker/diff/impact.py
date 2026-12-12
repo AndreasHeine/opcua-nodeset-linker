@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 from nodeset_linker.diff.engine import node_label
 from nodeset_linker.diff.model import (
@@ -22,7 +23,7 @@ from nodeset_linker.diff.model import (
     RenumberedNode,
     SemanticDiff,
 )
-from nodeset_linker.graph.engine import SemanticGraph
+from nodeset_linker.graph.engine import EdgeMetadata, SemanticGraph
 from nodeset_linker.models.dependency import DependencyKind
 from nodeset_linker.models.identifiers import ExpandedNodeId
 from nodeset_linker.models.node import UANode
@@ -36,6 +37,32 @@ STRUCTURAL_ONLY = frozenset({DependencyKind.NAMESPACE})
 INHERITANCE_DEPTH_LIMIT = 3
 
 
+@dataclass(slots=True)
+class _ImpactGraph:
+    """One semantic graph with its reverse dependency edges indexed for repeated walks."""
+
+    graph: SemanticGraph
+    reverse_edges: dict[
+        ExpandedNodeId, tuple[tuple[ExpandedNodeId, EdgeMetadata], ...]
+    ] = field(default_factory=dict)
+
+    @classmethod
+    def from_model(cls, model: SemanticModel) -> _ImpactGraph:
+        return cls(SemanticGraph.from_model(model))
+
+    def incoming(
+        self, node_id: ExpandedNodeId
+    ) -> tuple[tuple[ExpandedNodeId, EdgeMetadata], ...]:
+        """Return useful incoming edges, caching only vertices reached by an impact walk."""
+        if node_id not in self.reverse_edges:
+            self.reverse_edges[node_id] = tuple(
+                (source, metadata)
+                for source, metadata in self.graph.in_edges(node_id)
+                if metadata.dependency_kind not in STRUCTURAL_ONLY
+            )
+        return self.reverse_edges[node_id]
+
+
 def impacted(
     model: SemanticModel,
     node_id: ExpandedNodeId,
@@ -43,9 +70,8 @@ def impacted(
     inheritance_depth: int = INHERITANCE_DEPTH_LIMIT,
 ) -> tuple[ExpandedNodeId, ...]:
     """Identifiers of the nodes that depend on ``node_id`` in ``model``."""
-    return _dependents(
-        SemanticGraph.from_model(model), node_id, inheritance_depth=inheritance_depth
-    )
+    indexed = _ImpactGraph.from_model(model)
+    return _dependents(indexed, node_id, inheritance_depth=inheritance_depth)
 
 
 def dependents(
@@ -55,9 +81,10 @@ def dependents(
     inheritance_depth: int = INHERITANCE_DEPTH_LIMIT,
 ) -> tuple[str, ...]:
     """Labels of the nodes that depend on ``node_id`` — the human-readable form."""
-    graph = SemanticGraph.from_model(model)
+    indexed = _ImpactGraph.from_model(model)
     return _labels(
-        _dependents(graph, node_id, inheritance_depth=inheritance_depth), [graph]
+        _dependents(indexed, node_id, inheritance_depth=inheritance_depth),
+        [indexed.graph],
     )
 
 
@@ -77,9 +104,9 @@ def apply_impact(
     externalized specs or a sibling companion spec — so consumers that live outside the two
     compared files are counted instead of silently undercounted.
     """
-    old_graph = SemanticGraph.from_model(old_model)
-    new_graph = SemanticGraph.from_model(new_model)
-    context_graphs = [SemanticGraph.from_model(model) for model in context]
+    old_graph = _ImpactGraph.from_model(old_model)
+    new_graph = _ImpactGraph.from_model(new_model)
+    context_graphs = [_ImpactGraph.from_model(model) for model in context]
     old_graphs = [old_graph, *context_graphs]
     new_graphs = [new_graph, *context_graphs]
     for entry in diff.removed:
@@ -91,7 +118,7 @@ def apply_impact(
         ids.update(_walk(old_graphs, renumbered.old_node_id, inheritance_depth))
         _set(renumbered, ids, new_graphs + old_graphs)
     for breaking in diff.breaking:
-        graphs = new_graphs if new_graphs[0].has_node(breaking.node_id) else old_graphs
+        graphs = new_graphs if new_graphs[0].graph.has_node(breaking.node_id) else old_graphs
         breaking.affected = len(_walk(graphs, breaking.node_id, inheritance_depth))
     return diff
 
@@ -111,7 +138,7 @@ def total_impact(diff: SemanticDiff) -> int:
 
 def _fill(
     entry: NodeEntry | NodeModification,
-    graphs: Sequence[SemanticGraph],
+    graphs: Sequence[_ImpactGraph],
     node_id: ExpandedNodeId,
     inheritance_depth: int,
 ) -> None:
@@ -121,23 +148,25 @@ def _fill(
 def _set(
     entry: NodeEntry | NodeModification | RenumberedNode,
     ids: set[ExpandedNodeId],
-    graphs: Sequence[SemanticGraph],
+    graphs: Sequence[_ImpactGraph],
 ) -> None:
     ordered = tuple(sorted(ids, key=ExpandedNodeId.as_xml))
     entry.impact_ids = ordered
-    entry.impact = _labels(ordered, graphs)
+    entry.impact = _labels(ordered, [indexed.graph for indexed in graphs])
 
 
 def _walk(
-    graphs: Sequence[SemanticGraph],
+    graphs: Sequence[_ImpactGraph],
     node_id: ExpandedNodeId,
     inheritance_depth: int,
 ) -> set[ExpandedNodeId]:
     """Impacted identifiers over every given graph, so external consumers are counted."""
     found: set[ExpandedNodeId] = set()
-    for graph in graphs:
-        if graph.has_node(node_id):
-            found.update(_dependents(graph, node_id, inheritance_depth=inheritance_depth))
+    for indexed in graphs:
+        if indexed.graph.has_node(node_id):
+            found.update(
+                _dependents(indexed, node_id, inheritance_depth=inheritance_depth)
+            )
     return found
 
 
@@ -160,7 +189,7 @@ def _node(graphs: Sequence[SemanticGraph], node_id: ExpandedNodeId) -> UANode | 
 
 
 def _dependents(
-    graph: SemanticGraph,
+    graph: _ImpactGraph,
     node_id: ExpandedNodeId,
     *,
     inheritance_depth: int = INHERITANCE_DEPTH_LIMIT,
@@ -171,14 +200,14 @@ def _dependents(
     queue: deque[tuple[ExpandedNodeId, int]] = deque([(node_id, 0)])
     while queue:
         current, depth = queue.popleft()
-        for source, metadata in graph.in_edges(current):
-            if metadata.dependency_kind in STRUCTURAL_ONLY or source in seen or source == node_id:
+        for source, metadata in graph.incoming(current):
+            if source in seen or source == node_id:
                 continue
             inherited = metadata.dependency_kind is DependencyKind.INHERITANCE
             if inherited and depth >= inheritance_depth:
                 # A base type is inherited through a deep forest; report the near generations.
                 continue
-            if graph.node(source) is None:
+            if graph.graph.node(source) is None:
                 # A phantom vertex is a reference whose target is not in the model.
                 continue
             seen.add(source)
