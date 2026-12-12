@@ -269,6 +269,14 @@ class TestCli:
             assert "error:" in result.output
             assert "Traceback" not in result.output
 
+    def test_missing_input_files_fail_without_tracebacks(self, tmp_path) -> None:
+        missing = tmp_path / "missing.xml"
+        for command in ("stats", "validate"):
+            result = CliRunner().invoke(main, [command, str(missing)])
+            assert result.exit_code == 1, result.output
+            assert "error:" in result.output
+            assert "Traceback" not in result.output
+
     def test_corrupt_schema_fails_the_validate_cleanly(self, tmp_path) -> None:
         broken_schema = tmp_path / "broken.xsd"
         broken_schema.write_text("<xs:schema xmlns:xs=", encoding="utf-8")  # truncated XSD
