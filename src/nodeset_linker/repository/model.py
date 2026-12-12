@@ -8,7 +8,7 @@ automatically.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -177,7 +177,9 @@ class SemanticModel:
         return {uri: sorted(used) for uri, used in sorted(dependencies.items())}
 
 
-def load_nodesets(paths: list[Path | str], *, tolerate_duplicates: bool = False) -> SemanticModel:
+def load_nodesets(
+    paths: Sequence[Path | str], *, tolerate_duplicates: bool = False
+) -> SemanticModel:
     """Load and merge NodeSet files into one semantic model.
 
     ``tolerate_duplicates`` is the graceful form a release review needs: an inconsistent

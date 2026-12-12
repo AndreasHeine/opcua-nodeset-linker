@@ -112,6 +112,8 @@ export:
 
 Split export writes one XML file per namespace with retained nodes, plus `manifest.json`.
 It changes serialization only: reduction, retention and semantic validation are unchanged.
+`validate out/split/` validates the namespace files as one semantic model; adding `--schema` also
+checks every XML file individually. `stats out/split/` reports aggregate bundle counts.
 Nodes are never duplicated or reassigned; cross-file references remain intact. External
 models are still supplied by the consumer and do not get output files. Namespace 0 gets its
 own `UA.xml` when its declarations are retained rather than externalized.

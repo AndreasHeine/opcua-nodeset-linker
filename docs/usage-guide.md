@@ -187,32 +187,21 @@ entry and relevant `RequiredModel` entries, preserving known version information
 metadata objects and subset properties remain ordinary nodes: they are preserved only
 when retained and are never copied to another namespace or synthesized by split export.
 
-The `validate` CLI command still validates a single XML file, not a bundle. Validate each
-file against the XSD, and validate the combined semantic model with the Python API:
+`validate` and `stats` accept the split bundle directory (or its `manifest.json`). Validation
+loads every namespace file as one semantic model; with `--schema`, it also checks each XML file
+individually:
 
-```python
-import json
-from pathlib import Path
-
-from nodeset_linker.repository.model import load_nodesets
-from nodeset_linker.validator.semantic import SemanticValidator
-
-directory = Path("out/split")
-manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-paths = [directory / entry["output_file"] for entry in manifest["namespaces"]]
-model = load_nodesets(paths)
-report = SemanticValidator(
-    model, external=frozenset(manifest["external_models"])
-).validate()
-assert report.ok, report.errors
+```powershell
+nodeset-linker validate out/split --schema tests/data/schema/UANodeSet.xsd
+nodeset-linker stats out/split
 ```
 
-Use the manifest's explicit external set when checking the bundle: missing sibling
-declarations must not be accepted as external dependencies. To require
-`model.unresolved_targets() == []`, load all external provider NodeSets alongside the split
-outputs. That method deliberately reports external targets as unresolved when providers
-have not been loaded. Always test importing with the intended OPC UA stack; a stack that
-loads documents sequentially may need dependency ordering or multi-pass loading.
+The validator treats dependencies stated as `RequiredModel` entries as external when their
+declarations are not part of the bundle. To require `model.unresolved_targets() == []`, load all
+external provider NodeSets alongside the split outputs. That method deliberately reports external
+targets as unresolved when providers have not been loaded. Always test importing with the intended
+OPC UA stack; a stack that loads documents sequentially may need dependency ordering or multi-pass
+loading.
 
 ## 5. Validate and inspect the output
 

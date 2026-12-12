@@ -708,9 +708,10 @@ release comparison):
     suffix it should carry (§11.2.6), and deprecations inside a kept NamespaceUri are advised
     (§14.3). Still open: `Categories` carrying a deprecation marker as a non-breaking removal
     candidate.
-25. **Bundle validation CLI**: `nodeset-linker validate --bundle out/split/` validating the
-    split-export bundle + manifest together (today only single files validate; the usage guide
-    shows a manual Python snippet).
+25. **Bundle validation CLI** *(implemented)*: `validate` and `stats` accept a split-export
+    directory or its `manifest.json`;
+    validation checks every namespace file as one semantic model. Legacy manifests remain readable;
+     unknown declared versions and paths outside the bundle are rejected.
 26. **Explain × diff**: `explain --node X --diff old.xml new.xml` — "why did this node change /
     disappear between releases", reusing the explainer over both models.
 27. **Interactive/HTML drill-down**: HTML report with per-node dependency trees and impact
