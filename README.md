@@ -15,6 +15,10 @@ Reduced exports can leave declared external models to be supplied by the importi
 
 For the broader project vision and target users, see the [project exposé](docs/expose.md).
 
+## Sponsors
+
+[konzeptpark GmbH](https://konzeptpark.de)
+
 ## Install
 
 Install the published package from PyPI:
