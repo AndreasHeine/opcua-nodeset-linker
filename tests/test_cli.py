@@ -27,6 +27,15 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_progress_spinner_is_silent_when_not_a_terminal(self, tmp_path) -> None:
+        from contextlib import nullcontext
+
+        from nodeset_linker.cli.main import _working
+
+        assert isinstance(_working("Loading"), type(nullcontext()))
+        result = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
+        assert "Loading" not in result.output
+
     def test_analyze_default_is_concise_and_verbose_adds_detail(self, tmp_path) -> None:
         config = str(config_file(tmp_path))
         plain = CliRunner().invoke(main, ["analyze", config])

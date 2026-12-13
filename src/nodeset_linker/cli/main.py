@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import NoReturn
 
@@ -77,6 +78,13 @@ def main() -> None:
     """OPC UA NodeSet Linker - semantic dependency linker and tree shaker."""
 
 
+def _working(message: str) -> AbstractContextManager[object]:
+    """A spinner on an interactive terminal; nothing at all in pipes and CI logs."""
+    if console.is_terminal:
+        return console.status(message)
+    return nullcontext()
+
+
 @main.command()
 @click.argument("config", type=Path)
 @click.option("--quiet", "-q", is_flag=True, help="Print a single result line only.")
@@ -87,7 +95,8 @@ def main() -> None:
 def analyze(config: Path, quiet: bool, verbose: bool) -> None:
     """Report the reduction without writing anything."""
     try:
-        result = LinkerPipeline(load_config(config)).analyze()
+        with _working("Loading NodeSets, resolving roots, validating..."):
+            result = LinkerPipeline(load_config(config)).analyze()
     except LinkerError as exc:
         _fail(str(exc))
 
@@ -196,7 +205,8 @@ def link(config: Path, output: Path | None, quiet: bool) -> None:
                 )
             else:
                 cfg = cfg.model_copy(update={"output": str(output)})
-        result = LinkerPipeline(cfg).run()
+        with _working("Reducing and writing NodeSets..."):
+            result = LinkerPipeline(cfg).run()
     except LinkerError as exc:
         _fail(str(exc))
 
