@@ -151,6 +151,7 @@ class RetentionEngine:
     dropped: list[ExpandedNodeId] = field(default_factory=list)
     excluded: list[ExpandedNodeId] = field(default_factory=list)
     added_by_custom: list[ExpandedNodeId] = field(default_factory=list)
+    rules_matched: int = 0
 
     def decide(self, node: UANode, *, retained_by_closure: bool, is_root: bool) -> bool:
         context = RetentionContext(
@@ -162,6 +163,7 @@ class RetentionEngine:
         rule_decision: bool | None = None
         for rule in self.custom_rules:
             if rule.matches(node):
+                self.rules_matched += 1
                 # User rules are the user's intent and win over the base policy; they can
                 # only narrow or widen retention of *droppable* nodes.
                 rule_decision = rule.include
@@ -184,6 +186,15 @@ class RetentionEngine:
         elif allowed and not retained_by_closure:
             self.added_by_custom.append(node.node_id)
         return allowed
+
+    def policy_preview(self) -> dict[str, int]:
+        """Counts from decisions already made, for a concise CLI policy summary."""
+        return {
+            "dropped": len(self.dropped),
+            "excluded": len(self.excluded),
+            "added_by_custom": len(self.added_by_custom),
+            "rules_matched": self.rules_matched,
+        }
 
     def repair(
         self,

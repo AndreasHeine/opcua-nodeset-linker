@@ -140,7 +140,17 @@ def load_config(path: Path | str) -> LinkerConfig:
     try:
         return LinkerConfig.model_validate(raw)
     except PydanticValidationError as exc:
-        raise ParseError(f"{path}: invalid configuration\n{exc}") from exc
+        lines = [f"{path}: invalid configuration"]
+        for error in exc.errors(include_url=False):
+            location = ".".join(str(part) for part in error["loc"])
+            message = str(error["msg"])
+            if error["type"] == "extra_forbidden":
+                message = f"unknown key '{location}'"
+            elif error["type"] == "literal_error":
+                allowed = error.get("ctx", {}).get("expected")
+                message = f"invalid value; expected {allowed}" if allowed else message
+            lines.append(f"  {location}: {message}")
+        raise ParseError("\n".join(lines)) from exc
 
 
 #: Custom rule keywords, lower-cased, mapped to the ``CustomRule`` fields they fill.

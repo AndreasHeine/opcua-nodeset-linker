@@ -103,10 +103,25 @@ def export_split(
             raise ExportError(f"export blocked: {report.summary()}")
     out = Path(directory)
     try:
-        if out.is_symlink() or (
-            out.exists() and (not out.is_dir() or next(out.iterdir(), None) is not None)
-        ):
-            raise ExportError(f"split export requires an absent or empty directory: {out}")
+        if out.is_symlink():
+            raise ExportError(
+                f"split export refuses symbolic-link destination: {out}; "
+                "choose an absent or empty regular directory, for example out/demo"
+            )
+        if out.exists() and not out.is_dir():
+            raise ExportError(
+                f"split export destination is not a directory: {out}; "
+                "choose an absent or empty directory, for example out/demo"
+            )
+        if out.exists():
+            entries = list(out.iterdir())
+            if entries:
+                count = len(entries)
+                noun = "entry" if count == 1 else "entries"
+                raise ExportError(
+                    f"split export destination is not empty: {out} has {count} existing {noun}; "
+                    "choose an absent or empty directory, for example out/demo"
+                )
         out.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".nodeset-linker-", dir=out.parent) as temporary:
             bundle = Path(temporary) / "bundle"

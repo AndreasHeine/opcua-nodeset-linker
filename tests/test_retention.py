@@ -11,7 +11,12 @@ from nodeset_linker.models.node import UANode
 from nodeset_linker.models.node_class import ModellingRule, NodeClass, NodeRole
 from nodeset_linker.policies.registry import MODES, build_policy
 from nodeset_linker.retention.engine import CustomRule, RetentionContext, RetentionEngine
-from nodeset_linker.retention.policies import OptionalAwarePolicy, RuntimePolicy, StrictPolicy
+from nodeset_linker.retention.policies import (
+    CustomPolicy,
+    OptionalAwarePolicy,
+    RuntimePolicy,
+    StrictPolicy,
+)
 
 
 def context(node, retained=True):  # type: ignore[no-untyped-def]
@@ -68,6 +73,20 @@ class TestBuiltInModes:
 
 
 class TestCustomRules:
+    def test_policy_preview_reports_decision_counts(self) -> None:
+        optional = make_variable("OptionalChild", 100, rule=ModellingRule.OPTIONAL)
+        mandatory = make_variable("MandatoryChild", 101, rule=ModellingRule.MANDATORY)
+        custom = CustomRule(include=False, browse_name="OptionalChild")
+        engine = RetentionEngine(policy=CustomPolicy(rules=[custom]), custom_rules=[custom])
+
+        assert engine.decide(optional, retained_by_closure=True, is_root=False) is False
+        assert engine.decide(mandatory, retained_by_closure=True, is_root=False) is True
+
+        preview = engine.policy_preview()
+        assert preview["excluded"] == 1
+        assert preview["dropped"] >= 1
+        assert preview["rules_matched"] == 1
+
     def test_namespace_rule(self) -> None:
         from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId
 

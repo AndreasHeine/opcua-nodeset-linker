@@ -27,16 +27,140 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_validate_ends_with_a_status_line(self, tmp_path) -> None:
+        warned = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml"])
+        assert "Status: PASSED WITH WARNINGS" in warned.output
+
+        broken = tmp_path / "broken.xml"
+        broken.write_text(
+            (DATA / "machinery.xml").read_text(encoding="utf-8").replace(
+                "</References>",
+                '<Reference ReferenceType="HasComponent">ns=1;i=99999</Reference></References>',
+                1,
+            ),
+            encoding="utf-8",
+        )
+        failed = CliRunner().invoke(main, ["validate", str(broken)])
+        assert failed.exit_code == 1
+        assert "Status: FAILED" in failed.output
+
+    def test_console_diff_status_line_is_not_in_machine_formats(self) -> None:
+        old, new = "examples/demo4/original.xml", "examples/demo4/modified.xml"
+        text = CliRunner().invoke(main, ["diff", old, new])
+        gated = CliRunner().invoke(main, ["diff", old, new, "--fail-on-breaking"])
+        as_json = CliRunner().invoke(main, ["diff", old, new, "--json"])
+        assert "Status: REVIEW REQUIRED" in text.output
+        assert "Status: BLOCKED" in gated.output
+        assert "Status:" not in as_json.output
+
+    def test_output_option_help_says_what_each_command_writes(self) -> None:
+        link_help = " ".join(CliRunner().invoke(main, ["link", "--help"]).output.split())
+        diff_help = " ".join(CliRunner().invoke(main, ["diff", "--help"]).output.split())
+        assert "export destination" in link_help
+        assert "Write the report" in diff_help
+        assert "not the linked NodeSet" in diff_help
+
+    def test_findings_print_identifiers_verbatim_without_wrapping(self, monkeypatch) -> None:
+        from nodeset_linker.cli.main import _render_validation, console
+        from nodeset_linker.validator.semantic import Finding, ValidationReport
+
+        long_uri = "nsu=http://example.org/" + "very/long/path/" * 6 + ";s=Node[bold]x"
+        report = ValidationReport(errors=[Finding("REF_TARGET_MISSING", f"missing {long_uri}")])
+        monkeypatch.setattr(console, "width", 40)
+        with console.capture() as capture:
+            _render_validation(report)
+        text = capture.get()
+        assert long_uri in text  # not split across lines, markup-like text not swallowed
+
+    def test_progress_spinner_is_silent_when_not_a_terminal(self, tmp_path) -> None:
+        from contextlib import nullcontext
+
+        from nodeset_linker.cli.main import _working
+
+        assert isinstance(_working("Loading"), type(nullcontext()))
+        result = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
+        assert "Loading" not in result.output
+
+    def test_analyze_default_is_concise_and_verbose_adds_detail(self, tmp_path) -> None:
+        config = str(config_file(tmp_path))
+        plain = CliRunner().invoke(main, ["analyze", config])
+        verbose = CliRunner().invoke(main, ["analyze", config, "--verbose"])
+        assert plain.exit_code == 0 and verbose.exit_code == 0
+        assert "Namespace report" not in plain.output
+        assert "Namespace report" in verbose.output
+        assert "dependency origins" in verbose.output
+
+    def test_quiet_prints_a_single_result_line(self, tmp_path) -> None:
+        config = str(config_file(tmp_path))
+        analyzed = CliRunner().invoke(main, ["analyze", config, "--quiet"])
+        linked = CliRunner().invoke(main, ["link", config, "--quiet"])
+        assert analyzed.exit_code == 0 and linked.exit_code == 0
+        assert len(analyzed.output.strip().splitlines()) == 1
+        assert len(linked.output.strip().splitlines()) == 1
+        assert (tmp_path / "reduced.xml").exists()
+
+    def test_strict_turns_validation_warnings_into_failure(self) -> None:
+        relaxed = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml"])
+        strict = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml", "--strict"])
+        assert relaxed.exit_code == 0, relaxed.output
+        assert strict.exit_code == 1
+        assert "strict" in strict.output.lower()
+
+    def test_init_writes_a_loadable_template_and_never_overwrites(self, tmp_path) -> None:
+        from nodeset_linker.config.schema import load_config
+
+        target = tmp_path / "linker.yaml"
+        result = CliRunner().invoke(main, ["init", str(target)])
+        assert result.exit_code == 0, result.output
+        assert load_config(target).roots
+
+        again = CliRunner().invoke(main, ["init", str(target)])
+        assert again.exit_code == 1
+        assert "already exists" in again.output
+
+    def test_examples_command_lists_demo_workflows(self) -> None:
+        result = CliRunner().invoke(main, ["examples"])
+        assert result.exit_code == 0
+        for demo in ("demo1", "demo2", "demo3", "demo4"):
+            assert demo in result.output
+        assert "nodeset-linker diff" in result.output
+
+    def test_top_level_help_shows_workflow_examples(self) -> None:
+        result = CliRunner().invoke(main, ["--help"])
+        assert result.exit_code == 0
+        assert "Quick start" in result.output
+        assert "nodeset-linker analyze" in result.output
+        assert "nodeset-linker diff" in result.output
+
+    def test_diff_help_shows_common_release_workflow(self) -> None:
+        result = CliRunner().invoke(main, ["diff", "--help"])
+        assert result.exit_code == 0
+        assert "Common workflows" in result.output
+        assert "--impact --fail-on-breaking" in result.output
+        assert "--json --impact" in result.output
+
+    def test_external_dependency_panel_names_consumer_action(self, tmp_path) -> None:
+        result = CliRunner().invoke(main, ["analyze", "examples/demo1/config.yaml"])
+        assert result.exit_code == 0
+        assert "Consumer action:" in result.output
+        assert "load" in result.output.lower()
+
     def test_analyze_reports_statistics(self, tmp_path) -> None:
         result = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
         assert result.exit_code == 0, result.output
         assert "original_nodes" in result.output
+        assert "Analysis complete" in result.output
+        assert "Next:" in result.output
+        assert "nodeset-linker link" in result.output
         assert not (tmp_path / "reduced.xml").exists()
 
     def test_link_writes_output(self, tmp_path) -> None:
         result = CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
         assert result.exit_code == 0, result.output
         assert (tmp_path / "reduced.xml").exists()
+        assert "Link complete" in result.output
+        assert "Next:" in result.output
+        assert "nodeset-linker validate" in result.output
         assert "wrote" in result.output
 
     def test_link_output_override(self, tmp_path) -> None:
@@ -61,10 +185,14 @@ class TestCli:
         assert result.exit_code == 0, result.output
         assert "removed" in result.output
 
-    def test_explain_unknown_node_fails(self, tmp_path) -> None:
+    def test_explain_unknown_node_fails_with_recovery_guidance(self, tmp_path) -> None:
         result = CliRunner().invoke(main, ["explain", "--node", "Nope", str(config_file(tmp_path))])
         assert result.exit_code == 1
         assert "error:" in result.output
+        assert "No node matches" in result.output
+        assert "try" in result.output.lower()
+        assert "BrowseName" in result.output
+        assert "NodeId" in result.output
 
     def test_stats_of_produced_nodeset(self, tmp_path) -> None:
         CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
@@ -97,6 +225,23 @@ class TestCli:
         assert "validation passed" in validation.output
         assert statistics.exit_code == 0, statistics.output
         assert '"nodes"' in statistics.output
+
+    def test_schema_output_keeps_paths_intact_at_narrow_width(self, tmp_path, monkeypatch) -> None:
+        from nodeset_linker.cli.main import _validate_schema, console
+
+        bundle = tmp_path / "bundle-with-a-generously-named-directory"
+        bundle.mkdir()
+        source = (DATA / "machinery.xml").read_text(encoding="utf-8")
+        target = bundle / "invalid.xml"
+        target.write_text(
+            source.replace("<UANodeSet", '<UANodeSet Bogus="1"', 1), encoding="utf-8"
+        )
+        monkeypatch.setattr(console, "width", 40)
+        with console.capture() as capture:
+            assert _validate_schema(target, NODESET_SCHEMA) == 1
+        text = capture.get()
+        assert "invalid.xml" in text  # never split across lines by the wrap
+        assert "UANodeSet.xsd" in text
 
     def test_bundle_schema_validation_checks_every_namespace_file(self, tmp_path) -> None:
         bundle = tmp_path / "bundle"
@@ -176,6 +321,13 @@ class TestCli:
         assert result.exit_code == 0, result.output
         assert "schema" not in result.output
 
+    def test_validate_help_names_all_validation_levels(self) -> None:
+        result = CliRunner().invoke(main, ["validate", "--help"])
+        assert result.exit_code == 0
+        assert "semantic" in result.output.lower()
+        assert "--schema" in result.output
+        assert "--best-practices" in result.output
+
     def test_validate_with_schema_checks_both(self, tmp_path) -> None:
         CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
         result = CliRunner().invoke(
@@ -213,6 +365,12 @@ class TestCli:
         result = CliRunner().invoke(main, ["analyze", str(bad)])
         assert result.exit_code == 1
         assert "error:" in result.output
+
+    def test_analyze_split_preview_names_planned_files(self, tmp_path) -> None:
+        result = CliRunner().invoke(main, ["analyze", "examples/config_split.yaml"])
+        assert result.exit_code == 0
+        assert "Planned split output" in result.output
+        assert "manifest.json" in result.output
 
     def test_analyze_with_modelling_rule_custom(self, tmp_path) -> None:
         """End-to-end: a ``modellingRule=`` rule must survive decisions over rule-less nodes."""
@@ -270,6 +428,14 @@ class TestCli:
             assert result.exit_code == 1, result.output
             assert "error:" in result.output
             assert "Traceback" not in result.output
+
+    def test_missing_diff_input_names_the_problem_and_expected_fix(self, tmp_path) -> None:
+        missing = tmp_path / "missing.xml"
+        result = CliRunner().invoke(main, ["diff", str(missing), str(DATA / "machinery.xml")])
+        assert result.exit_code == 1
+        assert "input not found" in result.output
+        assert str(missing) in result.output
+        assert "check the path" in result.output
 
     def test_missing_input_files_fail_without_tracebacks(self, tmp_path) -> None:
         missing = tmp_path / "missing.xml"

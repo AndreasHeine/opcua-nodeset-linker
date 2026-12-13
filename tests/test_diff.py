@@ -481,6 +481,13 @@ class TestImpact:
         apply_impact(diff, old_model, new_model)
         assert "Total Impact" in console_text(diff, impact=True)
 
+    def test_impact_summary_can_group_by_namespace(self, tmp_path) -> None:
+        old_model, new_model, diff = diff_texts(tmp_path, BASE, remove_node(BASE, "ns=1;i=2100"))
+        apply_impact(diff, old_model, new_model)
+
+        text = console_text(diff, impact=True)
+        assert "Impact namespaces:" in text
+
     def test_incoming_edges_are_cached_across_repeated_impact_walks(
         self, tmp_path, monkeypatch
     ) -> None:
@@ -560,11 +567,37 @@ class TestOutputFormats:
         assert "BP-Interface-Added" in text
         assert "Best practices to review" not in console_text(diff, breaking_only=True)
 
+    def test_markdown_starts_with_release_summary_and_breaking_first(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--markdown", "--impact"])
+        assert result.exit_code == 0
+        assert "## Summary" in result.output
+        assert "## Breaking changes" in result.output
+        assert result.output.index("## Breaking changes") < result.output.index("## Modified nodes")
+
     def test_markdown(self, tmp_path) -> None:
         _, _, diff = diff_texts(tmp_path, BASE, BASE.replace("</UANodeSet>", ADDED_TYPE + "</UANodeSet>"))
         text = markdown_text(diff)
         assert text.startswith("# Semantic diff")
         assert "## Added nodes" in text
+
+    def test_html_has_jump_navigation_to_each_section(self, tmp_path) -> None:
+        import re
+
+        _, _, diff = diff_texts(tmp_path, BASE, BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        page = html_text(diff)
+        assert "<nav" in page
+        assert 'href="#breaking-changes"' in page
+        assert 'id="breaking-changes"' in page
+        for target in re.findall(r'href="#([a-z0-9-]+)"', page):
+            assert f'id="{target}"' in page
 
     def test_html(self, tmp_path) -> None:
         _, _, diff = diff_texts(tmp_path, BASE.replace("</UANodeSet>", REMOVED_TYPE + "</UANodeSet>"), BASE)
@@ -624,6 +657,42 @@ def published_manifest(tmp_path: Path, uris: list[str]) -> Path:
 
 
 class TestCli:
+    def test_json_summary_only_is_a_small_dashboard_payload(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--json", "--summary-only"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["summary"]["breaking_changes"] == 1
+        assert payload["schema_version"]
+        for heavy in ("modified_nodes", "added_nodes", "removed_nodes", "breaking_changes"):
+            assert heavy not in payload
+
+    def test_diff_show_values_is_explicit(self) -> None:
+        compact = CliRunner().invoke(main, [
+            "diff", "examples/demo4/original.xml", "examples/demo4/modified.xml",
+            "--markdown",
+        ])
+        full = CliRunner().invoke(main, [
+            "diff", "examples/demo4/original.xml", "examples/demo4/modified.xml",
+            "--markdown", "--show-values",
+        ])
+        assert compact.exit_code == 0
+        assert full.exit_code == 0
+        assert "instance value" in compact.output.lower()
+        assert "<Value" in full.output
+
+    def test_diff_summary_only_hides_modified_details(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace("<DisplayName>JobDataType</DisplayName>", "<DisplayName>Job Data Type</DisplayName>"))
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--summary-only"])
+        assert result.exit_code == 0
+        assert "Summary" in result.output
+        assert "JobDataType" not in result.output
+
     def test_diff_console(self, tmp_path) -> None:
         old = write(tmp_path, "old.xml", BASE.replace("</UANodeSet>", REMOVED_TYPE + "</UANodeSet>"))
         new = write(tmp_path, "new.xml", BASE)
@@ -680,6 +749,17 @@ class TestCli:
         assert "old input failed semantic validation" in result.output
         assert "REF_TARGET_MISSING" in result.output
 
+    def test_console_layout_prioritizes_breaking_verdict(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        result = CliRunner().invoke(main, ["diff", str(old), str(new)])
+        assert result.exit_code == 0
+        assert "Release verdict:" in result.output
+        assert "Breaking findings:" in result.output
+
     def test_diff_validation_remains_opt_in(self, tmp_path) -> None:
         invalid = BASE.replace(
             "</References>",
@@ -693,7 +773,18 @@ class TestCli:
 
         assert result.exit_code == 0, result.output
         assert "No semantic differences found." in result.output
-    def test_fail_on_breaking_exits_1(self, tmp_path) -> None:
+    def test_v2_exit_codes_distinguish_usage_from_breaking(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        breaking = CliRunner().invoke(main, ["diff", str(old), str(new), "--exit-codes-v2", "--fail-on-breaking"])
+        assert breaking.exit_code == 3
+
+        usage = CliRunner().invoke(main, ["diff", str(tmp_path / "missing.xml"), str(new), "--exit-codes-v2"])
+        assert usage.exit_code == 2
+
         old = write(tmp_path, "old.xml", BASE)
         new = write(
             tmp_path,

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import NoReturn
 
@@ -28,6 +29,7 @@ import click
 from lxml.etree import XMLSchema
 from rich.console import Console
 from rich.json import JSON
+from rich.markup import escape
 from rich.panel import Panel
 from rich.tree import Tree
 
@@ -66,37 +68,128 @@ from nodeset_linker.validator.semantic import (
 console = Console()
 
 
-@click.group()
+@click.group(
+    epilog="Quick start:\n"
+    "  nodeset-linker analyze examples/config.yaml\n"
+    "  nodeset-linker link examples/config.yaml\n"
+    "  nodeset-linker validate out/reduced.xml --schema tests/data/schema/UANodeSet.xsd\n"
+    "  nodeset-linker diff old.xml new.xml --impact --fail-on-breaking"
+)
 def main() -> None:
     """OPC UA NodeSet Linker - semantic dependency linker and tree shaker."""
 
 
+def _working(message: str) -> AbstractContextManager[object]:
+    """A spinner on an interactive terminal; nothing at all in pipes and CI logs."""
+    if console.is_terminal:
+        return console.status(message)
+    return nullcontext()
+
+
 @main.command()
 @click.argument("config", type=Path)
-def analyze(config: Path) -> None:
+@click.option("--quiet", "-q", is_flag=True, help="Print a single result line only.")
+@click.option(
+    "--verbose", "-v", is_flag=True,
+    help="Also print the namespace report and the dependency tree.",
+)
+def analyze(config: Path, quiet: bool, verbose: bool) -> None:
     """Report the reduction without writing anything."""
     try:
-        result = LinkerPipeline(load_config(config)).analyze()
+        with _working("Loading NodeSets, resolving roots, validating..."):
+            result = LinkerPipeline(load_config(config)).analyze()
     except LinkerError as exc:
         _fail(str(exc))
 
+    if quiet:
+        stats = result.statistics
+        if stats is not None:
+            console.print(
+                f"analyzed: {stats.retained_nodes} retained, {stats.removed_nodes} removed, "
+                f"{stats.external_nodes} external",
+                soft_wrap=True,
+            )
+        return
+    _render_analysis_summary(config, result)
     _render_statistics(result.statistics)
     _render_external(result.external)
-    if result.namespace_report is not None:
+    _render_split_preview(result)
+    if verbose and result.namespace_report is not None:
         console.print(Panel(JSON(result.namespace_report.as_json()), title="Namespace report"))
-    if result.dependency_report is not None:
+    if verbose and result.dependency_report is not None:
         _render_dependency_tree(result.dependency_report)
     if result.validation is not None:
         _render_validation(result.validation)
+
+
+CONFIG_TEMPLATE = """\
+# nodeset-linker configuration - edit the paths and roots, then run:
+#   nodeset-linker analyze {name}
+nodesets:
+  - path/to/Opc.Ua.NodeSet2.xml
+  - path/to/YourCompanionSpec.NodeSet2.xml
+
+mode: STRICT            # STRICT | OPTIONAL_AWARE | RUNTIME | CUSTOM
+
+roots:
+  - browseName=YourRootType
+
+external: []            # ModelUris the consumer provides, e.g. http://opcfoundation.org/UA/
+
+output: out/reduced.xml
+"""
+
+
+@main.command()
+@click.argument("path", type=Path, default=Path("nodeset-linker.yaml"))
+def init(path: Path) -> None:
+    """Write a starter configuration file (never overwrites an existing one)."""
+    if path.exists():
+        _fail(f"{path} already exists; choose another name or delete it first")
+    if path.parent and not path.parent.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(CONFIG_TEMPLATE.format(name=path.as_posix()), encoding="utf-8", newline="\n")
+    console.print(f"[green]wrote[/] {path}", soft_wrap=True)
+    console.print("Next: edit nodesets and roots, then run:")
+    console.print(f"  nodeset-linker analyze {path}", soft_wrap=True, markup=False)
+
+
+@main.command()
+def examples() -> None:
+    """List the bundled demos and the command that runs each one."""
+    rows = (
+        ("demo1", "reduce the ShowCase model", "nodeset-linker link examples/demo1/config.yaml"),
+        (
+            "demo2",
+            "split export into a clean directory",
+            "nodeset-linker link examples/demo2/config.yaml --output out/demo2",
+        ),
+        (
+            "demo3",
+            "diff + impact + breaking gate",
+            "nodeset-linker diff examples/demo3/original.xml examples/demo3/modified.xml "
+            "--impact --fail-on-breaking",
+        ),
+        (
+            "demo4",
+            "standard-type changes and release gate",
+            "nodeset-linker diff examples/demo4/original.xml examples/demo4/modified.xml "
+            "--impact --fail-on-breaking",
+        ),
+    )
+    for name, purpose, command in rows:
+        console.print(f"[bold]{name}[/] - {purpose}", soft_wrap=True)
+        console.print(f"  {command}", soft_wrap=True, markup=False)
 
 
 @main.command()
 @click.argument("config", type=Path)
 @click.option(
     "--output", "-o", type=Path, default=None,
-    help="Override the output file (merged) or directory (split).",
+    help="Override the export destination: the file (merged) or directory (split).",
 )
-def link(config: Path, output: Path | None) -> None:
+@click.option("--quiet", "-q", is_flag=True, help="Print a single result line only.")
+def link(config: Path, output: Path | None, quiet: bool) -> None:
     """Reduce the nodesets and write merged or namespace-split output.
 
     Models listed under ``external`` are referenced but not shipped: their declarations are
@@ -113,10 +206,20 @@ def link(config: Path, output: Path | None) -> None:
                 )
             else:
                 cfg = cfg.model_copy(update={"output": str(output)})
-        result = LinkerPipeline(cfg).run()
+        with _working("Reducing and writing NodeSets..."):
+            result = LinkerPipeline(cfg).run()
     except LinkerError as exc:
         _fail(str(exc))
 
+    if quiet:
+        written = result.manifest_path or result.output_path
+        console.print(
+            f"linked: wrote {written}" if written else "linked: nothing written",
+            soft_wrap=True,
+            markup=False,
+        )
+        return
+    _render_link_summary(result)
     _render_statistics(result.statistics)
     _render_external(result.external)
     if result.manifest_path is not None:
@@ -174,7 +277,12 @@ def stats(output: Path) -> None:
     )
 
 
-@main.command()
+@main.command(
+    epilog="Validation levels:\n"
+    "  default: semantic model checks\n"
+    "  --schema: add XML/XSD validation\n"
+    "  --best-practices: add advisory review findings"
+)
 @click.argument("output", type=Path)
 @click.option(
     "--schema",
@@ -192,8 +300,17 @@ def stats(output: Path) -> None:
     is_flag=True,
     help="Exit with code 1 when the best-practice check finds any advisory or information item.",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Treat semantic validation warnings as failures (exit code 1).",
+)
 def validate(
-    output: Path, schema: Path | None, best_practices: bool, fail_on_best_practices: bool
+    output: Path,
+    schema: Path | None,
+    best_practices: bool,
+    fail_on_best_practices: bool,
+    strict: bool,
 ) -> None:
     """Validate a NodeSet file or split bundle: semantics, and XSD when ``--schema`` is given.
 
@@ -227,19 +344,43 @@ def validate(
         _render_lint(lint_report)
     if not report.ok:
         failures += len(report.errors)
+    if strict and report.ok and report.warnings:
+        click.echo(
+            f"Returning exit code 1: --strict treats {len(report.warnings)} warning(s) "
+            "as failures.",
+            err=True,
+        )
+        failures += len(report.warnings)
     if fail_on_best_practices and lint_report is not None and lint_report.findings:
         click.echo("Returning exit code 1: best-practice authoring findings found.", err=True)
         failures += len(lint_report.findings)
     if failures:
+        _render_status("FAILED")
         raise SystemExit(1)
+    _render_status("PASSED WITH WARNINGS" if report.warnings else "PASSED")
 
 
-@main.command()
+@main.command(
+    epilog="Common workflows:\n"
+    "  nodeset-linker diff old.xml new.xml --impact --fail-on-breaking\n"
+    "  nodeset-linker diff old.xml new.xml --markdown --output diff.md\n"
+    "  nodeset-linker diff old.xml new.xml --json --impact --fail-on-breaking"
+)
 @click.argument("old", type=Path)
 @click.argument("new", type=Path)
 @click.option("--json", "as_json", is_flag=True, help="Machine-readable JSON for CI/CD.")
 @click.option("--markdown", is_flag=True, help="Markdown report for a release note or PR.")
 @click.option("--html", is_flag=True, help="Self-contained HTML report.")
+@click.option(
+    "--summary-only",
+    is_flag=True,
+    help="Print only summary and release-verdict sections.",
+)
+@click.option(
+    "--show-values",
+    is_flag=True,
+    help="Include raw instance <Value> XML in human-readable reports.",
+)
 @click.option("--impact", is_flag=True, help="Show the dependent nodes of every change.")
 @click.option(
     "--impact-limit",
@@ -342,13 +483,24 @@ def validate(
     help="Report only this NodeClass (Variable, ObjectType, DataType, Method, Object, "
     "ReferenceType, View, VariableType, Interface); repeatable.",
 )
-@click.option("--output", "-o", type=Path, default=None, help="Write the report to a file.")
+@click.option(
+    "--output", "-o", type=Path, default=None,
+    help="Write the report (not the linked NodeSet) to this file; parent directories are created.",
+)
+@click.option(
+    "--exit-codes-v2",
+    is_flag=True,
+    help="Use stable exit codes: 0 success, 2 input/usage, 3 breaking, "
+    "4 advisory, 5 release verdict.",
+)
 def diff(
     old: Path,
     new: Path,
     as_json: bool,
     markdown: bool,
     html: bool,
+    summary_only: bool,
+    show_values: bool,
     impact: bool,
     impact_limit: int,
     context_paths: tuple[Path, ...],
@@ -367,6 +519,7 @@ def diff(
     exclude_namespaces: tuple[str, ...],
     node_classes: tuple[str, ...],
     output: Path | None,
+    exit_codes_v2: bool,
 ) -> None:
     """Compare two semantic OPC UA models.
 
@@ -409,7 +562,19 @@ def diff(
     """
     for path in (old, new):
         if not path.exists():
-            _fail(f"no nodeset file at {path}")
+            message = (
+                f"input not found: {path}\n"
+                "  Problem: the NodeSet file or split bundle path does not exist.\n"
+                "  Fix: check the path; for a split export, pass its directory or manifest.json."
+            )
+            if exit_codes_v2:
+                console.print(f"[bold red]error:[/] {message}", soft_wrap=True)
+                raise SystemExit(2)
+            _fail(
+                f"input not found: {path}\n"
+                "  Problem: the NodeSet file or split bundle path does not exist.\n"
+                "  Fix: check the path; for a split export, pass its directory or manifest.json."
+            )
     try:
         old_files = bundle_files(old, "old")
         new_files = bundle_files(new, "new")
@@ -474,6 +639,7 @@ def diff(
             result,
             release=None if release is None else release.as_json(),
             waivers=None if outcome is None else outcome.as_json(),
+            summary_only=summary_only,
         )
     elif markdown:
         text = markdown_text(
@@ -483,6 +649,8 @@ def diff(
             include_advisory=include_advisory,
             release=release,
             waivers=outcome,
+            show_values=show_values,
+            summary_only=summary_only,
         )
     elif html:
         text = html_text(
@@ -492,6 +660,8 @@ def diff(
             include_advisory=include_advisory,
             release=release,
             waivers=outcome,
+            show_values=show_values,
+            summary_only=summary_only,
         )
     else:
         text = console_text(
@@ -501,6 +671,8 @@ def diff(
             include_advisory=include_advisory,
             release=release,
             waivers=outcome,
+            show_values=show_values,
+            summary_only=summary_only,
         )
 
     if output is not None:
@@ -517,19 +689,32 @@ def diff(
 
     # WP 15: the gate reads unwaived findings only.  A waiver or --accept-breaking marks a
     # finding rather than deleting it, so the report keeps the fact and the reason.
-    if fail_on_breaking and (result.blocking_breaking() or result.blocking_namespaces()):
-        click.echo("Returning exit code 1: blocking breaking changes found.", err=True)
-        raise SystemExit(1)
-    if fail_on_advisory and (
+    breaking_gate = fail_on_breaking and bool(
+        result.blocking_breaking() or result.blocking_namespaces()
+    )
+    advisory_gate = fail_on_advisory and bool(
         result.blocking_advisory() or result.blocking_advisory_namespaces()
-    ):
+    )
+    release_gate = release is not None and not release.reusable
+    if not (as_json or markdown or html or output is not None):
+        # Only the human console report gets a status line; machine formats stay clean.
+        if breaking_gate or advisory_gate or release_gate:
+            _render_status("BLOCKED")
+        elif result.breaking or result.breaking_namespaces:
+            _render_status("REVIEW REQUIRED")
+        else:
+            _render_status("PASSED")
+    if breaking_gate:
+        click.echo("Returning exit code 1: blocking breaking changes found.", err=True)
+        raise SystemExit(3 if exit_codes_v2 else 1)
+    if advisory_gate:
         click.echo("Returning exit code 1: blocking advisory findings found.", err=True)
-        raise SystemExit(1)
-    if release is not None and not release.reusable:
+        raise SystemExit(4 if exit_codes_v2 else 1)
+    if release_gate:
         # The release question itself is the gate (§11.3): a published URI may not be extended
         # with breaking findings, so the release has to publish a versioned namespace.
         click.echo("Returning exit code 1: the release verdict is not reusable.", err=True)
-        raise SystemExit(1)
+        raise SystemExit(5 if exit_codes_v2 else 1)
 
 
 def _load_model(paths: Sequence[Path], label: str) -> SemanticModel:
@@ -669,25 +854,89 @@ def _node_class_filter(names: tuple[str, ...]) -> frozenset[NodeClass] | None:
 def _validate_schema(output: Path, schema: Path) -> int:
     """Validate the document against an XSD; returns the number of schema errors."""
     if not schema.exists():
-        console.print(f"[bold red]error:[/] schema not found: {schema}")
+        console.print(
+            f"[bold red]error:[/] schema not found: {escape(str(schema))}", soft_wrap=True
+        )
         raise SystemExit(1)
     try:
         document = parse_xml(output)
     except Exception as exc:  # any unreadable document is a validation failure
-        console.print(f"[bold red]error:[/] cannot read {output}: {exc}")
+        console.print(
+            f"[bold red]error:[/] cannot read {escape(str(output))}: {exc}", soft_wrap=True
+        )
         return 1
     try:
         xsd = XMLSchema(parse_xml(schema))
     except Exception as exc:  # a schema that cannot be read is a failure, not a crash
-        console.print(f"[bold red]error:[/] cannot read schema {schema}: {exc}")
+        console.print(
+            f"[bold red]error:[/] cannot read schema {escape(str(schema))}: {exc}", soft_wrap=True
+        )
         return 1
     if xsd.validate(document):
-        console.print(f"[green]schema validation passed[/] ({schema})")
+        console.print(
+            f"[green]schema validation passed[/] ({escape(str(schema))})", soft_wrap=True
+        )
         return 0
-    console.print(f"[red]schema errors in {output}[/]")
+    # Paths and lxml messages must stay intact: a wrapped filename is not a filename.
+    console.print(f"[red]schema errors in {escape(str(output))}[/]", soft_wrap=True)
     for error in xsd.error_log:
-        console.print(f"  [red]line {error.line}: {error.message}[/]")
+        console.print(f"  [red]line {error.line}: {escape(error.message)}[/]", soft_wrap=True)
     return 1
+
+
+def _render_link_summary(result: object) -> None:
+    """A concise success headline and verification commands after a link run."""
+    output_path = getattr(result, "output_path", None)
+    manifest_path = getattr(result, "manifest_path", None)
+    output_files = getattr(result, "output_files", {})
+    statistics = getattr(result, "statistics", None)
+
+    lines = ["[bold green]Link complete[/]"]
+    if manifest_path is not None:
+        lines.append(f"  wrote {len(output_files)} namespace file(s) + manifest")
+        lines.append(f"  destination: {manifest_path.parent}")
+    elif output_path is not None:
+        lines.append(f"  wrote: {output_path}")
+    else:
+        lines.append("  no output destination configured; no file was written")
+    if isinstance(statistics, Statistics):
+        lines.append(
+            f"  nodes: {statistics.retained_nodes} retained / "
+            f"{statistics.removed_nodes} removed / {statistics.external_nodes} external"
+        )
+
+    lines.append("[bold]Next:[/]")
+    destination = manifest_path if manifest_path is not None else output_path
+    if destination is not None:
+        lines.append(f"  nodeset-linker validate {destination}")
+        lines.append(f"  nodeset-linker stats {destination}")
+    console.print(Panel("\n".join(lines), title="Success", border_style="green"))
+
+
+def _render_analysis_summary(config: Path, result: object) -> None:
+    """A concise headline plus the exact next command after an analyze run."""
+    statistics = getattr(result, "statistics", None)
+    validation = getattr(result, "validation", None)
+    lines: list[str] = ["[bold green]Analysis complete[/]"]
+    if isinstance(statistics, Statistics):
+        lines.append(
+            f"  [bold]{statistics.original_nodes}[/] declared -> "
+            f"[bold]{statistics.retained_nodes}[/] retained / "
+            f"[bold]{statistics.removed_nodes}[/] removed / "
+            f"[bold]{statistics.external_nodes}[/] external"
+        )
+        lines.append(f"  reduction: {statistics.reduction_percent:.1f}%")
+    if validation is not None:
+        if validation.errors:
+            state = f"[red]blocked ({len(validation.errors)} error(s))[/]"
+        elif validation.warnings:
+            state = f"[yellow]passed with {len(validation.warnings)} warning(s)[/]"
+        else:
+            state = "[green]passed[/]"
+        lines.append(f"  validation: {state}")
+    lines.append("[bold]Next:[/] run the configured link command")
+    lines.append(f"  nodeset-linker link {config}")
+    console.print(Panel("\n".join(lines), title="Summary", border_style="green"))
 
 
 def _render_statistics(statistics: Statistics | None) -> None:
@@ -695,6 +944,17 @@ def _render_statistics(statistics: Statistics | None) -> None:
     if statistics is None:
         return
     console.print(Panel(JSON(statistics.as_json()), title="Statistics"))
+
+
+def _render_split_preview(result: object) -> None:
+    """Show planned split namespace files without writing them during analyze."""
+    namespace_report = getattr(result, "namespace_report", None)
+    output_files = getattr(namespace_report, "output_files", {})
+    if not output_files:
+        return
+    lines = [f"  {filename}" for filename in sorted(output_files.values())]
+    lines.append("  manifest.json")
+    console.print(Panel("\n".join(lines), title="Planned split output", border_style="cyan"))
 
 
 def _render_external(external: frozenset[str]) -> None:
@@ -707,6 +967,7 @@ def _render_external(external: frozenset[str]) -> None:
         return
     lines = [f"[cyan]{uri}[/]" for uri in sorted(external)]
     lines.append("[dim]declarations not in the file; the importer must provide them[/]")
+    lines.append("[bold]Consumer action:[/] load the listed models alongside this export")
     console.print(Panel("\n".join(lines), title="External dependencies"))
 
 
@@ -722,14 +983,15 @@ def _render_dependency_tree(report: DependencyReportData) -> None:
 
 
 def _render_validation(report: ValidationReport) -> None:
+    # Findings carry NodeIds and URIs: escape markup-like text and never hard-wrap them.
     if report.errors:
         console.print(f"[red]{len(report.errors)} error(s)[/]")
         for finding in report.errors:
-            console.print(f"  [red]{finding}[/]")
+            console.print(f"  [red]{escape(str(finding))}[/]", soft_wrap=True)
     if report.warnings:
         console.print(f"[yellow]{len(report.warnings)} warning(s)[/]")
         for finding in report.warnings:
-            console.print(f"  [yellow]{finding}[/]")
+            console.print(f"  [yellow]{escape(str(finding))}[/]", soft_wrap=True)
     if report.errors:
         return
     if report.warnings:
@@ -747,9 +1009,20 @@ def _render_lint(report: LintReport) -> None:
     console.print(f"[bold]best practices[/] - {report.summary()}")
     for severity, colour in ((Severity.ADVISORY, "yellow"), (Severity.INFO, "blue")):
         for item in report.by_severity(severity):
-            console.print(f"  [{colour}]{item}[/]")
+            console.print(f"  [{colour}]{escape(str(item))}[/]", soft_wrap=True)
     if not report.findings:
         console.print("[green]no best-practice findings[/]")
+
+
+def _render_status(status: str) -> None:
+    """The closing result line of a human-readable run: one place to look for the outcome."""
+    if status in {"FAILED", "BLOCKED"}:
+        colour = "red"
+    elif status == "PASSED":
+        colour = "green"
+    else:
+        colour = "yellow"
+    console.print(f"[bold {colour}]Status: {status}[/]")
 
 
 def _fail(message: str) -> NoReturn:

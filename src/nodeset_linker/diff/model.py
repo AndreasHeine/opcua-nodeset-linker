@@ -669,15 +669,22 @@ def json_text(
     *,
     release: Mapping[str, object] | None = None,
     waivers: Mapping[str, object] | None = None,
+    summary_only: bool = False,
 ) -> str:
     """Machine-readable report for CI/CD.
 
     ``release`` adds the release verdict as an extra key; ``waivers`` adds what WP 15
-    accepted.  Every existing key keeps its shape.
+    accepted.  Every existing key keeps its shape.  ``summary_only`` keeps just the header
+    and counts, which is what a dashboard needs.
     """
-    if release is None and waivers is None:
+    if release is None and waivers is None and not summary_only:
         return diff.as_json()
     payload = json.loads(diff.as_json())
+    if summary_only:
+        payload = {
+            key: payload[key]
+            for key in ("schema_version", "old", "new", "paper", "summary")
+        }
     if release is not None:
         payload["release"] = release
     if waivers is not None:

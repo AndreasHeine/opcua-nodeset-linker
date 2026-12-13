@@ -9,6 +9,7 @@ the HTML report additionally folds node sections into one collapsible block per 
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TypeVar
@@ -25,6 +26,7 @@ from nodeset_linker.diff.model import (
 from nodeset_linker.diff.release import ReleaseVerdict, release_text
 from nodeset_linker.diff.rules import RuleVerdict, Severity
 from nodeset_linker.diff.waivers import WaiverOutcome
+from nodeset_linker.models.identifiers import ExpandedNodeId
 from nodeset_linker.models.namespace import alias_from_uri
 
 #: A report entry, so the severity filter keeps its concrete type.
@@ -61,6 +63,8 @@ def console_text(
     include_advisory: bool = True,
     release: ReleaseVerdict | None = None,
     waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
 ) -> str:
     """Plain-text report for a terminal."""
     sections = _sections(
@@ -70,6 +74,8 @@ def console_text(
         include_advisory=include_advisory,
         release=release,
         waivers=waivers,
+        show_values=show_values,
+        summary_only=summary_only,
     )
     if not sections:
         return "No semantic differences found."
@@ -92,6 +98,8 @@ def markdown_text(
     include_advisory: bool = True,
     release: ReleaseVerdict | None = None,
     waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
 ) -> str:
     """Markdown report, usable as a release note or PR comment."""
     sections = _sections(
@@ -101,6 +109,8 @@ def markdown_text(
         include_advisory=include_advisory,
         release=release,
         waivers=waivers,
+        show_values=show_values,
+        summary_only=summary_only,
     )
     if not sections:
         return "No semantic differences found."
@@ -108,6 +118,12 @@ def markdown_text(
     if diff.old_source or diff.new_source:
         lines.append(f"- Old: `{diff.old_source}`")
         lines.append(f"- New: `{diff.new_source}`")
+        lines.append("")
+    breaking_count = len(diff.breaking) + len(diff.breaking_namespaces)
+    if breaking_count:
+        lines.append(
+            f"> Release review: {breaking_count} breaking finding(s) require review before reuse."
+        )
         lines.append("")
     for section in sections:
         lines.append(f"## {section.title}")
@@ -128,6 +144,8 @@ def html_text(
     include_advisory: bool = True,
     release: ReleaseVerdict | None = None,
     waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
 ) -> str:
     """Self-contained HTML report."""
     sections = _sections(
@@ -137,6 +155,8 @@ def html_text(
         include_advisory=include_advisory,
         release=release,
         waivers=waivers,
+        show_values=show_values,
+        summary_only=summary_only,
     )
     title = "Semantic diff"
     if diff.old_source:
@@ -159,7 +179,14 @@ def html_text(
             f"<p>Old: <code>{html.escape(diff.old_source)}</code>"
             f" &nbsp; New: <code>{html.escape(diff.new_source)}</code></p>"
         )
+    if len(sections) > 1:
+        links = " | ".join(
+            f'<a href="#{_anchor(section.title)}">{html.escape(section.title)}</a>'
+            for section in sections
+        )
+        parts.append(f'<nav aria-label="Report sections">{links}</nav>')
     for section in sections:
+        parts.append(f'<a id="{_anchor(section.title)}"></a>')
         parts.append(f"<h2>{html.escape(section.title)}</h2>")
         if section.plain:
             parts.append("<ul>")
@@ -190,6 +217,11 @@ def html_text(
                     parts.append("</ul></details>")
     parts.append("</body></html>")
     return "\n".join(parts)
+
+
+def _anchor(title: str) -> str:
+    """A stable HTML id for a section title, e.g. ``Breaking changes`` -> ``breaking-changes``."""
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
 #: Sections that describe nodes, and therefore can be grouped by namespace.
@@ -238,6 +270,8 @@ def _sections(
     include_advisory: bool,
     release: ReleaseVerdict | None = None,
     waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
 ) -> list[Section]:
     """Build the report structure shared by every format.
 
@@ -286,10 +320,23 @@ def _sections(
     if release is not None:
         sections.append(Section(title="Release verdict", plain=_release_lines(release)))
 
+    if summary_only:
+        return sections
+
     if not breaking_only and diff.added:
         sections.append(
             Section(title="Added nodes", entries=tuple(_node_line(e, limit) for e in diff.added))
         )
+
+    if diff.breaking:
+        sections.append(
+            Section(
+                title="Breaking changes",
+                entries=tuple(_breaking_line(entry) for entry in diff.breaking),
+            )
+        )
+    elif breaking_only:
+        sections.append(Section(title="Breaking changes", plain=("None",)))
 
     removed = kept(diff.removed)
     if removed:
@@ -302,7 +349,9 @@ def _sections(
         sections.append(
             Section(
                 title="Modified nodes",
-                entries=tuple(_modification_line(e, limit) for e in modified),
+                entries=tuple(
+                    _modification_line(e, limit, show_values=show_values) for e in modified
+                ),
             )
         )
 
@@ -332,17 +381,16 @@ def _sections(
     if impact and not breaking_only:
         total = total_impact(diff)
         if total:
-            sections.append(Section(title="Impact", plain=(_node_count(total),)))
-
-    if diff.breaking:
-        sections.append(
-            Section(
-                title="Breaking changes",
-                entries=tuple(_breaking_line(entry) for entry in diff.breaking),
+            namespace_counts = _impact_namespace_counts(diff)
+            namespace_summary = "Impact namespaces: " + ", ".join(
+                f"{alias} {count}" for alias, count in namespace_counts
             )
-        )
-    elif breaking_only:
-        sections.append(Section(title="Breaking changes", plain=("None",)))
+            sections.append(
+                Section(
+                    title="Impact",
+                    plain=(_node_count(total), namespace_summary),
+                )
+            )
 
     if diff.advisory and include_advisory and not breaking_only:
         sections.append(
@@ -368,7 +416,13 @@ def _summary_lines(
     ]
     if diff.renumbered:
         lines.append(f"Renumbered: {len(diff.renumbered)}")
-    lines.append(f"Breaking changes: {len(diff.breaking) + len(diff.breaking_namespaces)}")
+    breaking_count = len(diff.breaking) + len(diff.breaking_namespaces)
+    lines.append(f"Breaking changes: {breaking_count}")
+    if breaking_count:
+        lines.append("Release verdict: breaking changes require review")
+        lines.append(f"Breaking findings: {breaking_count}")
+    else:
+        lines.append("Release verdict: no breaking findings")
     advisory_namespaces = [
         entry for entry in diff.namespaces if entry.severity is Severity.ADVISORY
     ]
@@ -412,6 +466,24 @@ def _node_header(entry: NodeEntry | NodeModification | RenumberedNode) -> str:
     )
 
 
+def _impact_namespace_counts(diff: SemanticDiff) -> tuple[tuple[str, int], ...]:
+    """Exact impacted-node counts grouped by NamespaceUri alias for the summary."""
+    counts: dict[str, int] = {}
+    identifiers: set[ExpandedNodeId] = set()
+    for removed_entry in diff.removed:
+        identifiers.update(removed_entry.impact_ids)
+    for modified_entry in diff.modified:
+        identifiers.update(modified_entry.impact_ids)
+    for renumbered_entry in diff.renumbered:
+        identifiers.update(renumbered_entry.impact_ids)
+    for node_id in identifiers:
+        namespace = getattr(node_id, "namespace", None) or ""
+        alias_value = alias_from_uri(namespace) if namespace else None
+        alias = alias_value or "unknown"
+        counts[alias] = counts.get(alias, 0) + 1
+    return tuple(sorted(counts.items()))
+
+
 def _node_count(count: int, *, prefix: str = "Total Impact: ") -> str:
     """An impact count in one line, singular for one node."""
     return f"{prefix}{count} node" if count == 1 else f"{prefix}{count} nodes"
@@ -439,8 +511,15 @@ def _node_line(entry: NodeEntry, limit: int | None) -> Entry:
     )
 
 
-def _modification_line(entry: NodeModification, limit: int | None) -> Entry:
-    details = tuple(change.describe() for change in entry.changes)
+def _modification_line(
+    entry: NodeModification, limit: int | None, *, show_values: bool = False
+) -> Entry:
+    details = tuple(
+        change.describe()
+        if show_values or change.kind != "value"
+        else "Instance value changed (use --show-values for old/new XML)"
+        for change in entry.changes
+    )
     return Entry(
         header=_node_header(entry),
         details=details + _impact_details(entry.impact, count_only=True, limit=limit),
