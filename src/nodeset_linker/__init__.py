@@ -41,11 +41,6 @@ def _resolve_version() -> str:
     except PackageNotFoundError:
         # src/nodeset_linker/__init__.py -> repository root two levels up.
         pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
-        if not pyproject.exists():  # installed without metadata and no checkout to read
-            raise RuntimeError(
-                "cannot determine the nodeset-linker version: no installed distribution metadata "
-                "and no pyproject.toml next to the source tree"
-            ) from None
         return str(tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"])
 
 

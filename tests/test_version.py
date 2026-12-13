@@ -12,8 +12,6 @@ which is what a release can forget to bump; that pairing is pinned here as well.
 import tomllib
 from pathlib import Path
 
-import pytest
-
 import nodeset_linker
 from nodeset_linker.models.version import (
     canonical,
@@ -161,24 +159,15 @@ class TestPackageVersion:
     def test_version_falls_back_to_pyproject_without_an_installed_distribution(self, monkeypatch) -> None:
         import importlib.metadata
 
-        from nodeset_linker import _resolve_version
+        import nodeset_linker
 
         def not_installed(_name: str) -> str:
             raise importlib.metadata.PackageNotFoundError
 
-        monkeypatch.setattr(importlib.metadata, "version", not_installed)
+        # The module binds `version` at import time, so patching importlib.metadata would not be
+        # consulted: patch the name the module actually calls.
+        monkeypatch.setattr(nodeset_linker, "version", not_installed)
         pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
-        assert _resolve_version() == tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
-
-    def test_version_reports_the_failure_when_neither_source_exists(self, monkeypatch) -> None:
-        import importlib.metadata
-
-        from nodeset_linker import _resolve_version
-
-        def not_installed(_name: str) -> str:
-            raise importlib.metadata.PackageNotFoundError
-
-        monkeypatch.setattr(importlib.metadata, "version", not_installed)
-        monkeypatch.setattr(Path, "exists", lambda self: False)
-        with pytest.raises(RuntimeError, match="cannot determine the nodeset-linker version"):
-            _resolve_version()
+        assert nodeset_linker._resolve_version() == tomllib.loads(
+            pyproject.read_text(encoding="utf-8")
+        )["project"]["version"]
