@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AndreasHeine/opcua-nodeset-linker/blob/main/src/nodeset_linker/data/diff-report.schema.json",
+  "title": "OPC UA NodeSet Linker semantic diff report",
+  "description": "Stable core contract for nodeset-linker diff --json, schema_version 1.0. Unknown fields are allowed for additive evolution.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "old",
+    "new",
+    "summary",
+    "added_nodes",
+    "removed_nodes",
+    "modified_nodes",
+    "renumbered_nodes",
+    "namespace_changes",
+    "breaking_changes",
+    "advisory_changes"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "old": {"type": "string"},
+    "new": {"type": "string"},
+    "paper": {"type": "string"},
+    "summary": {
+      "type": "object",
+      "required": [
+        "old_nodes", "new_nodes", "added_nodes", "removed_nodes", "modified_nodes",
+        "renumbered_nodes", "breaking_changes", "advisory_changes", "advisory_nodes",
+        "info_nodes", "namespace_changes", "identical", "waived_changes"
+      ],
+      "properties": {
+        "old_nodes": {"type": "integer", "minimum": 0},
+        "new_nodes": {"type": "integer", "minimum": 0},
+        "added_nodes": {"type": "integer", "minimum": 0},
+        "removed_nodes": {"type": "integer", "minimum": 0},
+        "modified_nodes": {"type": "integer", "minimum": 0},
+        "renumbered_nodes": {"type": "integer", "minimum": 0},
+        "breaking_changes": {"type": "integer", "minimum": 0},
+        "advisory_changes": {"type": "integer", "minimum": 0},
+        "advisory_nodes": {"type": "integer", "minimum": 0},
+        "info_nodes": {"type": "integer", "minimum": 0},
+        "namespace_changes": {"type": "integer", "minimum": 0},
+        "identical": {"type": "boolean"},
+        "waived_changes": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": true
+    },
+    "added_nodes": {"$ref": "#/$defs/nodeEntries"},
+    "removed_nodes": {"$ref": "#/$defs/nodeEntries"},
+    "modified_nodes": {"$ref": "#/$defs/modifiedEntries"},
+    "renumbered_nodes": {"$ref": "#/$defs/renumberedEntries"},
+    "namespace_changes": {"type": "array", "items": {"type": "object"}},
+    "breaking_changes": {"$ref": "#/$defs/changeFindings"},
+    "advisory_changes": {"$ref": "#/$defs/changeFindings"},
+    "release": {"type": "object"},
+    "waivers": {"type": "object"}
+  },
+  "$defs": {
+    "severity": {"type": "string", "enum": ["breaking", "advisory", "info"]},
+    "verdict": {
+      "type": "object",
+      "required": ["severity", "rule_id", "rationale"],
+      "properties": {
+        "severity": {"$ref": "#/$defs/severity"},
+        "rule_id": {"type": "string", "minLength": 1},
+        "rationale": {"type": "string"},
+        "clause": {"type": ["string", "null"]},
+        "paper": {"type": "string"},
+        "waived": {"type": "boolean"},
+        "waived_by": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "nodeEntry": {
+      "type": "object",
+      "required": ["label", "node_id", "namespace", "namespace_uri", "node_class", "breaking", "severity", "verdicts"],
+      "properties": {
+        "label": {"type": "string"},
+        "node_id": {"type": "string"},
+        "namespace": {"type": "string"},
+        "namespace_uri": {"type": "string"},
+        "node_class": {"type": "string"},
+        "breaking": {"type": "boolean"},
+        "severity": {"$ref": "#/$defs/severity"},
+        "verdicts": {"type": "array", "items": {"$ref": "#/$defs/verdict"}},
+        "impacted_nodes": {"type": "array", "items": {"type": "string"}},
+        "impacted_labels": {"type": "array", "items": {"type": "string"}},
+        "impact_count": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": true
+    },
+    "nodeEntries": {"type": "array", "items": {"$ref": "#/$defs/nodeEntry"}},
+    "change": {
+      "type": "object",
+      "required": ["area", "kind", "subject", "old", "new", "breaking", "text"],
+      "properties": {
+        "area": {"type": "string"},
+        "kind": {"type": "string"},
+        "subject": {"type": ["string", "null"]},
+        "old": {},
+        "new": {},
+        "breaking": {"type": "boolean"},
+        "text": {"type": "string"},
+        "severity": {"$ref": "#/$defs/severity"},
+        "rule_id": {"type": "string"},
+        "rationale": {"type": "string"},
+        "clause": {"type": ["string", "null"]},
+        "waived": {"type": "boolean"},
+        "waived_by": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "modifiedEntry": {
+      "allOf": [
+        {"$ref": "#/$defs/nodeEntry"},
+        {
+          "type": "object",
+          "required": ["changes"],
+          "properties": {"changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}}
+        }
+      ]
+    },
+    "modifiedEntries": {"type": "array", "items": {"$ref": "#/$defs/modifiedEntry"}},
+    "renumberedEntry": {
+      "type": "object",
+      "required": ["label", "namespace", "namespace_uri", "node_class", "old_node_id", "new_node_id", "confidence", "breaking", "severity", "verdicts", "changes"],
+      "properties": {
+        "label": {"type": "string"},
+        "namespace": {"type": "string"},
+        "namespace_uri": {"type": "string"},
+        "node_class": {"type": "string"},
+        "old_node_id": {"type": "string"},
+        "new_node_id": {"type": "string"},
+        "confidence": {"type": "string", "enum": ["exact", "heuristic"]},
+        "breaking": {"type": "boolean"},
+        "severity": {"$ref": "#/$defs/severity"},
+        "verdicts": {"type": "array", "items": {"$ref": "#/$defs/verdict"}},
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}},
+        "impacted_nodes": {"type": "array", "items": {"type": "string"}},
+        "impacted_labels": {"type": "array", "items": {"type": "string"}},
+        "impact_count": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": true
+    },
+    "renumberedEntries": {"type": "array", "items": {"$ref": "#/$defs/renumberedEntry"}},
+    "changeFinding": {
+      "type": "object",
+      "required": ["label", "node_id", "reason", "breaking"],
+      "properties": {
+        "label": {"type": "string"},
+        "node_id": {"type": "string"},
+        "reason": {"type": "string"},
+        "affected_nodes": {"type": ["integer", "null"], "minimum": 0},
+        "breaking": {"type": "boolean"},
+        "severity": {"$ref": "#/$defs/severity"},
+        "rule_id": {"type": ["string", "null"]},
+        "rationale": {"type": ["string", "null"]},
+        "clause": {"type": ["string", "null"]},
+        "waived": {"type": "boolean"},
+        "waived_by": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "changeFindings": {"type": "array", "items": {"$ref": "#/$defs/changeFinding"}}
+  },
+  "additionalProperties": true
+}

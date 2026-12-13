@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 
+import jsonschema
 import pytest
 from click.testing import CliRunner
 from lxml.etree import XMLSchema, fromstring, parse, tostring
@@ -124,6 +126,24 @@ def test_pipeline_partition_equivalence(tmp_path, mode, external) -> None:
         result.namespace_report.output_files
     )
     assert manifest["external_models"] == external
+
+
+def test_split_manifest_validates_against_published_schema(tmp_path) -> None:
+    model = load_nodesets([DATA / "ua_base.xml", DATA / "machinery.xml"])
+    directory = tmp_path / "split"
+    export_split(model, set(model.nodes), directory)
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    schema = json.loads(
+        files("nodeset_linker")
+        .joinpath("data", "split-manifest.schema.json")
+        .read_text(encoding="utf-8")
+    )
+
+    jsonschema.validate(manifest, schema)
+
+    manifest["schema_version"] = "99.0"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(manifest, schema)
 
 
 def test_cross_file_datatypes_custom_reference_types_and_headers(tmp_path) -> None:

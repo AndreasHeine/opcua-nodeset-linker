@@ -15,7 +15,7 @@ from nodeset_linker.lint.report import LintFinding, finding
 from nodeset_linker.lint.rules import LINT_RULES, LintRule
 from nodeset_linker.models.identifiers import UA_NAMESPACE_URI, ExpandedNodeId
 from nodeset_linker.models.namespace import alias_from_uri
-from nodeset_linker.models.node import UANode
+from nodeset_linker.models.node import UADataType, UANode
 from nodeset_linker.models.node_class import ModellingRule, NodeClass, NodeRole
 from nodeset_linker.repository.model import SemanticModel
 
@@ -678,6 +678,46 @@ def _namespace_uri_findings(model: SemanticModel) -> list[LintFinding]:
     return found
 
 
+def _model_version_findings(model: SemanticModel) -> list[LintFinding]:
+    """Ask authors to review missing ModelVersion without asserting version applicability."""
+    found: list[LintFinding] = []
+    for uri, info in sorted(model.models.items()):
+        if uri == UA_NAMESPACE_URI or info.model_version:
+            continue
+        found.append(
+            finding(
+                _rule("MODEL_VERSION_NOT_DECLARED"),
+                f"Model {uri} does not declare ModelVersion; review whether the target "
+                "NodeSet and OPC UA specification version require it",
+            )
+        )
+    return found
+
+
+def _datatype_encoding_findings(model: SemanticModel) -> list[LintFinding]:
+    """Flag custom structured types that declare no encoding relationship to review."""
+    found: list[LintFinding] = []
+    for node in model.iter_nodes():
+        if (
+            not isinstance(node, UADataType)
+            or node.node_id.namespace == UA_NAMESPACE_URI
+            or node.definition is None
+            or node.definition.kind not in {"Structure", "Union"}
+        ):
+            continue
+        if any(reference.type_name == "HasEncoding" for reference in node.references):
+            continue
+        found.append(
+            finding(
+                _rule("DATATYPE_ENCODING_MISSING"),
+                f"{node.browse_name.name} has no HasEncoding reference; review the encoding "
+                "declarations required by the target application and OPC UA version",
+                node.node_id,
+            )
+        )
+    return found
+
+
 def run(model: SemanticModel) -> list[LintFinding]:
     """All best-practice findings of one model."""
     findings: list[LintFinding] = []
@@ -692,6 +732,8 @@ def run(model: SemanticModel) -> list[LintFinding]:
         _audit_event_findings,
         _document_findings,
         _namespace_uri_findings,
+        _model_version_findings,
+        _datatype_encoding_findings,
     )
     for check in checks:
         findings.extend(check(model))

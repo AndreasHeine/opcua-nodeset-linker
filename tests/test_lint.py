@@ -15,7 +15,7 @@ from nodeset_linker.cli.main import main
 from nodeset_linker.diff.rules import Severity
 from nodeset_linker.lint import LINT_RULES, LintReport, lint_model
 from nodeset_linker.models.identifiers import ExpandedNodeId, QualifiedName
-from nodeset_linker.models.namespace import DocumentInfo, Namespace
+from nodeset_linker.models.namespace import DocumentInfo, ModelInfo, Namespace
 from nodeset_linker.models.node import (
     Definition,
     EnumValue,
@@ -211,13 +211,23 @@ def enum_type(
 def structure_type(
     browse: str, number: int, fields: tuple[tuple[str, ExpandedNodeId], ...]
 ) -> UADataType:
-    return data_type(browse, number, definition=structure_definition(fields))
+    return data_type(
+        browse,
+        number,
+        refs=(_ref("HasEncoding", _id(number + 100_000)),),
+        definition=structure_definition(fields),
+    )
 
 
 def structure_of(
     number: int, fields: tuple[StructureField, ...], browse: str = "JobDataType"
 ) -> UADataType:
-    return data_type(browse, number, definition=Definition(kind="Structure", fields=fields))
+    return data_type(
+        browse,
+        number,
+        refs=(_ref("HasEncoding", _id(number + 100_000)),),
+        definition=Definition(kind="Structure", fields=fields),
+    )
 
 
 def reference_type(
@@ -292,7 +302,7 @@ def clean_model() -> list[UANode]:
     pump_status = data_type(
         "PumpStatusDataType",
         9010,
-        refs=subtypes(ua(24)),
+        refs=(*subtypes(ua(24)), _ref("HasEncoding", _id(100_010))),
         definition=structure_definition((("State", _id(9011)), ("ErrorCode", ua(23)))),
     )
     pump_state = data_type(
@@ -603,6 +613,74 @@ class TestSeverityDiscipline:
         slugs = {rule.rule_id for rule in LINT_RULES.values()}
         assert {"BP-Naming-PascalCase", "BP-Filename-Convention"} <= slugs
 
+    def test_structured_datatype_without_encoding_reference_is_reported(self) -> None:
+        node = data_type(
+            "PumpDataType",
+            9000,
+            definition=structure_definition((("State", UA_STATUS_CODE),)),
+        )
+        report = lint([node])
+
+        item = next(item for item in report.findings if item.code == "DATATYPE_ENCODING_MISSING")
+        assert item.rule_id == "OPC-UA-Datatype-Encoding-Missing"
+        assert item.node_id == _id(9000)
+        assert "HasEncoding" in item.message
+
+    def test_structured_datatype_with_encoding_reference_is_not_reported(self) -> None:
+        node = data_type(
+            "PumpDataType",
+            9000,
+            refs=(_ref("HasEncoding", _id(9001)),),
+            definition=structure_definition((("State", UA_STATUS_CODE),)),
+        )
+
+        assert "DATATYPE_ENCODING_MISSING" not in codes(lint([node]))
+
+    def test_enum_datatype_does_not_require_encoding_completeness_lint(self) -> None:
+        assert "DATATYPE_ENCODING_MISSING" not in codes(lint([enum_type("PumpStateEnum", 9000)]))
+
+    def test_standard_namespace_datatype_is_not_checked_for_companion_encoding(self) -> None:
+        standard_type = data_type(
+            "StandardPayload",
+            9000,
+            definition=structure_definition((("State", UA_STATUS_CODE),)),
+            namespace=UA_NS,
+        )
+
+        assert "DATATYPE_ENCODING_MISSING" not in codes(lint([standard_type]))
+
+    def test_missing_model_version_is_a_review_finding_not_a_conformance_error(self) -> None:
+        model = model_of([])
+        model.models[Machinery_NS] = ModelInfo(
+            namespace_uri=Machinery_NS,
+            model_name="Machinery",
+            version="1.0.0",
+        )
+
+        report = lint_model(model)
+        item = next(item for item in report.findings if item.code == "MODEL_VERSION_NOT_DECLARED")
+        assert item.severity is Severity.INFO
+        assert item.rule_id == "OPC-UA-ModelVersion-Missing"
+        assert item.clause is None
+        assert Machinery_NS in item.message
+        assert "review whether" in item.message
+
+    def test_model_with_model_version_has_no_missing_version_finding(self) -> None:
+        model = model_of([])
+        model.models[Machinery_NS] = ModelInfo(
+            namespace_uri=Machinery_NS,
+            model_name="Machinery",
+            model_version="1.0.0",
+        )
+
+        assert "MODEL_VERSION_NOT_DECLARED" not in codes(lint_model(model))
+
+    def test_ua_core_is_not_linted_for_companion_model_version(self) -> None:
+        model = model_of([])
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_name="UA")
+
+        assert "MODEL_VERSION_NOT_DECLARED" not in codes(lint_model(model))
+
     def test_summary_counts_the_severity_buckets(self) -> None:
         report = lint([], namespaces={VENDOR_NS: Namespace(uri="http://vendor.example.com/acme")})
         assert report.summary() == "0 advisory finding(s), 1 information finding(s)"
@@ -628,3 +706,28 @@ class TestCli:
         result = CliRunner().invoke(main, ["validate", str(MACHINERY)])
         assert result.exit_code == 0
         assert "best practices" not in result.output
+
+    def test_best_practices_reports_model_without_model_version(self, tmp_path) -> None:
+        source = MACHINERY.read_text(encoding="utf-8")
+        draft = tmp_path / "draft.xml"
+        draft.write_text(source.replace(' ModelVersion="1.0.1"', "", 1), encoding="utf-8")
+
+        result = CliRunner().invoke(main, ["validate", str(draft), "--best-practices"])
+
+        assert result.exit_code == 0, result.output
+        assert "OPC-UA-ModelVersion-Missing" in result.output
+        assert "review whether" in result.output
+
+    def test_authoring_gate_fails_only_when_opted_in(self) -> None:
+        result = CliRunner().invoke(
+            main,
+            ["validate", str(MACHINERY), "--fail-on-best-practices"],
+        )
+        assert result.exit_code == 1
+        assert "best practices" in result.output
+        assert "authoring findings" in result.output
+
+    def test_best_practice_findings_remain_non_gating_by_default(self) -> None:
+        result = CliRunner().invoke(main, ["validate", str(MACHINERY), "--best-practices"])
+        assert result.exit_code == 0
+        assert "best practices" in result.output

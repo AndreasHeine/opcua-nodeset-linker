@@ -128,12 +128,14 @@ the modified model as deployment-ready or import it into a production server unc
 ## 4. Generate reports
 
 The included [Markdown analysis](diff.md) and [JSON analysis](diff.json) are generated
-by the existing CLI:
+from the CLI. From the repository root, regenerate both demo3 and demo4 reports with:
 
 ```powershell
-nodeset-linker diff examples\demo3\original.xml examples\demo3\modified.xml --impact --markdown --output examples\demo3\diff.md
-nodeset-linker diff examples\demo3\original.xml examples\demo3\modified.xml --impact --json --output examples\demo3\diff.json
+.venv\Scripts\python.exe scripts\regenerate_demo_reports.py
 ```
+
+`tests/test_example_artifacts.py` checks that the committed Markdown and JSON match the current
+engine. Update the narrative in this README whenever regenerated results change.
 
 Optional browser-readable output:
 
@@ -141,8 +143,8 @@ Optional browser-readable output:
 nodeset-linker diff examples\demo3\original.xml examples\demo3\modified.xml --impact --html --output out\demo3-diff.html
 ```
 
-Create `out` first if it does not exist; the report command does not create parent
-directories. Regenerate reports after changing either input.
+The CLI creates report parent directories as needed. Regenerate reports after changing either
+input or the semantic diff rules.
 
 ## 5. Exercise a CI breaking-change gate
 

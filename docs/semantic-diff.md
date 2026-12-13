@@ -221,7 +221,7 @@ nodeset-linker diff old.xml new.xml [--json | --markdown | --html] [--impact]
                     [--impact-limit N] [--context FILE ...]
                     [--breaking] [--advisory/--no-advisory]
                     [--namespace URI_OR_ALIAS ...] [--exclude-namespace URI_OR_ALIAS ...]
-                    [--node-class CLASS ...]
+                    [--node-class CLASS ...] [--validate]
                     [--fail-on-breaking] [--fail-on-advisory] [--waive RULE_ID ...]
                     [--waiver-file FILE] [--accept-breaking]
                     [--release-verdict] [--baseline DIR|manifest.json] [-o FILE]
@@ -230,6 +230,8 @@ nodeset-linker diff old.xml new.xml [--json | --markdown | --html] [--impact]
 * exactly **two inputs**; each is a NodeSet file, or a split-export **bundle** — a directory
   holding `manifest.json`, or that manifest itself — whose namespace files are merged into one
   `SemanticModel` (`_bundle_files` + `load_nodesets(..., tolerate_duplicates=True)`);
+* `--validate` validates both complete semantic models before report scoping; it is opt-in and does
+  not perform XSD validation. Invalid inputs fail before a semantic diff is rendered;
 * an inconsistent re-declaration inside one side does not abort the run: the first declaration is
   kept and the diff reports an advisory `BP-Merge-Conflict` naming both documents (§3.2.17);
 * impact is computed whenever `--impact`, `--breaking`, `--fail-on-breaking` or `--context` is
@@ -446,9 +448,11 @@ the `clause` it comes from, so the mapping lives in the report rather than in a 
     now followed for at most `INHERITANCE_DEPTH_LIMIT` (3) hops, so a base-type removal reports the
     near generations rather than the whole subtype forest. Component and interface chains are still
     followed fully: they are real consumers, not generations.
-19. **Impact is expensive.** `SemanticGraph.from_model()` is built twice per run, and a BFS is
-    run per changed node/entry; nothing is cached or shared across entries. `--context` adds one
-    graph per consumer file, so a wide fan-out run pays for every consumer model it loads.
+19. **Impact is expensive** *(partly closed)*. `SemanticGraph.from_model()` is built once for
+    each old, new and context model. Reverse incoming edges are now cached lazily per graph, so
+    repeated walks do not repeatedly ask NetworkX for the same vertex's incoming edges. A BFS is
+    still run per queried change, and `--context` still adds one graph per consumer model; a shared
+    multi-source BFS and cross-run model/graph cache remain open.
 
 ### 5.5 Classification gaps
 
@@ -489,15 +493,15 @@ the `clause` it comes from, so the mapping lives in the report rather than in a 
     side declares exits 1 instead of reporting nothing. Browse-name globs,
     `--ua-baseline off` and a drill-down of what changed inside a namespace whose totals moved are
     still open.
-26. **Performance scales poorly.** Parsing both models is O(total nodes); impact is
-    O(changed nodes × graph). For a registry-scale comparison (UA.xml ~5k nodes plus many
-    companion specs, thousands of changed nodes between releases), the repeated graph builds
-    and per-node BFS dominate runtime and memory; there is no incremental/cached mode.
-    The quadratic hotspots inside the engine are gone: lint duplicate grouping, method
-    argument lookup (a per-side index keyed by method identity) and namespace subset
-    marking each make a single pass.  Remaining known gaps, *not* fixed here: the split
-    export re-scans the shared model for every document, and the validator makes several
-    full passes over the model instead of one grouped pass.
+26. **Performance scales poorly** *(partly addressed)*. Parsing both models remains O(total nodes),
+    and impact still runs a BFS per queried change. `diff/impact.py` now caches incoming edges on
+    demand within each graph, avoiding repeated NetworkX edge lookup for vertices revisited by
+    multiple walks. `scripts/benchmark_diff.py` measures load, compare, impact and render stages;
+    it has no fragile timing gate. A shared multi-source BFS and cross-run cache remain open for
+    registry-scale releases. The quadratic hotspots inside the engine are gone: lint duplicate
+    grouping, method argument lookup (a per-side index keyed by method identity) and namespace
+    subset marking each make a single pass. Remaining gaps: split export re-scans the shared model
+    per document, and validation makes several full passes instead of one grouped pass.
 27. **Report output does not scale** *(partly closed)*. Impact lists truncate at
     `--impact-limit` names per entry (default 50) and say how many more there are; the flat
     breaking list grows linearly; there is no paging, no per-node drill-down and no CSV export.
@@ -642,12 +646,13 @@ release comparison):
     (`impacted_nodes`) and keeps labels for humans (`impacted_labels`); `--context <paths…>` loads
     context models — the providers of externalized specs — so consumers in sibling specs are
     counted, and `--impact-limit N` bounds what a report lists while the count stays exact.
-    Reverse inheritance edges stop after 3 hops. What is still open is the shared multi-source BFS
-    of item 13: each context file adds a graph build.
-13. **Performance**: build the two graphs once, index reverse edges once, compute a shared
-    multi-source BFS; cache parsed models and graphs (e.g. content-hash keyed) for repeated
-    release comparisons; optionally fingerprint namespaces and skip unchanged ones before
-    node-level comparison.
+    Reverse inheritance edges stop after 3 hops. Incoming edges are cached lazily within each
+    graph for repeated walks. What remains open is the shared multi-source BFS and cross-run cache
+    in item 13; each context model still needs its own graph build.
+13. **Performance** *(partly implemented)*: reverse incoming edges are cached on demand per graph,
+    and `scripts/benchmark_diff.py` measures the stages without imposing a timing threshold. Still
+    open: shared multi-source BFS, content-hash caches for repeated comparisons, and namespace
+    fingerprints to skip unchanged namespaces before node-level comparison.
 14. **Grouped, scalable reports** *(partly implemented)*: the HTML report groups each node section
     by namespace inside a collapsible `<details>` block carrying the node count, so a release
     spanning many namespaces stays readable. Still open: HTML anchors, Markdown release-note mode
@@ -706,9 +711,10 @@ release comparison):
     suffix it should carry (§11.2.6), and deprecations inside a kept NamespaceUri are advised
     (§14.3). Still open: `Categories` carrying a deprecation marker as a non-breaking removal
     candidate.
-25. **Bundle validation CLI**: `nodeset-linker validate --bundle out/split/` validating the
-    split-export bundle + manifest together (today only single files validate; the usage guide
-    shows a manual Python snippet).
+25. **Bundle validation CLI** *(implemented)*: `validate` and `stats` accept a split-export
+    directory or its `manifest.json`;
+    validation checks every namespace file as one semantic model. Legacy manifests remain readable;
+     unknown declared versions and paths outside the bundle are rejected.
 26. **Explain × diff**: `explain --node X --diff old.xml new.xml` — "why did this node change /
     disappear between releases", reusing the explainer over both models.
 27. **Interactive/HTML drill-down**: HTML report with per-node dependency trees and impact

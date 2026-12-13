@@ -1,7 +1,7 @@
 # Semantic diff
 
-- Old: `examples\demo3\original.xml`
-- New: `examples\demo3\modified.xml`
+- Old: `examples/demo3/original.xml`
+- New: `examples/demo3/modified.xml`
 
 ## Summary
 - Nodes: 1110 → 1110

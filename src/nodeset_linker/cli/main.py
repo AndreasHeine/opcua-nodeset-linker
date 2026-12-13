@@ -53,6 +53,7 @@ from nodeset_linker.models.namespace import alias_from_uri
 from nodeset_linker.models.node_class import NodeClass
 from nodeset_linker.pipeline import LinkerPipeline
 from nodeset_linker.reports.data import DependencyReportData, Statistics
+from nodeset_linker.repository.bundle import bundle_files
 from nodeset_linker.repository.model import SemanticModel, load_nodesets
 from nodeset_linker.utils.errors import LinkerError
 from nodeset_linker.utils.xml import parse_xml
@@ -154,9 +155,9 @@ def explain(config: Path, node: str) -> None:
 @main.command()
 @click.argument("output", type=Path)
 def stats(output: Path) -> None:
-    """Show node statistics of a produced NodeSet."""
+    """Show node statistics of a produced NodeSet or split-export bundle."""
     try:
-        model = load_nodesets([output])
+        model = load_nodesets(bundle_files(output, "input"))
     except LinkerError as exc:
         _fail(str(exc))
     console.print(
@@ -186,8 +187,15 @@ def stats(output: Path) -> None:
     is_flag=True,
     help="Also report OPC 11030 best practices; advisory findings never fail the command.",
 )
-def validate(output: Path, schema: Path | None, best_practices: bool) -> None:
-    """Validate a produced NodeSet: semantics, and the XSD when ``--schema`` is given.
+@click.option(
+    "--fail-on-best-practices",
+    is_flag=True,
+    help="Exit with code 1 when the best-practice check finds any advisory or information item.",
+)
+def validate(
+    output: Path, schema: Path | None, best_practices: bool, fail_on_best_practices: bool
+) -> None:
+    """Validate a NodeSet file or split bundle: semantics, and XSD when ``--schema`` is given.
 
     Without ``--schema`` this is *semantic* validation only — reference targets, type
     hierarchies, encodings, namespace links and subset markers.  Schema conformance is a
@@ -197,23 +205,31 @@ def validate(output: Path, schema: Path | None, best_practices: bool) -> None:
     dependency: references into it are accepted, references into any other namespace that
     the file does not contain are errors.
 
-    ``--best-practices`` adds the OPC 11030 lint pass on top of the semantic findings.  Its
-    findings are advisory and information only, so they are printed but never change the exit
-    code: a lint finding says *look at this*, not *this broke*.
+    ``--best-practices`` adds the OPC 11030 lint pass on top of the semantic findings. Its
+    findings are advisory and information only, so they do not change the exit code by default.
+    ``--fail-on-best-practices`` opts into a draft-authoring gate and runs the same pass even when
+    ``--best-practices`` was not separately specified.
     """
     failures = 0
-    if schema is not None:
-        failures += _validate_schema(output, schema)
+    lint_report: LintReport | None = None
     try:
-        model = load_nodesets([output])
+        files = bundle_files(output, "input")
+        model = load_nodesets(files)
     except LinkerError as exc:
         _fail(str(exc))
+    if schema is not None:
+        for path in files:
+            failures += _validate_schema(path, schema)
     report = validate_model(model, external=declared_external_namespaces(model))
     _render_validation(report)
-    if best_practices:
-        _render_lint(lint_model(model))
+    if best_practices or fail_on_best_practices:
+        lint_report = lint_model(model)
+        _render_lint(lint_report)
     if not report.ok:
         failures += len(report.errors)
+    if fail_on_best_practices and lint_report is not None and lint_report.findings:
+        click.echo("Returning exit code 1: best-practice authoring findings found.", err=True)
+        failures += len(lint_report.findings)
     if failures:
         raise SystemExit(1)
 
@@ -295,6 +311,12 @@ def validate(output: Path, schema: Path | None, best_practices: bool) -> None:
     "were externalized (§11.2), not removed (§3.2.16), so they are information.",
 )
 @click.option(
+    "--validate",
+    "validate_inputs",
+    is_flag=True,
+    help="Run semantic validation on both complete inputs before comparing them.",
+)
+@click.option(
     "--namespace",
     "include_namespaces",
     multiple=True,
@@ -340,6 +362,7 @@ def diff(
     show_release: bool,
     baseline: Path | None,
     reduced_export: bool,
+    validate_inputs: bool,
     include_namespaces: tuple[str, ...],
     exclude_namespaces: tuple[str, ...],
     node_classes: tuple[str, ...],
@@ -357,6 +380,10 @@ def diff(
     Each side may be one NodeSet file *or a split-export bundle* — a directory holding
     ``manifest.json`` (or that manifest itself): its namespace files are merged into one
     model, so a namespace-split release compares as the model it replaced.
+
+    ``--validate`` validates each complete input semantically before any namespace or node-class
+    scoping. It is opt-in so existing diff workflows retain their current behavior. It does not
+    perform XSD validation.
 
     ``--namespace``, ``--exclude-namespace`` and ``--node-class`` scope the comparison. They
     filter *both* models, so a namespace or node class left out is simply not reported, and
@@ -383,8 +410,21 @@ def diff(
     for path in (old, new):
         if not path.exists():
             _fail(f"no nodeset file at {path}")
-    old_model = _load_model(_bundle_files(old, "old"), "old")
-    new_model = _load_model(_bundle_files(new, "new"), "new")
+    try:
+        old_files = bundle_files(old, "old")
+        new_files = bundle_files(new, "new")
+    except LinkerError as exc:
+        _fail(str(exc))
+    old_model = _load_model(old_files, "old")
+    new_model = _load_model(new_files, "new")
+    if validate_inputs:
+        for label, model in (("old", old_model), ("new", new_model)):
+            validation = validate_model(
+                model, external=declared_external_namespaces(model)
+            )
+            _render_validation(validation)
+            if not validation.ok:
+                _fail(f"{label} input failed semantic validation")
     _validate_namespace_filters([old_model, new_model], include_namespaces, exclude_namespaces)
     old_model = _scoped(old_model, include_namespaces, exclude_namespaces, node_classes)
     new_model = _scoped(new_model, include_namespaces, exclude_namespaces, node_classes)
@@ -392,8 +432,8 @@ def diff(
     result = diff_models(
         old_model,
         new_model,
-        old_source=str(old),
-        new_source=str(new),
+        old_source=old.as_posix(),
+        new_source=new.as_posix(),
         reduced_export=reduced_export,
     )
     result.impact_limit = impact_limit
@@ -401,7 +441,13 @@ def diff(
         for path in context_paths:
             if not path.exists():
                 _fail(f"no nodeset file at {path}")
-        context = [_load_model(_bundle_files(path, "context"), "context") for path in context_paths]
+        try:
+            context_files = [bundle_files(path, "context") for path in context_paths]
+        except LinkerError as exc:
+            _fail(str(exc))
+        context = [
+            _load_model(paths, "context") for paths in context_files
+        ]
     else:
         context = []
     if impact or breaking_only or fail_on_breaking or context:
@@ -484,53 +530,6 @@ def diff(
         # with breaking findings, so the release has to publish a versioned namespace.
         click.echo("Returning exit code 1: the release verdict is not reusable.", err=True)
         raise SystemExit(1)
-
-
-def _bundle_files(path: Path, label: str) -> list[Path]:
-    """The NodeSet files one diff input stands for.
-
-    A file is itself; a directory (or a ``manifest.json``) is a split-export bundle, whose
-    namespace files together are the model.  Manifest order is used, so a bundle compares as
-    the same model its merged form would be.
-    """
-    manifest = (
-        path / "manifest.json"
-        if path.is_dir()
-        else path if path.name == "manifest.json"
-        else None
-    )
-    if manifest is None:
-        return [path]
-    if not manifest.is_file():
-        _fail(f"{label}: {path} is a directory without manifest.json — a bundle needs one")
-    try:
-        payload = json.loads(manifest.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        _fail(f"{label}: {manifest} is not valid JSON: {exc}")
-    entries = payload.get("namespaces", []) if isinstance(payload, dict) else []
-    bundle_root = manifest.parent.resolve()
-    files: list[Path] = []
-    for entry in entries:
-        if not isinstance(entry, dict) or not entry.get("output_file"):
-            continue
-        raw = str(entry["output_file"])
-        candidate = (manifest.parent / raw).resolve()
-        try:
-            # A manifest is data, not trust: entries must stay inside the bundle directory,
-            # so a crafted manifest cannot read files outside it (or via absolute paths).
-            candidate.relative_to(bundle_root)
-        except ValueError:
-            _fail(
-                f"{label}: {manifest} names {raw!r}, which lies outside the bundle "
-                "directory — manifest entries must stay inside the bundle"
-            )
-        files.append(candidate)
-    if not files:
-        _fail(f"{label}: {manifest} lists no namespace files")
-    missing = [str(file) for file in files if not file.is_file()]
-    if missing:
-        _fail(f"{label}: {manifest} names files that are not there: {', '.join(missing)}")
-    return files
 
 
 def _load_model(paths: Sequence[Path], label: str) -> SemanticModel:
@@ -687,7 +686,7 @@ def _validate_schema(output: Path, schema: Path) -> int:
         return 0
     console.print(f"[red]schema errors in {output}[/]")
     for error in xsd.error_log:
-        console.print(f"  [red]line {error.line_number}: {error.message}[/]")
+        console.print(f"  [red]line {error.line}: {error.message}[/]")
     return 1
 
 

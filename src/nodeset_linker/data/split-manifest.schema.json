@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AndreasHeine/opcua-nodeset-linker/blob/main/src/nodeset_linker/data/split-manifest.schema.json",
+  "title": "OPC UA NodeSet Linker split-export manifest",
+  "description": "Manifest contract for split-export bundles, schema_version 1.0. Unknown fields are allowed for additive evolution.",
+  "type": "object",
+  "required": ["schema_version", "export_mode", "namespaces", "dependencies", "external_models"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "export_mode": {"const": "split"},
+    "namespaces": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/namespaceEntry"}
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {"type": "string", "format": "uri"}
+      }
+    },
+    "external_models": {
+      "type": "array",
+      "items": {"type": "string", "format": "uri"},
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "namespaceEntry": {
+      "type": "object",
+      "required": ["uri", "output_file"],
+      "properties": {
+        "uri": {"type": "string", "format": "uri"},
+        "output_file": {"type": "string", "minLength": 1},
+        "alias": {"type": "string"},
+        "version": {"type": "string"},
+        "publication_date": {"type": "string"},
+        "model_version": {"type": "string"},
+        "xml_schema_uri": {"type": "string", "format": "uri"}
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}
