@@ -27,6 +27,13 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_output_option_help_says_what_each_command_writes(self) -> None:
+        link_help = " ".join(CliRunner().invoke(main, ["link", "--help"]).output.split())
+        diff_help = " ".join(CliRunner().invoke(main, ["diff", "--help"]).output.split())
+        assert "export destination" in link_help
+        assert "Write the report" in diff_help
+        assert "not the linked NodeSet" in diff_help
+
     def test_findings_print_identifiers_verbatim_without_wrapping(self, monkeypatch) -> None:
         from nodeset_linker.cli.main import _render_validation, console
         from nodeset_linker.validator.semantic import Finding, ValidationReport

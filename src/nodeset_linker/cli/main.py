@@ -186,7 +186,7 @@ def examples() -> None:
 @click.argument("config", type=Path)
 @click.option(
     "--output", "-o", type=Path, default=None,
-    help="Override the output file (merged) or directory (split).",
+    help="Override the export destination: the file (merged) or directory (split).",
 )
 @click.option("--quiet", "-q", is_flag=True, help="Print a single result line only.")
 def link(config: Path, output: Path | None, quiet: bool) -> None:
@@ -481,7 +481,10 @@ def validate(
     help="Report only this NodeClass (Variable, ObjectType, DataType, Method, Object, "
     "ReferenceType, View, VariableType, Interface); repeatable.",
 )
-@click.option("--output", "-o", type=Path, default=None, help="Write the report to a file.")
+@click.option(
+    "--output", "-o", type=Path, default=None,
+    help="Write the report (not the linked NodeSet) to this file; parent directories are created.",
+)
 @click.option(
     "--exit-codes-v2",
     is_flag=True,
