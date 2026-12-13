@@ -77,13 +77,17 @@ class Explainer:
             raise ResolutionError(f"unknown node {query!r}")
         matches = self._model.find_by_browse_name(query) or self._model.find_by_display_name(query)
         if not matches:
-            raise ResolutionError(f"unknown node {query!r}")
+            raise ResolutionError(
+                f"No node matches {query!r}. Try a BrowseName or DisplayName; "
+                "if names repeat across namespaces, use an exact NodeId such as "
+                "nsu=http://opcfoundation.org/UA/;i=24"
+            )
         if len(matches) > 1:
             retained = [m for m in matches if m.node_id in self._closure.ids()]
             if len(retained) == 1:
                 return retained[0].node_id
             raise ResolutionError(
-                f"{query!r} matches several nodes: "
+                f"{query!r} matches several nodes; choose an exact NodeId instead of a name: "
                 + ", ".join(str(m.node_id) for m in matches[:5])
                 + "; disambiguate with a NodeId"
             )

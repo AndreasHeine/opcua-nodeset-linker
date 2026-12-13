@@ -81,10 +81,14 @@ class TestCli:
         assert result.exit_code == 0, result.output
         assert "removed" in result.output
 
-    def test_explain_unknown_node_fails(self, tmp_path) -> None:
+    def test_explain_unknown_node_fails_with_recovery_guidance(self, tmp_path) -> None:
         result = CliRunner().invoke(main, ["explain", "--node", "Nope", str(config_file(tmp_path))])
         assert result.exit_code == 1
         assert "error:" in result.output
+        assert "No node matches" in result.output
+        assert "try" in result.output.lower()
+        assert "BrowseName" in result.output
+        assert "NodeId" in result.output
 
     def test_stats_of_produced_nodeset(self, tmp_path) -> None:
         CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
