@@ -41,6 +41,12 @@ class TestCli:
         assert "--impact --fail-on-breaking" in result.output
         assert "--json --impact" in result.output
 
+    def test_external_dependency_panel_names_consumer_action(self, tmp_path) -> None:
+        result = CliRunner().invoke(main, ["analyze", "examples/demo1/config.yaml"])
+        assert result.exit_code == 0
+        assert "Consumer action:" in result.output
+        assert "load" in result.output.lower()
+
     def test_analyze_reports_statistics(self, tmp_path) -> None:
         result = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
         assert result.exit_code == 0, result.output

@@ -824,6 +824,7 @@ def _render_external(external: frozenset[str]) -> None:
         return
     lines = [f"[cyan]{uri}[/]" for uri in sorted(external)]
     lines.append("[dim]declarations not in the file; the importer must provide them[/]")
+    lines.append("[bold]Consumer action:[/] load the listed models alongside this export")
     console.print(Panel("\n".join(lines), title="External dependencies"))
 
 
