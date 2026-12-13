@@ -422,7 +422,11 @@ def diff(
     """
     for path in (old, new):
         if not path.exists():
-            _fail(f"no nodeset file at {path}")
+            _fail(
+                f"input not found: {path}\n"
+                "  Problem: the NodeSet file or split bundle path does not exist.\n"
+                "  Fix: check the path; for a split export, pass its directory or manifest.json."
+            )
     try:
         old_files = bundle_files(old, "old")
         new_files = bundle_files(new, "new")

@@ -295,6 +295,14 @@ class TestCli:
             assert "error:" in result.output
             assert "Traceback" not in result.output
 
+    def test_missing_diff_input_names_the_problem_and_expected_fix(self, tmp_path) -> None:
+        missing = tmp_path / "missing.xml"
+        result = CliRunner().invoke(main, ["diff", str(missing), str(DATA / "machinery.xml")])
+        assert result.exit_code == 1
+        assert "input not found" in result.output
+        assert str(missing) in result.output
+        assert "check the path" in result.output
+
     def test_missing_input_files_fail_without_tracebacks(self, tmp_path) -> None:
         missing = tmp_path / "missing.xml"
         for command in ("stats", "validate"):
