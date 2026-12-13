@@ -17,7 +17,52 @@ For the broader project vision and target users, see the [project exposé](docs/
 
 ## Sponsors
 
-[konzeptpark GmbH](https://konzeptpark.de)
+[![Sponsored by konzeptpark GmbH](https://img.shields.io/badge/Sponsored_by-konzeptpark_GmbH-00A3CC)](https://konzeptpark.de)
+
+| Sponsor | What they do |
+| --- | --- |
+| [konzeptpark GmbH](https://konzeptpark.de) | IT system house (Lahnau, DE) — OPC UA solutions and information-model generation for industry |
+
+konzeptpark GmbH sponsors this project. Their OPC UA work is the same information-model problem this
+tool addresses: model generation and conformance for industrial systems, so the review findings this
+tool produces are the findings they hit in customer projects.
+
+→ [konzeptpark.de](https://konzeptpark.de) · [OPC UA solutions](https://konzeptpark.de/iiot/opc-ua/)
+
+### Fund it or cooperate
+
+The project is Apache 2.0 and stays that way: funding does not change the licence, and funded work
+lands as ordinary public PRs. What funding buys is *pace* and *focus*.
+
+**Funding routes**
+
+- GitHub Sponsors — [github.com/AndreasHeine](https://github.com/AndreasHeine), recurring or one-off;
+  the repo's Sponsor button points at the sponsor list above.
+- Direct contact for a larger contribution or a sponsorship agreement: open a
+  [discussion](https://github.com/AndreasHeine/opcua-nodeset-linker/discussions) and I will answer.
+
+**Ways to cooperate**
+
+| You are | What cooperation looks like |
+| --- | --- |
+| Machine builder / integrator | Fund work on the part of the workflow you use daily: reduction, upgrade checks, release notes |
+| Companion-spec office or consortium | Fund the release-governance side: more rules, waiver tooling, changelog automation |
+| Server or editor vendor | Fund integration support — CI usage, JSON contract stability, embedding in a test suite |
+| Conformance-test or tooling vendor | Build on the semantic layer instead of re-parsing XML; co-shape the JSON contract |
+| Anyone with a gap | Open an issue describing the missing behaviour; funded items are prioritised, unfunded ones stay in the roadmap |
+
+**What a sponsor gets**
+
+- Branding here and in the release notes, and a named contributor record in the commits they funded.
+- A say in ordering the roadmap. Known open items are written down in
+  [docs/semantic-diff.md](docs/semantic-diff.md) and the browser UI concept in
+  [docs/ui-concept.md](docs/ui-concept.md), so "what could be funded next" is a real list, not a promise.
+- Work delivered the same way as everything else: tests, CI green, documented, released to PyPI.
+
+**What funding does not do**
+
+It does not close the source, add a licence fee, or gate features behind a paid tier. The engine, the
+rules and the report formats stay public.
 
 ## Install
 
