@@ -19,6 +19,7 @@ def test_committed_demo_reports_match_the_current_diff_engine(tmp_path: Path) ->
         for report in REPORT_NAMES:
             committed = REPO_ROOT / "examples" / demo / report
             actual = generated / demo / report
+            assert b"\r\n" not in actual.read_bytes(), f"{actual} uses CRLF"
             assert actual.read_bytes() == committed.read_bytes(), (
                 f"{committed.relative_to(REPO_ROOT)} is stale; run "
                 "python scripts/regenerate_demo_reports.py"

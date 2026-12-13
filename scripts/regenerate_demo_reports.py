@@ -41,7 +41,7 @@ def generate_demo_reports(
                         "--impact",
                         f"--{report_format}",
                         "--output",
-                        str(output),
+                        output.as_posix(),
                     ],
                 )
                 if result.exit_code != 0:

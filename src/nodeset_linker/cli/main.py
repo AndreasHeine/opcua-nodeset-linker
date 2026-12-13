@@ -508,7 +508,7 @@ def diff(
         # that asks for `dist/diff.html` does not fail on a path that does not exist yet.
         if output.parent and not output.parent.exists():
             output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(f"{text}\n", encoding="utf-8")
+        output.write_text(f"{text}\n", encoding="utf-8", newline="\n")
         console.print(f"[green]wrote[/] {output}")
     elif as_json or markdown or html:
         click.echo(text)

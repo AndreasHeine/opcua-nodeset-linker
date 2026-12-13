@@ -1,0 +1,8 @@
+* text=auto
+
+# Generated reports and scripts use repository-stable LF bytes.
+examples/**/diff.md text eol=lf
+examples/**/diff.json text eol=lf
+scripts/*.py text eol=lf
+src/nodeset_linker/**/*.py text eol=lf
+tests/*.py text eol=lf
