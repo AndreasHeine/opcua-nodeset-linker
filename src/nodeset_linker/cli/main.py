@@ -66,7 +66,13 @@ from nodeset_linker.validator.semantic import (
 console = Console()
 
 
-@click.group()
+@click.group(
+    epilog="Quick start:\n"
+    "  nodeset-linker analyze examples/config.yaml\n"
+    "  nodeset-linker link examples/config.yaml\n"
+    "  nodeset-linker validate out/reduced.xml --schema tests/data/schema/UANodeSet.xsd\n"
+    "  nodeset-linker diff old.xml new.xml --impact --fail-on-breaking"
+)
 def main() -> None:
     """OPC UA NodeSet Linker - semantic dependency linker and tree shaker."""
 
@@ -236,7 +242,12 @@ def validate(
         raise SystemExit(1)
 
 
-@main.command()
+@main.command(
+    epilog="Common workflows:\n"
+    "  nodeset-linker diff old.xml new.xml --impact --fail-on-breaking\n"
+    "  nodeset-linker diff old.xml new.xml --markdown --output diff.md\n"
+    "  nodeset-linker diff old.xml new.xml --json --impact --fail-on-breaking"
+)
 @click.argument("old", type=Path)
 @click.argument("new", type=Path)
 @click.option("--json", "as_json", is_flag=True, help="Machine-readable JSON for CI/CD.")

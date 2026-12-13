@@ -27,6 +27,20 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_top_level_help_shows_workflow_examples(self) -> None:
+        result = CliRunner().invoke(main, ["--help"])
+        assert result.exit_code == 0
+        assert "Quick start" in result.output
+        assert "nodeset-linker analyze" in result.output
+        assert "nodeset-linker diff" in result.output
+
+    def test_diff_help_shows_common_release_workflow(self) -> None:
+        result = CliRunner().invoke(main, ["diff", "--help"])
+        assert result.exit_code == 0
+        assert "Common workflows" in result.output
+        assert "--impact --fail-on-breaking" in result.output
+        assert "--json --impact" in result.output
+
     def test_analyze_reports_statistics(self, tmp_path) -> None:
         result = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
         assert result.exit_code == 0, result.output
