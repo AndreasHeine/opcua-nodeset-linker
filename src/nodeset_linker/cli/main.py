@@ -98,6 +98,38 @@ def analyze(config: Path) -> None:
         _render_validation(result.validation)
 
 
+CONFIG_TEMPLATE = """\
+# nodeset-linker configuration - edit the paths and roots, then run:
+#   nodeset-linker analyze {name}
+nodesets:
+  - path/to/Opc.Ua.NodeSet2.xml
+  - path/to/YourCompanionSpec.NodeSet2.xml
+
+mode: STRICT            # STRICT | OPTIONAL_AWARE | RUNTIME | CUSTOM
+
+roots:
+  - browseName=YourRootType
+
+external: []            # ModelUris the consumer provides, e.g. http://opcfoundation.org/UA/
+
+output: out/reduced.xml
+"""
+
+
+@main.command()
+@click.argument("path", type=Path, default=Path("nodeset-linker.yaml"))
+def init(path: Path) -> None:
+    """Write a starter configuration file (never overwrites an existing one)."""
+    if path.exists():
+        _fail(f"{path} already exists; choose another name or delete it first")
+    if path.parent and not path.parent.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(CONFIG_TEMPLATE.format(name=path.as_posix()), encoding="utf-8", newline="\n")
+    console.print(f"[green]wrote[/] {path}", soft_wrap=True)
+    console.print("Next: edit nodesets and roots, then run:")
+    console.print(f"  nodeset-linker analyze {path}", soft_wrap=True, markup=False)
+
+
 @main.command()
 def examples() -> None:
     """List the bundled demos and the command that runs each one."""

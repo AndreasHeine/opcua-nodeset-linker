@@ -27,6 +27,18 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_init_writes_a_loadable_template_and_never_overwrites(self, tmp_path) -> None:
+        from nodeset_linker.config.schema import load_config
+
+        target = tmp_path / "linker.yaml"
+        result = CliRunner().invoke(main, ["init", str(target)])
+        assert result.exit_code == 0, result.output
+        assert load_config(target).roots
+
+        again = CliRunner().invoke(main, ["init", str(target)])
+        assert again.exit_code == 1
+        assert "already exists" in again.output
+
     def test_examples_command_lists_demo_workflows(self) -> None:
         result = CliRunner().invoke(main, ["examples"])
         assert result.exit_code == 0
