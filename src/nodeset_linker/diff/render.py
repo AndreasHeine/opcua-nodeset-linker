@@ -309,6 +309,16 @@ def _sections(
             Section(title="Added nodes", entries=tuple(_node_line(e, limit) for e in diff.added))
         )
 
+    if diff.breaking:
+        sections.append(
+            Section(
+                title="Breaking changes",
+                entries=tuple(_breaking_line(entry) for entry in diff.breaking),
+            )
+        )
+    elif breaking_only:
+        sections.append(Section(title="Breaking changes", plain=("None",)))
+
     removed = kept(diff.removed)
     if removed:
         sections.append(
@@ -363,16 +373,6 @@ def _sections(
                 )
             )
 
-    if diff.breaking:
-        sections.append(
-            Section(
-                title="Breaking changes",
-                entries=tuple(_breaking_line(entry) for entry in diff.breaking),
-            )
-        )
-    elif breaking_only:
-        sections.append(Section(title="Breaking changes", plain=("None",)))
-
     if diff.advisory and include_advisory and not breaking_only:
         sections.append(
             Section(
@@ -397,7 +397,13 @@ def _summary_lines(
     ]
     if diff.renumbered:
         lines.append(f"Renumbered: {len(diff.renumbered)}")
-    lines.append(f"Breaking changes: {len(diff.breaking) + len(diff.breaking_namespaces)}")
+    breaking_count = len(diff.breaking) + len(diff.breaking_namespaces)
+    lines.append(f"Breaking changes: {breaking_count}")
+    if breaking_count:
+        lines.append("Release verdict: breaking changes require review")
+        lines.append(f"Breaking findings: {breaking_count}")
+    else:
+        lines.append("Release verdict: no breaking findings")
     advisory_namespaces = [
         entry for entry in diff.namespaces if entry.severity is Severity.ADVISORY
     ]

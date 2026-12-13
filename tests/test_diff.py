@@ -709,6 +709,17 @@ class TestCli:
         assert "old input failed semantic validation" in result.output
         assert "REF_TARGET_MISSING" in result.output
 
+    def test_console_layout_prioritizes_breaking_verdict(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        result = CliRunner().invoke(main, ["diff", str(old), str(new)])
+        assert result.exit_code == 0
+        assert "Release verdict:" in result.output
+        assert "Breaking findings:" in result.output
+
     def test_diff_validation_remains_opt_in(self, tmp_path) -> None:
         invalid = BASE.replace(
             "</References>",
