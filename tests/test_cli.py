@@ -238,6 +238,12 @@ class TestCli:
         assert result.exit_code == 1
         assert "error:" in result.output
 
+    def test_analyze_split_preview_names_planned_files(self, tmp_path) -> None:
+        result = CliRunner().invoke(main, ["analyze", "examples/config_split.yaml"])
+        assert result.exit_code == 0
+        assert "Planned split output" in result.output
+        assert "manifest.json" in result.output
+
     def test_analyze_with_modelling_rule_custom(self, tmp_path) -> None:
         """End-to-end: a ``modellingRule=`` rule must survive decisions over rule-less nodes."""
         config = tmp_path / "custom.yaml"

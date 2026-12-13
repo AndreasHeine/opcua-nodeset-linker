@@ -89,6 +89,7 @@ def analyze(config: Path) -> None:
     _render_analysis_summary(config, result)
     _render_statistics(result.statistics)
     _render_external(result.external)
+    _render_split_preview(result)
     if result.namespace_report is not None:
         console.print(Panel(JSON(result.namespace_report.as_json()), title="Namespace report"))
     if result.dependency_report is not None:
@@ -800,6 +801,17 @@ def _render_statistics(statistics: Statistics | None) -> None:
     if statistics is None:
         return
     console.print(Panel(JSON(statistics.as_json()), title="Statistics"))
+
+
+def _render_split_preview(result: object) -> None:
+    """Show planned split namespace files without writing them during analyze."""
+    namespace_report = getattr(result, "namespace_report", None)
+    output_files = getattr(namespace_report, "output_files", {})
+    if not output_files:
+        return
+    lines = [f"  {filename}" for filename in sorted(output_files.values())]
+    lines.append("  manifest.json")
+    console.print(Panel("\n".join(lines), title="Planned split output", border_style="cyan"))
 
 
 def _render_external(external: frozenset[str]) -> None:
