@@ -21,11 +21,9 @@ For the broader project vision and target users, see the [project exposé](docs/
 
 | Sponsor | What they do |
 | --- | --- |
-| [konzeptpark GmbH](https://konzeptpark.de) | IT system house (Lahnau, DE) — OPC UA solutions and information-model generation for industry |
+| [konzeptpark GmbH](https://konzeptpark.de) | IT system house (Lahnau, DE) — Industrial software engineering, OPC UA solutions, and information-model generation. |
 
-konzeptpark GmbH sponsors this project. Their OPC UA work is the same information-model problem this
-tool addresses: model generation and conformance for industrial systems, so the review findings this
-tool produces are the findings they hit in customer projects.
+konzeptpark GmbH sponsors opcua-nodeset-linker to support open-source tooling for reliable OPC UA information models. The project's validation, semantic analysis, and change-impact capabilities address practical challenges encountered in industrial integration and customer projects.
 
 → [konzeptpark.de](https://konzeptpark.de) · [OPC UA solutions](https://konzeptpark.de/iiot/opc-ua/)
 
