@@ -253,6 +253,16 @@ def validate(
 @click.option("--json", "as_json", is_flag=True, help="Machine-readable JSON for CI/CD.")
 @click.option("--markdown", is_flag=True, help="Markdown report for a release note or PR.")
 @click.option("--html", is_flag=True, help="Self-contained HTML report.")
+@click.option(
+    "--summary-only",
+    is_flag=True,
+    help="Print only summary and release-verdict sections.",
+)
+@click.option(
+    "--show-values",
+    is_flag=True,
+    help="Include raw instance <Value> XML in human-readable reports.",
+)
 @click.option("--impact", is_flag=True, help="Show the dependent nodes of every change.")
 @click.option(
     "--impact-limit",
@@ -368,6 +378,8 @@ def diff(
     as_json: bool,
     markdown: bool,
     html: bool,
+    summary_only: bool,
+    show_values: bool,
     impact: bool,
     impact_limit: int,
     context_paths: tuple[Path, ...],
@@ -515,6 +527,8 @@ def diff(
             include_advisory=include_advisory,
             release=release,
             waivers=outcome,
+            show_values=show_values,
+            summary_only=summary_only,
         )
     elif html:
         text = html_text(
@@ -524,6 +538,8 @@ def diff(
             include_advisory=include_advisory,
             release=release,
             waivers=outcome,
+            show_values=show_values,
+            summary_only=summary_only,
         )
     else:
         text = console_text(
@@ -533,6 +549,8 @@ def diff(
             include_advisory=include_advisory,
             release=release,
             waivers=outcome,
+            show_values=show_values,
+            summary_only=summary_only,
         )
 
     if output is not None:

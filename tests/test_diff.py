@@ -624,6 +624,28 @@ def published_manifest(tmp_path: Path, uris: list[str]) -> Path:
 
 
 class TestCli:
+    def test_diff_show_values_is_explicit(self) -> None:
+        compact = CliRunner().invoke(main, [
+            "diff", "examples/demo4/original.xml", "examples/demo4/modified.xml",
+            "--markdown",
+        ])
+        full = CliRunner().invoke(main, [
+            "diff", "examples/demo4/original.xml", "examples/demo4/modified.xml",
+            "--markdown", "--show-values",
+        ])
+        assert compact.exit_code == 0
+        assert full.exit_code == 0
+        assert "instance value" in compact.output.lower()
+        assert "<Value" in full.output
+
+    def test_diff_summary_only_hides_modified_details(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace("<DisplayName>JobDataType</DisplayName>", "<DisplayName>Job Data Type</DisplayName>"))
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--summary-only"])
+        assert result.exit_code == 0
+        assert "Summary" in result.output
+        assert "JobDataType" not in result.output
+
     def test_diff_console(self, tmp_path) -> None:
         old = write(tmp_path, "old.xml", BASE.replace("</UANodeSet>", REMOVED_TYPE + "</UANodeSet>"))
         new = write(tmp_path, "new.xml", BASE)

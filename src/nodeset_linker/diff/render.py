@@ -61,6 +61,8 @@ def console_text(
     include_advisory: bool = True,
     release: ReleaseVerdict | None = None,
     waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
 ) -> str:
     """Plain-text report for a terminal."""
     sections = _sections(
@@ -70,6 +72,8 @@ def console_text(
         include_advisory=include_advisory,
         release=release,
         waivers=waivers,
+        show_values=show_values,
+        summary_only=summary_only,
     )
     if not sections:
         return "No semantic differences found."
@@ -92,6 +96,8 @@ def markdown_text(
     include_advisory: bool = True,
     release: ReleaseVerdict | None = None,
     waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
 ) -> str:
     """Markdown report, usable as a release note or PR comment."""
     sections = _sections(
@@ -101,6 +107,8 @@ def markdown_text(
         include_advisory=include_advisory,
         release=release,
         waivers=waivers,
+        show_values=show_values,
+        summary_only=summary_only,
     )
     if not sections:
         return "No semantic differences found."
@@ -128,6 +136,8 @@ def html_text(
     include_advisory: bool = True,
     release: ReleaseVerdict | None = None,
     waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
 ) -> str:
     """Self-contained HTML report."""
     sections = _sections(
@@ -137,6 +147,8 @@ def html_text(
         include_advisory=include_advisory,
         release=release,
         waivers=waivers,
+        show_values=show_values,
+        summary_only=summary_only,
     )
     title = "Semantic diff"
     if diff.old_source:
@@ -238,6 +250,8 @@ def _sections(
     include_advisory: bool,
     release: ReleaseVerdict | None = None,
     waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
 ) -> list[Section]:
     """Build the report structure shared by every format.
 
@@ -286,6 +300,9 @@ def _sections(
     if release is not None:
         sections.append(Section(title="Release verdict", plain=_release_lines(release)))
 
+    if summary_only:
+        return sections
+
     if not breaking_only and diff.added:
         sections.append(
             Section(title="Added nodes", entries=tuple(_node_line(e, limit) for e in diff.added))
@@ -302,7 +319,9 @@ def _sections(
         sections.append(
             Section(
                 title="Modified nodes",
-                entries=tuple(_modification_line(e, limit) for e in modified),
+                entries=tuple(
+                    _modification_line(e, limit, show_values=show_values) for e in modified
+                ),
             )
         )
 
@@ -439,8 +458,15 @@ def _node_line(entry: NodeEntry, limit: int | None) -> Entry:
     )
 
 
-def _modification_line(entry: NodeModification, limit: int | None) -> Entry:
-    details = tuple(change.describe() for change in entry.changes)
+def _modification_line(
+    entry: NodeModification, limit: int | None, *, show_values: bool = False
+) -> Entry:
+    details = tuple(
+        change.describe()
+        if show_values or change.kind != "value"
+        else "Instance value changed (use --show-values for old/new XML)"
+        for change in entry.changes
+    )
     return Entry(
         header=_node_header(entry),
         details=details + _impact_details(entry.impact, count_only=True, limit=limit),
