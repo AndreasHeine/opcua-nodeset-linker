@@ -19,9 +19,34 @@ reverse.  ``models`` and ``utils`` depend on nothing inside the package.
 
 from __future__ import annotations
 
+import tomllib
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
 from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId
 from nodeset_linker.models.node import UANode
 
 __all__ = ["ExpandedNodeId", "NodeId", "UANode", "__version__"]
 
-__version__ = "0.5.0-alpha"
+
+def _resolve_version() -> str:
+    """The installed distribution's version, or `pyproject.toml` when nothing is installed.
+
+    `pyproject.toml` is the primary source of the version, so a release bump cannot leave a second
+    stale claim behind.  A source checkout with no installed distribution has no metadata, so the
+    same file is read directly; that is also what the test suite sees.
+    """
+    try:
+        return version("opcua-nodeset-linker")
+    except PackageNotFoundError:
+        # src/nodeset_linker/__init__.py -> repository root two levels up.
+        pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+        if not pyproject.exists():  # installed without metadata and no checkout to read
+            raise RuntimeError(
+                "cannot determine the nodeset-linker version: no installed distribution metadata "
+                "and no pyproject.toml next to the source tree"
+            ) from None
+        return str(tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"])
+
+
+__version__ = _resolve_version()

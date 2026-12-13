@@ -12,6 +12,8 @@ which is what a release can forget to bump; that pairing is pinned here as well.
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import nodeset_linker
 from nodeset_linker.models.version import (
     canonical,
@@ -144,13 +146,39 @@ class TestPrecedence:
 
 
 class TestPackageVersion:
-    """The release states its version in two places, and both must say the same release.
+    """`pyproject.toml` is the version; what a consumer reads must be that same release.
 
-    `pyproject.toml` is what the tag and PyPI are built from; `nodeset_linker.__version__` is what a
-    library consumer reads.  One bumped without the other reports a release that was never built.
+    The package derives `nodeset_linker.__version__` from the installed distribution metadata, and
+    falls back to reading `pyproject.toml` in a checkout with no installed distribution.  Either path
+    has to report the release the tag and PyPI are built from.
     """
 
     def test_module_version_matches_the_project_version(self) -> None:
         pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
         project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
         assert nodeset_linker.__version__ == project["version"]
+
+    def test_version_falls_back_to_pyproject_without_an_installed_distribution(self, monkeypatch) -> None:
+        import importlib.metadata
+
+        from nodeset_linker import _resolve_version
+
+        def not_installed(_name: str) -> str:
+            raise importlib.metadata.PackageNotFoundError
+
+        monkeypatch.setattr(importlib.metadata, "version", not_installed)
+        pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        assert _resolve_version() == tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
+
+    def test_version_reports_the_failure_when_neither_source_exists(self, monkeypatch) -> None:
+        import importlib.metadata
+
+        from nodeset_linker import _resolve_version
+
+        def not_installed(_name: str) -> str:
+            raise importlib.metadata.PackageNotFoundError
+
+        monkeypatch.setattr(importlib.metadata, "version", not_installed)
+        monkeypatch.setattr(Path, "exists", lambda self: False)
+        with pytest.raises(RuntimeError, match="cannot determine the nodeset-linker version"):
+            _resolve_version()
