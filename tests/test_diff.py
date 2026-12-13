@@ -567,6 +567,18 @@ class TestOutputFormats:
         assert "BP-Interface-Added" in text
         assert "Best practices to review" not in console_text(diff, breaking_only=True)
 
+    def test_markdown_starts_with_release_summary_and_breaking_first(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--markdown", "--impact"])
+        assert result.exit_code == 0
+        assert "## Summary" in result.output
+        assert "## Breaking changes" in result.output
+        assert result.output.index("## Breaking changes") < result.output.index("## Modified nodes")
+
     def test_markdown(self, tmp_path) -> None:
         _, _, diff = diff_texts(tmp_path, BASE, BASE.replace("</UANodeSet>", ADDED_TYPE + "</UANodeSet>"))
         text = markdown_text(diff)

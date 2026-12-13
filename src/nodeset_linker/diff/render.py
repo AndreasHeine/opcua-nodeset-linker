@@ -118,6 +118,12 @@ def markdown_text(
         lines.append(f"- Old: `{diff.old_source}`")
         lines.append(f"- New: `{diff.new_source}`")
         lines.append("")
+    breaking_count = len(diff.breaking) + len(diff.breaking_namespaces)
+    if breaking_count:
+        lines.append(
+            f"> Release review: {breaking_count} breaking finding(s) require review before reuse."
+        )
+        lines.append("")
     for section in sections:
         lines.append(f"## {section.title}")
         for line in section.plain:
