@@ -230,15 +230,15 @@ class SemanticValidator:
 
             definition = getattr(node, "definition", None)
             if isinstance(node, UADataType) and definition is not None:
-                for field in definition.fields:
-                    if field.data_type not in self._model.nodes and not self._is_external(
-                        field.data_type
+                for struct_field in definition.fields:
+                    if struct_field.data_type not in self._model.nodes and not self._is_external(
+                        struct_field.data_type
                     ):
                         report.errors.append(
                             Finding(
                                 "STRUCT_FIELD_DATATYPE_MISSING",
-                                f"field {field.name} of {node.browse_name.name} "
-                                f"needs datatype {field.data_type}",
+                                f"field {struct_field.name} of {node.browse_name.name} "
+                                f"needs datatype {struct_field.data_type}",
                                 node.node_id,
                             )
                         )
