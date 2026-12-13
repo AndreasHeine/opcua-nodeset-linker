@@ -27,6 +27,32 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_validate_ends_with_a_status_line(self, tmp_path) -> None:
+        warned = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml"])
+        assert "Status: PASSED WITH WARNINGS" in warned.output
+
+        broken = tmp_path / "broken.xml"
+        broken.write_text(
+            (DATA / "machinery.xml").read_text(encoding="utf-8").replace(
+                "</References>",
+                '<Reference ReferenceType="HasComponent">ns=1;i=99999</Reference></References>',
+                1,
+            ),
+            encoding="utf-8",
+        )
+        failed = CliRunner().invoke(main, ["validate", str(broken)])
+        assert failed.exit_code == 1
+        assert "Status: FAILED" in failed.output
+
+    def test_console_diff_status_line_is_not_in_machine_formats(self) -> None:
+        old, new = "examples/demo4/original.xml", "examples/demo4/modified.xml"
+        text = CliRunner().invoke(main, ["diff", old, new])
+        gated = CliRunner().invoke(main, ["diff", old, new, "--fail-on-breaking"])
+        as_json = CliRunner().invoke(main, ["diff", old, new, "--json"])
+        assert "Status: REVIEW REQUIRED" in text.output
+        assert "Status: BLOCKED" in gated.output
+        assert "Status:" not in as_json.output
+
     def test_output_option_help_says_what_each_command_writes(self) -> None:
         link_help = " ".join(CliRunner().invoke(main, ["link", "--help"]).output.split())
         diff_help = " ".join(CliRunner().invoke(main, ["diff", "--help"]).output.split())

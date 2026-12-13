@@ -355,7 +355,9 @@ def validate(
         click.echo("Returning exit code 1: best-practice authoring findings found.", err=True)
         failures += len(lint_report.findings)
     if failures:
+        _render_status("FAILED")
         raise SystemExit(1)
+    _render_status("PASSED WITH WARNINGS" if report.warnings else "PASSED")
 
 
 @main.command(
@@ -687,15 +689,28 @@ def diff(
 
     # WP 15: the gate reads unwaived findings only.  A waiver or --accept-breaking marks a
     # finding rather than deleting it, so the report keeps the fact and the reason.
-    if fail_on_breaking and (result.blocking_breaking() or result.blocking_namespaces()):
+    breaking_gate = fail_on_breaking and bool(
+        result.blocking_breaking() or result.blocking_namespaces()
+    )
+    advisory_gate = fail_on_advisory and bool(
+        result.blocking_advisory() or result.blocking_advisory_namespaces()
+    )
+    release_gate = release is not None and not release.reusable
+    if not (as_json or markdown or html or output is not None):
+        # Only the human console report gets a status line; machine formats stay clean.
+        if breaking_gate or advisory_gate or release_gate:
+            _render_status("BLOCKED")
+        elif result.breaking or result.breaking_namespaces:
+            _render_status("REVIEW REQUIRED")
+        else:
+            _render_status("PASSED")
+    if breaking_gate:
         click.echo("Returning exit code 1: blocking breaking changes found.", err=True)
         raise SystemExit(3 if exit_codes_v2 else 1)
-    if fail_on_advisory and (
-        result.blocking_advisory() or result.blocking_advisory_namespaces()
-    ):
+    if advisory_gate:
         click.echo("Returning exit code 1: blocking advisory findings found.", err=True)
         raise SystemExit(4 if exit_codes_v2 else 1)
-    if release is not None and not release.reusable:
+    if release_gate:
         # The release question itself is the gate (§11.3): a published URI may not be extended
         # with breaking findings, so the release has to publish a versioned namespace.
         click.echo("Returning exit code 1: the release verdict is not reusable.", err=True)
@@ -988,6 +1003,17 @@ def _render_lint(report: LintReport) -> None:
             console.print(f"  [{colour}]{escape(str(item))}[/]", soft_wrap=True)
     if not report.findings:
         console.print("[green]no best-practice findings[/]")
+
+
+def _render_status(status: str) -> None:
+    """The closing result line of a human-readable run: one place to look for the outcome."""
+    if status in {"FAILED", "BLOCKED"}:
+        colour = "red"
+    elif status == "PASSED":
+        colour = "green"
+    else:
+        colour = "yellow"
+    console.print(f"[bold {colour}]Status: {status}[/]")
 
 
 def _fail(message: str) -> NoReturn:
