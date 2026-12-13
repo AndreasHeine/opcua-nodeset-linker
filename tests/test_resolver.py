@@ -36,6 +36,12 @@ class TestRootSelectors:
         with pytest.raises(ResolutionError, match="matched nothing"):
             RootResolver(merged_model).resolve([RootSelector.parse("browseName=DoesNotExist")])
 
+    def test_browse_name_match_preview_lists_choices(self, merged_model) -> None:
+        resolver = RootResolver(merged_model)
+        preview = resolver.preview([RootSelector.parse("browseName=*Type")])
+        assert preview
+        assert all("node_id" in item and "browse_name" in item for item in preview)
+
     def test_browse_name_and_wildcard(self, merged_model) -> None:
         roots = RootResolver(merged_model).resolve([RootSelector.parse("browseName=*Type")])
         assert node_id(1001) in roots

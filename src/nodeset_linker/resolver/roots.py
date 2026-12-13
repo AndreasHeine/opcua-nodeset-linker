@@ -65,6 +65,32 @@ class RootResolver:
     def __init__(self, model: SemanticModel) -> None:
         self._model = model
 
+    def preview(self, selectors: list[RootSelector]) -> list[dict[str, str]]:
+        """A UI/CLI-friendly preview of every node a root selector would match."""
+        preview: list[dict[str, str]] = []
+        for selector in selectors:
+            browse_matches = self._match_browse(selector.value) if selector.kind == "browseName" else []
+            type_matches = self._match_type_definition(selector.value) if selector.kind == "typeDefinition" else []
+            for node in self._model.iter_nodes():
+                matches = False
+                if selector.kind == "browseName":
+                    matches = node in browse_matches
+                elif selector.kind == "namespaceUri":
+                    wanted = selector.value.rstrip("/")
+                    matches = node.node_id.namespace.rstrip("/") == wanted
+                elif selector.kind in {"nodeid", "expandednodeid"}:
+                    matches = node.node_id == self._resolve_index_marker(ExpandedNodeId.parse(selector.value))
+                elif selector.kind == "typeDefinition":
+                    matches = node in type_matches
+                if matches:
+                    preview.append({
+                        "selector": str(selector),
+                        "browse_name": node.browse_name.name,
+                        "node_id": node.node_id.as_xml(),
+                        "node_class": node.node_class.value,
+                    })
+        return preview
+
     def resolve(self, selectors: list[RootSelector]) -> list[ExpandedNodeId]:
         roots: list[ExpandedNodeId] = []
         for selector in selectors:
