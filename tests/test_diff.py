@@ -481,6 +481,13 @@ class TestImpact:
         apply_impact(diff, old_model, new_model)
         assert "Total Impact" in console_text(diff, impact=True)
 
+    def test_impact_summary_can_group_by_namespace(self, tmp_path) -> None:
+        old_model, new_model, diff = diff_texts(tmp_path, BASE, remove_node(BASE, "ns=1;i=2100"))
+        apply_impact(diff, old_model, new_model)
+
+        text = console_text(diff, impact=True)
+        assert "Impact namespaces:" in text
+
     def test_incoming_edges_are_cached_across_repeated_impact_walks(
         self, tmp_path, monkeypatch
     ) -> None:

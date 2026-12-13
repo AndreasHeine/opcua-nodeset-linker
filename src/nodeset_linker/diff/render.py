@@ -25,6 +25,7 @@ from nodeset_linker.diff.model import (
 from nodeset_linker.diff.release import ReleaseVerdict, release_text
 from nodeset_linker.diff.rules import RuleVerdict, Severity
 from nodeset_linker.diff.waivers import WaiverOutcome
+from nodeset_linker.models.identifiers import ExpandedNodeId
 from nodeset_linker.models.namespace import alias_from_uri
 
 #: A report entry, so the severity filter keeps its concrete type.
@@ -351,7 +352,16 @@ def _sections(
     if impact and not breaking_only:
         total = total_impact(diff)
         if total:
-            sections.append(Section(title="Impact", plain=(_node_count(total),)))
+            namespace_counts = _impact_namespace_counts(diff)
+            namespace_summary = "Impact namespaces: " + ", ".join(
+                f"{alias} {count}" for alias, count in namespace_counts
+            )
+            sections.append(
+                Section(
+                    title="Impact",
+                    plain=(_node_count(total), namespace_summary),
+                )
+            )
 
     if diff.breaking:
         sections.append(
@@ -429,6 +439,24 @@ def _node_header(entry: NodeEntry | NodeModification | RenumberedNode) -> str:
         f"{entry.label} [{entry.node_class}, ns={entry.namespace}, "
         f"{entry.node_id.identifier.as_xml()}]"
     )
+
+
+def _impact_namespace_counts(diff: SemanticDiff) -> tuple[tuple[str, int], ...]:
+    """Exact impacted-node counts grouped by NamespaceUri alias for the summary."""
+    counts: dict[str, int] = {}
+    identifiers: set[ExpandedNodeId] = set()
+    for removed_entry in diff.removed:
+        identifiers.update(removed_entry.impact_ids)
+    for modified_entry in diff.modified:
+        identifiers.update(modified_entry.impact_ids)
+    for renumbered_entry in diff.renumbered:
+        identifiers.update(renumbered_entry.impact_ids)
+    for node_id in identifiers:
+        namespace = getattr(node_id, "namespace", None) or ""
+        alias_value = alias_from_uri(namespace) if namespace else None
+        alias = alias_value or "unknown"
+        counts[alias] = counts.get(alias, 0) + 1
+    return tuple(sorted(counts.items()))
 
 
 def _node_count(count: int, *, prefix: str = "Total Impact: ") -> str:
