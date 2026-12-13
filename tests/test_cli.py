@@ -226,6 +226,23 @@ class TestCli:
         assert statistics.exit_code == 0, statistics.output
         assert '"nodes"' in statistics.output
 
+    def test_schema_output_keeps_paths_intact_at_narrow_width(self, tmp_path, monkeypatch) -> None:
+        from nodeset_linker.cli.main import _validate_schema, console
+
+        bundle = tmp_path / "bundle-with-a-generously-named-directory"
+        bundle.mkdir()
+        source = (DATA / "machinery.xml").read_text(encoding="utf-8")
+        target = bundle / "invalid.xml"
+        target.write_text(
+            source.replace("<UANodeSet", '<UANodeSet Bogus="1"', 1), encoding="utf-8"
+        )
+        monkeypatch.setattr(console, "width", 40)
+        with console.capture() as capture:
+            assert _validate_schema(target, NODESET_SCHEMA) == 1
+        text = capture.get()
+        assert "invalid.xml" in text  # never split across lines by the wrap
+        assert "UANodeSet.xsd" in text
+
     def test_bundle_schema_validation_checks_every_namespace_file(self, tmp_path) -> None:
         bundle = tmp_path / "bundle"
         bundle.mkdir()

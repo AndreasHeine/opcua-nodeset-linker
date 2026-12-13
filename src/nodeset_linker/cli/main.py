@@ -854,24 +854,33 @@ def _node_class_filter(names: tuple[str, ...]) -> frozenset[NodeClass] | None:
 def _validate_schema(output: Path, schema: Path) -> int:
     """Validate the document against an XSD; returns the number of schema errors."""
     if not schema.exists():
-        console.print(f"[bold red]error:[/] schema not found: {schema}")
+        console.print(
+            f"[bold red]error:[/] schema not found: {escape(str(schema))}", soft_wrap=True
+        )
         raise SystemExit(1)
     try:
         document = parse_xml(output)
     except Exception as exc:  # any unreadable document is a validation failure
-        console.print(f"[bold red]error:[/] cannot read {output}: {exc}")
+        console.print(
+            f"[bold red]error:[/] cannot read {escape(str(output))}: {exc}", soft_wrap=True
+        )
         return 1
     try:
         xsd = XMLSchema(parse_xml(schema))
     except Exception as exc:  # a schema that cannot be read is a failure, not a crash
-        console.print(f"[bold red]error:[/] cannot read schema {schema}: {exc}")
+        console.print(
+            f"[bold red]error:[/] cannot read schema {escape(str(schema))}: {exc}", soft_wrap=True
+        )
         return 1
     if xsd.validate(document):
-        console.print(f"[green]schema validation passed[/] ({schema})")
+        console.print(
+            f"[green]schema validation passed[/] ({escape(str(schema))})", soft_wrap=True
+        )
         return 0
-    console.print(f"[red]schema errors in {output}[/]")
+    # Paths and lxml messages must stay intact: a wrapped filename is not a filename.
+    console.print(f"[red]schema errors in {escape(str(output))}[/]", soft_wrap=True)
     for error in xsd.error_log:
-        console.print(f"  [red]line {error.line}: {error.message}[/]")
+        console.print(f"  [red]line {error.line}: {escape(error.message)}[/]", soft_wrap=True)
     return 1
 
 
