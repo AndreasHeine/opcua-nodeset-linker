@@ -693,7 +693,18 @@ class TestCli:
 
         assert result.exit_code == 0, result.output
         assert "No semantic differences found." in result.output
-    def test_fail_on_breaking_exits_1(self, tmp_path) -> None:
+    def test_v2_exit_codes_distinguish_usage_from_breaking(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        breaking = CliRunner().invoke(main, ["diff", str(old), str(new), "--exit-codes-v2", "--fail-on-breaking"])
+        assert breaking.exit_code == 3
+
+        usage = CliRunner().invoke(main, ["diff", str(tmp_path / "missing.xml"), str(new), "--exit-codes-v2"])
+        assert usage.exit_code == 2
+
         old = write(tmp_path, "old.xml", BASE)
         new = write(
             tmp_path,

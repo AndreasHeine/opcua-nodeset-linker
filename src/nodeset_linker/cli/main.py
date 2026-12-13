@@ -356,6 +356,12 @@ def validate(
     "ReferenceType, View, VariableType, Interface); repeatable.",
 )
 @click.option("--output", "-o", type=Path, default=None, help="Write the report to a file.")
+@click.option(
+    "--exit-codes-v2",
+    is_flag=True,
+    help="Use stable exit codes: 0 success, 2 input/usage, 3 breaking, "
+    "4 advisory, 5 release verdict.",
+)
 def diff(
     old: Path,
     new: Path,
@@ -380,6 +386,7 @@ def diff(
     exclude_namespaces: tuple[str, ...],
     node_classes: tuple[str, ...],
     output: Path | None,
+    exit_codes_v2: bool,
 ) -> None:
     """Compare two semantic OPC UA models.
 
@@ -422,6 +429,14 @@ def diff(
     """
     for path in (old, new):
         if not path.exists():
+            message = (
+                f"input not found: {path}\n"
+                "  Problem: the NodeSet file or split bundle path does not exist.\n"
+                "  Fix: check the path; for a split export, pass its directory or manifest.json."
+            )
+            if exit_codes_v2:
+                console.print(f"[bold red]error:[/] {message}", soft_wrap=True)
+                raise SystemExit(2)
             _fail(
                 f"input not found: {path}\n"
                 "  Problem: the NodeSet file or split bundle path does not exist.\n"
@@ -536,17 +551,17 @@ def diff(
     # finding rather than deleting it, so the report keeps the fact and the reason.
     if fail_on_breaking and (result.blocking_breaking() or result.blocking_namespaces()):
         click.echo("Returning exit code 1: blocking breaking changes found.", err=True)
-        raise SystemExit(1)
+        raise SystemExit(3 if exit_codes_v2 else 1)
     if fail_on_advisory and (
         result.blocking_advisory() or result.blocking_advisory_namespaces()
     ):
         click.echo("Returning exit code 1: blocking advisory findings found.", err=True)
-        raise SystemExit(1)
+        raise SystemExit(4 if exit_codes_v2 else 1)
     if release is not None and not release.reusable:
         # The release question itself is the gate (§11.3): a published URI may not be extended
         # with breaking findings, so the release has to publish a versioned namespace.
         click.echo("Returning exit code 1: the release verdict is not reusable.", err=True)
-        raise SystemExit(1)
+        raise SystemExit(5 if exit_codes_v2 else 1)
 
 
 def _load_model(paths: Sequence[Path], label: str) -> SemanticModel:
