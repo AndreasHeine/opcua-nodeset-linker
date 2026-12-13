@@ -585,6 +585,20 @@ class TestOutputFormats:
         assert text.startswith("# Semantic diff")
         assert "## Added nodes" in text
 
+    def test_html_has_jump_navigation_to_each_section(self, tmp_path) -> None:
+        import re
+
+        _, _, diff = diff_texts(tmp_path, BASE, BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        page = html_text(diff)
+        assert "<nav" in page
+        assert 'href="#breaking-changes"' in page
+        assert 'id="breaking-changes"' in page
+        for target in re.findall(r'href="#([a-z0-9-]+)"', page):
+            assert f'id="{target}"' in page
+
     def test_html(self, tmp_path) -> None:
         _, _, diff = diff_texts(tmp_path, BASE.replace("</UANodeSet>", REMOVED_TYPE + "</UANodeSet>"), BASE)
         text = html_text(diff)

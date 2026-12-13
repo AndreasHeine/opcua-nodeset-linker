@@ -9,6 +9,7 @@ the HTML report additionally folds node sections into one collapsible block per 
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TypeVar
@@ -178,7 +179,14 @@ def html_text(
             f"<p>Old: <code>{html.escape(diff.old_source)}</code>"
             f" &nbsp; New: <code>{html.escape(diff.new_source)}</code></p>"
         )
+    if len(sections) > 1:
+        links = " | ".join(
+            f'<a href="#{_anchor(section.title)}">{html.escape(section.title)}</a>'
+            for section in sections
+        )
+        parts.append(f'<nav aria-label="Report sections">{links}</nav>')
     for section in sections:
+        parts.append(f'<a id="{_anchor(section.title)}"></a>')
         parts.append(f"<h2>{html.escape(section.title)}</h2>")
         if section.plain:
             parts.append("<ul>")
@@ -209,6 +217,11 @@ def html_text(
                     parts.append("</ul></details>")
     parts.append("</body></html>")
     return "\n".join(parts)
+
+
+def _anchor(title: str) -> str:
+    """A stable HTML id for a section title, e.g. ``Breaking changes`` -> ``breaking-changes``."""
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
 #: Sections that describe nodes, and therefore can be grouped by namespace.
