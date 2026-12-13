@@ -79,20 +79,34 @@ def main() -> None:
 
 @main.command()
 @click.argument("config", type=Path)
-def analyze(config: Path) -> None:
+@click.option("--quiet", "-q", is_flag=True, help="Print a single result line only.")
+@click.option(
+    "--verbose", "-v", is_flag=True,
+    help="Also print the namespace report and the dependency tree.",
+)
+def analyze(config: Path, quiet: bool, verbose: bool) -> None:
     """Report the reduction without writing anything."""
     try:
         result = LinkerPipeline(load_config(config)).analyze()
     except LinkerError as exc:
         _fail(str(exc))
 
+    if quiet:
+        stats = result.statistics
+        if stats is not None:
+            console.print(
+                f"analyzed: {stats.retained_nodes} retained, {stats.removed_nodes} removed, "
+                f"{stats.external_nodes} external",
+                soft_wrap=True,
+            )
+        return
     _render_analysis_summary(config, result)
     _render_statistics(result.statistics)
     _render_external(result.external)
     _render_split_preview(result)
-    if result.namespace_report is not None:
+    if verbose and result.namespace_report is not None:
         console.print(Panel(JSON(result.namespace_report.as_json()), title="Namespace report"))
-    if result.dependency_report is not None:
+    if verbose and result.dependency_report is not None:
         _render_dependency_tree(result.dependency_report)
     if result.validation is not None:
         _render_validation(result.validation)
@@ -164,7 +178,8 @@ def examples() -> None:
     "--output", "-o", type=Path, default=None,
     help="Override the output file (merged) or directory (split).",
 )
-def link(config: Path, output: Path | None) -> None:
+@click.option("--quiet", "-q", is_flag=True, help="Print a single result line only.")
+def link(config: Path, output: Path | None, quiet: bool) -> None:
     """Reduce the nodesets and write merged or namespace-split output.
 
     Models listed under ``external`` are referenced but not shipped: their declarations are
@@ -185,6 +200,14 @@ def link(config: Path, output: Path | None) -> None:
     except LinkerError as exc:
         _fail(str(exc))
 
+    if quiet:
+        written = result.manifest_path or result.output_path
+        console.print(
+            f"linked: wrote {written}" if written else "linked: nothing written",
+            soft_wrap=True,
+            markup=False,
+        )
+        return
     _render_link_summary(result)
     _render_statistics(result.statistics)
     _render_external(result.external)
@@ -266,8 +289,17 @@ def stats(output: Path) -> None:
     is_flag=True,
     help="Exit with code 1 when the best-practice check finds any advisory or information item.",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Treat semantic validation warnings as failures (exit code 1).",
+)
 def validate(
-    output: Path, schema: Path | None, best_practices: bool, fail_on_best_practices: bool
+    output: Path,
+    schema: Path | None,
+    best_practices: bool,
+    fail_on_best_practices: bool,
+    strict: bool,
 ) -> None:
     """Validate a NodeSet file or split bundle: semantics, and XSD when ``--schema`` is given.
 
@@ -301,6 +333,13 @@ def validate(
         _render_lint(lint_report)
     if not report.ok:
         failures += len(report.errors)
+    if strict and report.ok and report.warnings:
+        click.echo(
+            f"Returning exit code 1: --strict treats {len(report.warnings)} warning(s) "
+            "as failures.",
+            err=True,
+        )
+        failures += len(report.warnings)
     if fail_on_best_practices and lint_report is not None and lint_report.findings:
         click.echo("Returning exit code 1: best-practice authoring findings found.", err=True)
         failures += len(lint_report.findings)

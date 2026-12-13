@@ -27,6 +27,31 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_analyze_default_is_concise_and_verbose_adds_detail(self, tmp_path) -> None:
+        config = str(config_file(tmp_path))
+        plain = CliRunner().invoke(main, ["analyze", config])
+        verbose = CliRunner().invoke(main, ["analyze", config, "--verbose"])
+        assert plain.exit_code == 0 and verbose.exit_code == 0
+        assert "Namespace report" not in plain.output
+        assert "Namespace report" in verbose.output
+        assert "dependency origins" in verbose.output
+
+    def test_quiet_prints_a_single_result_line(self, tmp_path) -> None:
+        config = str(config_file(tmp_path))
+        analyzed = CliRunner().invoke(main, ["analyze", config, "--quiet"])
+        linked = CliRunner().invoke(main, ["link", config, "--quiet"])
+        assert analyzed.exit_code == 0 and linked.exit_code == 0
+        assert len(analyzed.output.strip().splitlines()) == 1
+        assert len(linked.output.strip().splitlines()) == 1
+        assert (tmp_path / "reduced.xml").exists()
+
+    def test_strict_turns_validation_warnings_into_failure(self) -> None:
+        relaxed = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml"])
+        strict = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml", "--strict"])
+        assert relaxed.exit_code == 0, relaxed.output
+        assert strict.exit_code == 1
+        assert "strict" in strict.output.lower()
+
     def test_init_writes_a_loadable_template_and_never_overwrites(self, tmp_path) -> None:
         from nodeset_linker.config.schema import load_config
 
