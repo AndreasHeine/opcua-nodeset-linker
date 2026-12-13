@@ -15,6 +15,19 @@ def write(tmp_path, text: str) -> str:  # type: ignore[no-untyped-def]
 
 
 class TestConfig:
+    def test_invalid_config_error_is_concise_and_names_yaml_keys(self, tmp_path) -> None:
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("nodesets: []\nroots: []\nouput: out.xml\n", encoding="utf-8")
+
+        with pytest.raises(ParseError) as exc:
+            load_config(bad)
+
+        message = str(exc.value)
+        assert "invalid configuration" in message
+        assert "nodesets" in message
+        assert "roots" in message
+        assert "unknown key" in message.lower() or "ouput" in message
+
     def test_minimal_config(self, tmp_path) -> None:
         config = load_config(
             write(tmp_path, "nodesets:\n  - a.xml\nroots:\n  - browseName=MachineType\n")
