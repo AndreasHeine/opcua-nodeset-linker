@@ -31,6 +31,9 @@ class TestCli:
         result = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
         assert result.exit_code == 0, result.output
         assert "original_nodes" in result.output
+        assert "Analysis complete" in result.output
+        assert "Next:" in result.output
+        assert "nodeset-linker link" in result.output
         assert not (tmp_path / "reduced.xml").exists()
 
     def test_link_writes_output(self, tmp_path) -> None:

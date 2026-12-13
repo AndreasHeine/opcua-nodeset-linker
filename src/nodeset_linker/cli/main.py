@@ -80,6 +80,7 @@ def analyze(config: Path) -> None:
     except LinkerError as exc:
         _fail(str(exc))
 
+    _render_analysis_summary(config, result)
     _render_statistics(result.statistics)
     _render_external(result.external)
     if result.namespace_report is not None:
@@ -688,6 +689,32 @@ def _validate_schema(output: Path, schema: Path) -> int:
     for error in xsd.error_log:
         console.print(f"  [red]line {error.line}: {error.message}[/]")
     return 1
+
+
+def _render_analysis_summary(config: Path, result: object) -> None:
+    """A concise headline plus the exact next command after an analyze run."""
+    statistics = getattr(result, "statistics", None)
+    validation = getattr(result, "validation", None)
+    lines: list[str] = ["[bold green]Analysis complete[/]"]
+    if isinstance(statistics, Statistics):
+        lines.append(
+            f"  [bold]{statistics.original_nodes}[/] declared -> "
+            f"[bold]{statistics.retained_nodes}[/] retained / "
+            f"[bold]{statistics.removed_nodes}[/] removed / "
+            f"[bold]{statistics.external_nodes}[/] external"
+        )
+        lines.append(f"  reduction: {statistics.reduction_percent:.1f}%")
+    if validation is not None:
+        if validation.errors:
+            state = f"[red]blocked ({len(validation.errors)} error(s))[/]"
+        elif validation.warnings:
+            state = f"[yellow]passed with {len(validation.warnings)} warning(s)[/]"
+        else:
+            state = "[green]passed[/]"
+        lines.append(f"  validation: {state}")
+    lines.append("[bold]Next:[/] run the configured link command")
+    lines.append(f"  nodeset-linker link {config}")
+    console.print(Panel("\n".join(lines), title="Summary", border_style="green"))
 
 
 def _render_statistics(statistics: Statistics | None) -> None:
