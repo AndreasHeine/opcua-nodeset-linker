@@ -99,6 +99,34 @@ def analyze(config: Path) -> None:
 
 
 @main.command()
+def examples() -> None:
+    """List the bundled demos and the command that runs each one."""
+    rows = (
+        ("demo1", "reduce the ShowCase model", "nodeset-linker link examples/demo1/config.yaml"),
+        (
+            "demo2",
+            "split export into a clean directory",
+            "nodeset-linker link examples/demo2/config.yaml --output out/demo2",
+        ),
+        (
+            "demo3",
+            "diff + impact + breaking gate",
+            "nodeset-linker diff examples/demo3/original.xml examples/demo3/modified.xml "
+            "--impact --fail-on-breaking",
+        ),
+        (
+            "demo4",
+            "standard-type changes and release gate",
+            "nodeset-linker diff examples/demo4/original.xml examples/demo4/modified.xml "
+            "--impact --fail-on-breaking",
+        ),
+    )
+    for name, purpose, command in rows:
+        console.print(f"[bold]{name}[/] - {purpose}", soft_wrap=True)
+        console.print(f"  {command}", soft_wrap=True, markup=False)
+
+
+@main.command()
 @click.argument("config", type=Path)
 @click.option(
     "--output", "-o", type=Path, default=None,

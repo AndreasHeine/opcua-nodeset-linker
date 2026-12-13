@@ -27,6 +27,13 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_examples_command_lists_demo_workflows(self) -> None:
+        result = CliRunner().invoke(main, ["examples"])
+        assert result.exit_code == 0
+        for demo in ("demo1", "demo2", "demo3", "demo4"):
+            assert demo in result.output
+        assert "nodeset-linker diff" in result.output
+
     def test_top_level_help_shows_workflow_examples(self) -> None:
         result = CliRunner().invoke(main, ["--help"])
         assert result.exit_code == 0
