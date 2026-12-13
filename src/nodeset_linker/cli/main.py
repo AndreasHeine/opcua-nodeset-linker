@@ -183,7 +183,12 @@ def stats(output: Path) -> None:
     )
 
 
-@main.command()
+@main.command(
+    epilog="Validation levels:\n"
+    "  default: semantic model checks\n"
+    "  --schema: add XML/XSD validation\n"
+    "  --best-practices: add advisory review findings"
+)
 @click.argument("output", type=Path)
 @click.option(
     "--schema",

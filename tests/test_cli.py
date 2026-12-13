@@ -206,6 +206,13 @@ class TestCli:
         assert result.exit_code == 0, result.output
         assert "schema" not in result.output
 
+    def test_validate_help_names_all_validation_levels(self) -> None:
+        result = CliRunner().invoke(main, ["validate", "--help"])
+        assert result.exit_code == 0
+        assert "semantic" in result.output.lower()
+        assert "--schema" in result.output
+        assert "--best-practices" in result.output
+
     def test_validate_with_schema_checks_both(self, tmp_path) -> None:
         CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
         result = CliRunner().invoke(
