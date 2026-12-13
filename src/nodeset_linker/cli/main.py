@@ -584,6 +584,7 @@ def diff(
             result,
             release=None if release is None else release.as_json(),
             waivers=None if outcome is None else outcome.as_json(),
+            summary_only=summary_only,
         )
     elif markdown:
         text = markdown_text(

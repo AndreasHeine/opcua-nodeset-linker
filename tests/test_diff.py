@@ -643,6 +643,20 @@ def published_manifest(tmp_path: Path, uris: list[str]) -> Path:
 
 
 class TestCli:
+    def test_json_summary_only_is_a_small_dashboard_payload(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace(
+            '<Field Name="JobId" DataType="String" />',
+            '<Field Name="JobId" DataType="Int32" />',
+        ))
+        result = CliRunner().invoke(main, ["diff", str(old), str(new), "--json", "--summary-only"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["summary"]["breaking_changes"] == 1
+        assert payload["schema_version"]
+        for heavy in ("modified_nodes", "added_nodes", "removed_nodes", "breaking_changes"):
+            assert heavy not in payload
+
     def test_diff_show_values_is_explicit(self) -> None:
         compact = CliRunner().invoke(main, [
             "diff", "examples/demo4/original.xml", "examples/demo4/modified.xml",
