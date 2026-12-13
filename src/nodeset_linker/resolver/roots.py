@@ -69,8 +69,14 @@ class RootResolver:
         """A UI/CLI-friendly preview of every node a root selector would match."""
         preview: list[dict[str, str]] = []
         for selector in selectors:
-            browse_matches = self._match_browse(selector.value) if selector.kind == "browseName" else []
-            type_matches = self._match_type_definition(selector.value) if selector.kind == "typeDefinition" else []
+            browse_matches = (
+                self._match_browse(selector.value) if selector.kind == "browseName" else []
+            )
+            type_matches = (
+                self._match_type_definition(selector.value)
+                if selector.kind == "typeDefinition"
+                else []
+            )
             for node in self._model.iter_nodes():
                 matches = False
                 if selector.kind == "browseName":
@@ -79,7 +85,8 @@ class RootResolver:
                     wanted = selector.value.rstrip("/")
                     matches = node.node_id.namespace.rstrip("/") == wanted
                 elif selector.kind in {"nodeid", "expandednodeid"}:
-                    matches = node.node_id == self._resolve_index_marker(ExpandedNodeId.parse(selector.value))
+                    wanted_id = self._resolve_index_marker(ExpandedNodeId.parse(selector.value))
+                    matches = node.node_id == wanted_id
                 elif selector.kind == "typeDefinition":
                     matches = node in type_matches
                 if matches:
