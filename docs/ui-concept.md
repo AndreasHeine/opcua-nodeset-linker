@@ -7,11 +7,16 @@ reviews analysis and diff, and downloads the reduced NodeSet — no server, no i
 The UI is a **guided process**, not a dashboard: every step states what is missing before the next
 step is possible, and nothing dead-ends (a failed import shows a diagnosis, not a blank screen).
 
-Status: **concept / design proposal**. Nothing here is implemented in the product. The operable
-reference is [`ui-mockup-browser.html`](ui-mockup-browser.html) — a German wizard with real browser
-file import, live closure, validation, diff and Blob downloads. This document describes that shape
-as the primary design; the committed screens `UI-Mockup1.png` … `UI-Mockup7.png` (one per wizard
-step, §4.1) remain as the visual design probe.
+Status: **concept / design proposal**. The browser app is not built. The operable reference is
+[`ui-mockup-browser.html`](ui-mockup-browser.html) — a German wizard with real browser file import,
+live closure, validation, diff and Blob downloads. This document describes that shape as the primary
+design; the committed screens `UI-Mockup1.png` … `UI-Mockup7.png` (one per wizard step, §4.1) remain
+as the visual design probe.
+
+The **CLI half of this concept is implemented** (branch `ux/cli-improvements`): the guided summaries,
+the closing status line, the detail levels, the report modes, the previews and the onboarding listed
+in §2.2. The UI is therefore a *renderer for an existing contract*, not a new design — §2.2 is the
+parity list to keep in sync whenever a CLI behaviour changes.
 
 The mockup parses XML in JavaScript on purpose. That is allowed here as a **preview tier** — see §2
 for the engine boundary that keeps the Python engine authoritative for the exported artifact and for
@@ -76,6 +81,8 @@ What each tier may decide. The preview tier must never produce an artifact:
 | Semantic diff and impact | yes, current mockup rules | yes, `SemanticDiff` + `apply_impact` |
 | Exported NodeSet, manifest, SHA-256 | **no** — downloads only after the authority run | yes |
 | Release note Markdown/HTML | no | yes (`render.markdown_text`, `render.html_text`) |
+| Result state (`Status:` line) and exit reason | advisory only | yes — `cli/main.py::_render_status` |
+| Root / policy / split previews | yes | yes (`RootResolver.preview`, `RetentionEngine.policy_preview`) |
 
 Handoff: the wizard serialises its state to a `LinkerConfig` document (`roots`, `mode`,
 `external_models`, `custom_rules`, `export_mode`, `validate`, `subset_markers`). The authority tier
@@ -83,10 +90,51 @@ re-reads the imported files from the browser's File handles — no re-typing, no
 Errors map to the existing exception types (`ParseError`, `ResolutionError`, `ValidationError`,
 `DuplicateNodeError`, `ExportError`) and keep the CLI's human phrasing plus a suggested fix.
 
+One shared artifact is still missing (§12): the config has no published JSON Schema, no
+`config validate` command and no `--print-effective-config`. `init` writes a loadable template, but the
+UI form validator and the strict Pydantic loader are separate implementations, so they can drift —
+a schema generated from `config/schema.py` is what makes the two ends of the handoff provable.
+
 Optional hosted/serve REST surface (unchanged from the earlier concept, maps 1:1 to existing
 objects): `POST /configs`, `POST /runs/{id}/analyze`, `POST /runs/{id}/link`,
 `GET /runs/{id}/explain?q=…`, `GET /runs/{id}/graph?namespace=&depth=&limit=`, `POST /diff`,
 `GET /diff/{id}/markdown|html`, `POST /validate`, `GET /runs/{id}/artifacts`.
+
+### 2.2 CLI contract the UI must mirror (implemented)
+
+Each row is a shipped CLI behaviour and the screen that renders the same fact. A UI result and a CI
+run must use the same words, the same detail level and the same verdict.
+
+| CLI behaviour | Where | UI counterpart |
+| --- | --- | --- |
+| Closing result line: `Status: PASSED` / `PASSED WITH WARNINGS` / `FAILED` / `REVIEW REQUIRED` / `BLOCKED` | `validate`, console `diff` | the gate line (§3) and the diff banner (§3.7) use exactly these five states, localized |
+| Exit codes: legacy `1`; opt-in `--exit-codes-v2` → 0 success, 2 input/usage, 3 breaking, 4 advisory, 5 release verdict | `diff --exit-codes-v2` | the app shows the *reason*, not the number; a `serve`/WASM run returns the same five states |
+| Detail levels: `--quiet` = one result line; default = concise; `--verbose` = namespace report + dependency tree | `analyze`, `link` | single-line toast / default screen / collapsible detail pane — one tier each |
+| Report modes: `--summary-only` (console *and* JSON), `--show-values` reveals raw `<Value>` XML | `diff` | headline banner alone; instance values expand on request; JSON keeps full values |
+| Machine formats stay clean — `Status:` never appears in JSON, Markdown or HTML | `diff --json\|--markdown\|--html` | exported artifacts carry no UI chrome |
+| Progress: spinner only on an interactive terminal; plain lines when piped | `analyze`, `link` | per-file progress ("3/12 Dateien geparst"), never spinner-only (§5) |
+| Identifiers printed verbatim: markup escaped, long URIs never hard-wrapped | validation and lint findings | `overflow-wrap:anywhere`, copyable, markup-like text escaped (§4) |
+| Previews before any write: `RootResolver.preview(selectors)`, `RetentionEngine.policy_preview()`, the *Planned split output* panel of `analyze` | resolver, retention, pipeline | step 3 chip resolution, step 4 rule-hit counts, step 8 file list (§3.3, §3.4, §3.8) |
+| Next-step hints: `analyze` ends with the exact `link` command, `link` ends with `validate` + `stats` | summary panels | the gate line names the next action (§3) |
+| External dependencies carry a *Consumer action* line | `analyze`, `link` | hatched tile states "vom Consumer bereitzustellen" (§3.5) |
+| Onboarding: `init` writes a loadable starter config and refuses to overwrite; `examples` lists each demo with its command; `scripts/run_examples.py` runs all four end to end | `init`, `examples` | *Workspace anlegen* and *Demo-Nodesets laden* (§3.1) map to these |
+| `--output` means different things: `link -o` = export destination (file or split directory), `diff -o` = the report file, parent dirs created | `link`, `diff` | the export screen labels which artifact each field writes (§3.8) |
+| Config errors name the YAML spelling the user typed; a missing input says what to pass | config loader, `diff`/`validate`/`stats` | inline form errors and the diagnosis panel (§3.2) |
+
+The UX review asked for a four-line final block — `Status` / `Operation` / `Artifacts` / `Next`. The
+CLI ships only a single `Status:` line; `Operation`, `Artifacts` and `Next` are facts that already
+exist elsewhere (the summary panels and the `wrote` lines). The UI therefore renders the same four
+lines, assembled from the CLI's own parts, and keeps the CLI's five state words:
+
+| Line | Source in the CLI | Rendered by the UI |
+| --- | --- | --- |
+| `Status` | `Status:` on console `validate` and `diff` | banner + gate line, localized |
+| `Operation` | implied by the command run | *analyzed* / *linked* / *validated* / *compared* |
+| `Artifacts` | `wrote …` lines, `output_files`, `manifest_path` | artifact list with counts (§3.8) |
+| `Next` | the `Next:` block in the analyze/link summaries | gate line naming the next action (§3) |
+
+Machine formats stay clean: `Status:` never appears in JSON, Markdown or HTML, so an artifact never
+carries UI chrome (§2.2).
 
 ## 3. Information architecture — the wizard
 
@@ -111,6 +159,8 @@ Rules of the flow:
 * Steps are reachable by tapping any **completed** step; forward jumps only where prerequisites hold.
 * Changing roots, mode or external models recomputes the closure immediately and re-gates.
 * Steps 6 and 7 are optional and never block export.
+* One status vocabulary (§2.2): *PASSED*, *PASSED WITH WARNINGS*, *FAILED*, *REVIEW REQUIRED*,
+  *BLOCKED*. The UI adds no sixth word, even where the CLI words its summary differently.
 * Every failure carries a diagnosis panel (§3.2), never a bare error toast.
 * A **Zurücksetzen** action in step 1 releases every parsed document (§5).
 
@@ -124,6 +174,9 @@ Drop zone plus a file-picker button (keyboard-equivalent of the drop). Multiple 
 specs together. Per file: node count, declared namespaces, source filename. Invalid XML or a
 non-`UANodeSet` root is reported per file with the parser's first line, and the step stays usable.
 Re-importing the same filename replaces its previous version — it never accumulates (§5).
+The diagnosis panel reuses the CLI's phrasing and its suggested fix, including the unknown-node
+recovery hint: "Kein Knoten passt zu 'Nope'" plus the two forms that do work — a BrowseName, and a
+full `nsu=…;i=…` NodeId when a BrowseName is reused across namespaces (§2.2).
 
 ### 3.3 Step 3 — Roots
 Chip input with the selector grammar `browseName=`, `nodeid=`, `namespaceUri=`, `typeDefinition=`.
@@ -131,7 +184,11 @@ Each chip resolves against the merged namespace-Uri table and shows *gelöst* or
 *deutlich mehrere Knoten — mit NodeId auflösen*, *keine Übereinstimmung*, or
 *ns=-Index ist dokument-lokal — nodeid= mit nsu=… verwenden*. Document-local `ns=` is rejected as
 identity, matching the resolver (§13). A root that sits inside an externalized namespace is warned
-before analysis (mirrors `_reject_external_roots`).
+before analysis (mirrors `_reject_external_roots`). The engine already answers this screen:
+`RootResolver.preview(selectors)` returns the matched nodes per selector, so chips resolve before any
+closure is computed. Not yet implemented engine-side (§12): a chip does not report *how many* nodes a
+bare `browseName=` matched when the count is high, and it does not report two roots overlapping each
+other.
 
 ### 3.4 Step 4 — Policy
 * **Mode** — segmented control `STRICT | OPTIONAL_AWARE | RUNTIME | CUSTOM`.
@@ -140,14 +197,28 @@ before analysis (mirrors `_reject_external_roots`).
 * **External models** — ModelUri chips; consumers must provide these namespaces, and they are
   excluded from the export and shown hatched in the namespace bars.
 * **Export mode** — merged single file vs split per namespace (applied in step 8).
+* **Policy preview** — the target is four numbers per run, as the review asked: nodes retained by a
+  retain rule, nodes excluded, excluded nodes *repaired* because a mandatory dependency pulled them
+  back, and exclude rules that matched nothing. `RetentionEngine.policy_preview()` currently reports
+  the mode and `rules_matched` only (§12), so the rule rows show a hit count but not the repair or
+  no-match counts yet.
 
 ### 3.5 Step 5 — Analyse
 * **Stat tiles**: original → retained → removed → reduction %, external nodes as a separate
   hatched tile ("vom Consumer bereitzustellen"), invariant `original = retained + removed + external`
   in the tooltip.
+* **Detail tiers** mirror the CLI (§2.2): the tiles are the default, the namespace report and the
+  dependency-origin tree are the `--verbose` tier inside a collapsed panel, and a one-line result
+  mirrors `--quiet`.
 * **Namespace panel**: bar per namespace (declared vs retained), `subset` / `extern` / `voll` badge.
-* **Validation panel**: errors first with a blocking badge, warnings collapsible; the blocking state
-  disables the export button and names the reason ("hängt im Export", "nicht im Modell").
+* **Validation panel** — three levels, named the way the CLI names them (§2.2): *semantic* (always),
+  *schema* (only when a UANodeSet.xsd was supplied), *best practices* (opt-in review findings). Each
+  level says whether it ran or was not requested. Errors first with a blocking badge, warnings
+  collapsible; the blocking state disables the export button and names the reason ("hängt im Export",
+  "nicht im Modell").
+* **Strict has no UI equivalent yet** (§12): the CLI's `--strict` turns semantic *warnings* into
+  failures, which matters for `isNamespaceSubset` and external-model warnings. Until the UI offers it,
+  a run with warnings is shown as *PASSED WITH WARNINGS*, never as passed.
 * **Graph**: namespace-scoped SVG, capped view (§5), NodeClass colour, dashed navigation-only edges,
   plus a keyboard-navigable text alternative.
 
@@ -161,10 +232,16 @@ says *entfernt (nicht von einem Root erreichbar)*. Each hop is tappable → expl
 Drop zone for the new version (single file or bundle) plus *Demo-Diff laden*. Identity is
 `(namespaceUri, identifier, serverUri)`, so XML order and index renumbering never produce noise.
 * **Headline banner**: `N brechende Änderungen` (red) / `kein semantischer Unterschied` (green),
-  plus `Hinweis: N` and `Information: N` counts beside it.
+  plus `Hinweis: N` and `Information: N` counts beside it. The banner carries the CLI's closing state
+  (`REVIEW REQUIRED`, `BLOCKED`, `PASSED`) so the reviewer sees the verdict, not only the counts.
+* **Severity first**: buckets before node groups, as the CLI layout now renders them; the collapsed
+  view is `--summary-only`, which is headline plus counts only.
 * **Three buckets** — **Brechend** (a consumer could fail; blocks the release), **Hinweis** (should
   be reviewed), **Information** (a fact, nothing to fix). Each finding shows its rule chip
   (`BP-NodeId-Immutable` …), the node, old→new and the affected count.
+* **Impact grouped by namespace**, with an exact count and a capped preview (`--impact-limit 50`).
+* **Instance values stay hidden** unless asked: the CLI hides raw `<Value>` XML without
+  `--show-values`, this screen expands it on click. JSON keeps the full value.
 * **Waive** is offered on Hinweis and Information only, with a required reason that becomes
   `waived_by`. A brechende finding is never waivable: the reviewer confirms the release instead
   (`Breaking changes bestätigen`, the UI of `--accept-breaking`), and the confirmation stays visible
@@ -184,8 +261,13 @@ Validation gate shown again, then real downloads via `Blob`:
 * split: `manifest.json` plus one file per namespace, listed with node counts;
 * `<workspace>-reports.json`: workspace metadata, mode, external models, roots, statistics,
   namespace subsets, validation, and retention origins.
+The file list is shown **before** writing, mirroring the *Planned split output* panel of `analyze`
+(§2.2). Two destinations are distinct and must be labelled separately, as the CLI help now says: the
+export destination (`link -o`, a file for merged or a directory for split) and the report file
+(`diff -o`), whose parent directories are created on demand.
 The artifact list shows what was written; the authority tier adds SHA-256 so a reviewer can verify
-byte identity across runs (export is deterministic).
+byte identity across runs (export is deterministic). A destination that cannot be written is refused
+with the reason, never silently pruned.
 
 ## 4. Mobile-first layout
 
@@ -272,6 +354,9 @@ not implementation details:
   — never the imported XML; the user re-imports files, keeping memory and privacy bounded.
 * **Progressive feedback** — per-file progress and a cancellable import; a bundle of many specs shows
   "3/12 Dateien geparst" rather than a spinner.
+* **Named phases** — the authority tier reports the same stages the CLI performs, so a long run never
+  looks frozen: `NodeSets laden` → `Roots lösen` → `Closure bauen` → `Validieren` → `Diff rendern`.
+  A spinner is a terminal-only affordance; piped and CI output stays plain lines (§2.2).
 
 ## 6. Design system
 
@@ -331,18 +416,24 @@ identity. Gate texts are short and imperative, and name the next action.
 
 Two things must survive without the app:
 
-1. **Static HTML diff report** — self-contained (already how `render.html_text` works), extended with
-   anchors, collapsible sections and responsive layout so it reads on a phone opened from CI.
+1. **Static HTML diff report** — self-contained (already how `render.html_text` works), and it now
+   ships a `<nav>` jump bar with a per-section anchor (`Breaking changes` → `#breaking-changes`) plus
+   `<details>` folding per namespace, so a reviewer on a phone opened from CI can jump straight to the
+   bucket. A sticky severity summary, namespace-level navigation, copy-NodeId buttons and search are
+   still gaps (§12).
 2. **JSON artifact + viewer** — `diff --json` and the reports JSON can be re-opened in the wizard
    (a "Bericht laden" entry in step 1/7) to re-render findings offline after the CI job and after a
-   hosted workspace expired. The mockup downloads JSON today but does not reload it yet — roadmap.
+   hosted workspace expired. `--json --summary-only` is the small dashboard payload (header and
+   counts only); the reload entry accepts either payload, and a summary-only one re-renders the banner
+   without findings. The mockup downloads JSON today but does not reload it yet — roadmap.
 
 ## 10. Suggested stack
 
 * SPA: TypeScript + Vite (Svelte or React), plain CSS custom properties — no heavyweight UI kit.
 * Preview tier: TypeScript modules in a Web Worker (`parse → merge → closure → validate → diff`).
 * Authority tier: Pyodide/WASM build of `nodeset_linker`, or `nodeset-linker serve` over the same
-  layers; the pipeline is synchronous, so jobs run in a worker and stream progress via SSE/worker messages.
+  layers; the pipeline is synchronous, so jobs run in a worker and stream the named phases (§5) via
+  SSE/worker messages.
 * Graph rendering: SVG; layout computed where the tier runs; optional WebGL for > 1000 nodes later.
 * Downloads: `Blob` + `URL.createObjectURL` with prompt revoke; ZIP via a streaming writer for splits.
 * Persistence: IndexedDB for configs, roots, modes, rules and stored baselines (roadmap §7.5 in
@@ -353,10 +444,10 @@ Two things must survive without the app:
 
 | Phase | Scope | Notes |
 | --- | --- | --- |
-| P0 | Wizard shell + steps 1–4 and 5 with the JS preview tier | The browser mockup already proves the flow and the gate rules. |
-| P1 | Explain + Roots resolution parity, diagnosis panel | Highest user value: explains retention. |
-| P2 | Authority tier (WASM or `serve`) for validation, diff and export | Preview becomes advisory; artifact and CI verdict come from Python. |
-| P3 | Diff screen: rule ids, impact, waive allow-list, renumbering, metadata deltas | Needs the roadmap items from `docs/semantic-diff.md`. |
+| P0 | Wizard shell + steps 1–4 and 5 with the JS preview tier | The browser mockup already proves the flow and the gate rules; the previews the chips and rule rows need already exist in the engine (§2.2). |
+| P1 | Explain + Roots resolution parity, diagnosis panel | Highest user value: explains retention. `RootResolver.preview` and the concise config/explain errors are done CLI-side, so this is rendering, not design. |
+| P2 | Authority tier (WASM or `serve`) for validation, diff and export | Preview becomes advisory; artifact and CI verdict come from Python. The status line and the five exit states (§2.2) are the transport contract. |
+| P3 | Diff screen: rule ids, impact, waive allow-list, renumbering, metadata deltas | Severity-first layout, namespace-grouped impact and value gating already shipped CLI-side; the roadmap items in `docs/semantic-diff.md` remain. |
 | P4 | Graph view (namespace-scoped, capped, layout off main thread) | Expensive; after scoping exists. |
 | P5 | Persistence (IndexedDB), baselines, JSON report reload, hosted mode | Multi-spec registry workflows and PR comments. |
 
@@ -367,9 +458,25 @@ Two things must survive without the app:
 * Waives are shown but not persisted. The CLI has the file form (`diff --waiver-file waivers.json`,
   `{rule, namespace?, node?, reason}`) and `--accept-breaking`; the mockup has neither, so the UI
   cannot produce a waiver file a reviewer can commit, and a *Brechend* confirmation is display-only.
-* No bundle/manifest import in step 7 — only single files today.
+* No bundle/manifest import in step 7 — only single files today, even though the CLI compares a
+  split-export bundle (`manifest.json` or its directory) as the model it replaced.
 * Graph capped at 60 nodes, no neighbour expansion; no SHA-256 on artifacts.
 * German only; no report reload; parsing runs on the main thread.
+* No phase reporting: the CLI spins one message on a terminal and says nothing when piped; the app has
+  neither phases nor per-file progress (§5).
+* No `--strict` equivalent: the UI gates on validation *errors* only, while the CLI can also turn
+  warnings into failures — relevant for subset and external-model warnings (§3.5).
+* Root preview reports matches, not counts or overlaps: a bare `browseName=` that matches hundreds, or
+  two roots covering the same subtree, is not surfaced (§3.3).
+* Policy preview gives mode and `rules_matched` only; the repaired-by-mandatory-dependency and
+  matched-nothing counts the screen promises are not computed (§3.4).
+* HTML report navigation stops at jump links and namespace folding: no sticky severity summary, no
+  namespace navigation, no copy-NodeId, no search/filter (§9).
+* No published config schema, no `config validate`, no `--print-effective-config`: `init` writes a
+  template, but UI form validation and the Pydantic loader remain separate (§2.1).
+* No stale-destination listing and no `--force`: a split export refuses a non-empty directory with the
+  entry count, and no UI/CLI action cleans it — deliberate, since a silent overwrite conflicts with the
+  "no silent model edits" non-goal (§13).
 
 ## 13. Explicit non-goals
 
