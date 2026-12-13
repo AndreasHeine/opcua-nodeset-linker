@@ -222,14 +222,19 @@ def test_repeat_exports_are_byte_identical_and_empty_directory_is_supported(tmp_
     }
 
 
-def test_refuses_nonempty_directory_without_modifying_it(tmp_path) -> None:
+def test_refuses_nonempty_directory_with_actionable_fix(tmp_path) -> None:
     model = load_nodesets([DATA / "ua_base.xml", DATA / "machinery.xml"])
     directory = tmp_path / "split"
     directory.mkdir()
     sentinel = directory / "existing.xml"
     sentinel.write_bytes(b"untouched")
-    with pytest.raises(ExportError, match="absent or empty"):
+    with pytest.raises(ExportError) as exc:
         export_split(model, set(model.nodes), directory)
+    message = str(exc.value)
+    assert "not empty" in message
+    assert "1 existing entry" in message
+    assert "choose an absent or empty directory" in message
+    assert "out/demo" in message
     assert list(directory.iterdir()) == [sentinel]
     assert sentinel.read_bytes() == b"untouched"
 
@@ -281,7 +286,8 @@ def test_split_cli_output_override_and_errors(tmp_path, monkeypatch, console_wid
     assert f"wrote {directory / 'Machinery.xml'}" in result.output.splitlines()
     result = runner.invoke(main, ["link", str(path), "--output", str(directory)])
     assert result.exit_code == 1
-    assert "absent or empty" in " ".join(result.output.split())
+    assert "not empty" in result.output
+    assert "choose an absent or empty directory" in result.output
     assert not (tmp_path / "unused").exists()
 
 
