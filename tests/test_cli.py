@@ -40,6 +40,9 @@ class TestCli:
         result = CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
         assert result.exit_code == 0, result.output
         assert (tmp_path / "reduced.xml").exists()
+        assert "Link complete" in result.output
+        assert "Next:" in result.output
+        assert "nodeset-linker validate" in result.output
         assert "wrote" in result.output
 
     def test_link_output_override(self, tmp_path) -> None:

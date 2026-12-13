@@ -118,6 +118,7 @@ def link(config: Path, output: Path | None) -> None:
     except LinkerError as exc:
         _fail(str(exc))
 
+    _render_link_summary(result)
     _render_statistics(result.statistics)
     _render_external(result.external)
     if result.manifest_path is not None:
@@ -689,6 +690,35 @@ def _validate_schema(output: Path, schema: Path) -> int:
     for error in xsd.error_log:
         console.print(f"  [red]line {error.line}: {error.message}[/]")
     return 1
+
+
+def _render_link_summary(result: object) -> None:
+    """A concise success headline and verification commands after a link run."""
+    output_path = getattr(result, "output_path", None)
+    manifest_path = getattr(result, "manifest_path", None)
+    output_files = getattr(result, "output_files", {})
+    statistics = getattr(result, "statistics", None)
+
+    lines = ["[bold green]Link complete[/]"]
+    if manifest_path is not None:
+        lines.append(f"  wrote {len(output_files)} namespace file(s) + manifest")
+        lines.append(f"  destination: {manifest_path.parent}")
+    elif output_path is not None:
+        lines.append(f"  wrote: {output_path}")
+    else:
+        lines.append("  no output destination configured; no file was written")
+    if isinstance(statistics, Statistics):
+        lines.append(
+            f"  nodes: {statistics.retained_nodes} retained / "
+            f"{statistics.removed_nodes} removed / {statistics.external_nodes} external"
+        )
+
+    lines.append("[bold]Next:[/]")
+    destination = manifest_path if manifest_path is not None else output_path
+    if destination is not None:
+        lines.append(f"  nodeset-linker validate {destination}")
+        lines.append(f"  nodeset-linker stats {destination}")
+    console.print(Panel("\n".join(lines), title="Success", border_style="green"))
 
 
 def _render_analysis_summary(config: Path, result: object) -> None:
