@@ -29,6 +29,7 @@ import click
 from lxml.etree import XMLSchema
 from rich.console import Console
 from rich.json import JSON
+from rich.markup import escape
 from rich.panel import Panel
 from rich.tree import Tree
 
@@ -955,14 +956,15 @@ def _render_dependency_tree(report: DependencyReportData) -> None:
 
 
 def _render_validation(report: ValidationReport) -> None:
+    # Findings carry NodeIds and URIs: escape markup-like text and never hard-wrap them.
     if report.errors:
         console.print(f"[red]{len(report.errors)} error(s)[/]")
         for finding in report.errors:
-            console.print(f"  [red]{finding}[/]")
+            console.print(f"  [red]{escape(str(finding))}[/]", soft_wrap=True)
     if report.warnings:
         console.print(f"[yellow]{len(report.warnings)} warning(s)[/]")
         for finding in report.warnings:
-            console.print(f"  [yellow]{finding}[/]")
+            console.print(f"  [yellow]{escape(str(finding))}[/]", soft_wrap=True)
     if report.errors:
         return
     if report.warnings:
@@ -980,7 +982,7 @@ def _render_lint(report: LintReport) -> None:
     console.print(f"[bold]best practices[/] - {report.summary()}")
     for severity, colour in ((Severity.ADVISORY, "yellow"), (Severity.INFO, "blue")):
         for item in report.by_severity(severity):
-            console.print(f"  [{colour}]{item}[/]")
+            console.print(f"  [{colour}]{escape(str(item))}[/]", soft_wrap=True)
     if not report.findings:
         console.print("[green]no best-practice findings[/]")
 

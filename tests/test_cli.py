@@ -27,6 +27,18 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_findings_print_identifiers_verbatim_without_wrapping(self, monkeypatch) -> None:
+        from nodeset_linker.cli.main import _render_validation, console
+        from nodeset_linker.validator.semantic import Finding, ValidationReport
+
+        long_uri = "nsu=http://example.org/" + "very/long/path/" * 6 + ";s=Node[bold]x"
+        report = ValidationReport(errors=[Finding("REF_TARGET_MISSING", f"missing {long_uri}")])
+        monkeypatch.setattr(console, "width", 40)
+        with console.capture() as capture:
+            _render_validation(report)
+        text = capture.get()
+        assert long_uri in text  # not split across lines, markup-like text not swallowed
+
     def test_progress_spinner_is_silent_when_not_a_terminal(self, tmp_path) -> None:
         from contextlib import nullcontext
 
