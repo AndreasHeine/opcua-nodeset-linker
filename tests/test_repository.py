@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import jsonschema
 import pytest
 from tests.conftest import UA_NS, make_object, make_object_type
 
 from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId, QualifiedName
 from nodeset_linker.models.namespace import Namespace
+from nodeset_linker.repository.bundle import bundle_files
 from nodeset_linker.repository.model import (
     DuplicateNodeError,
     SemanticModel,
     build_model,
     load_nodesets,
 )
+from nodeset_linker.utils.errors import ParseError
 
 OTHER = "http://example.com/Other/"
+MANIFEST_SCHEMA = (
+    Path(__file__).parent.parent / "src" / "nodeset_linker" / "data" / "split-manifest.schema.json"
+)
 
 
 class TestLoading:
@@ -154,3 +163,191 @@ class TestBuildModel:
         assert node_a.node_id == same_id
         assert node_a.node_id != ExpandedNodeId(identifier=NodeId.numeric_id(5), namespace_uri=OTHER)
         assert QualifiedName(name="A", namespace_index=3).namespace_index == 3
+
+
+class TestBundleFiles:
+    """Every manifest rejection path of `bundle_files`, at the library level.
+
+    A bundle manifest is untrusted input that names files to read, so each rejection is a
+    security boundary: an escape from the bundle directory, a duplicate entry or an
+    incompatible `schema_version` must fail instead of being read.
+    """
+
+    @staticmethod
+    def _bundle(tmp_path, entries: list[object], *, extra: dict[str, object] | None = None) -> Path:
+        bundle = tmp_path / "bundle"
+        bundle.mkdir(exist_ok=True)
+        for name in ("Machinery.xml", "DI.xml"):
+            (bundle / name).write_text(
+                '<UANodeSet xmlns="http://opcfoundation.org/UA/">'
+                '<UAObject NodeId="i=1" BrowseName="A"/></UANodeSet>',
+                encoding="utf-8",
+            )
+        payload: dict[str, object] = {
+            "schema_version": "1.0",
+            "export_mode": "split",
+            "namespaces": entries,
+            "dependencies": {},
+            "external_models": [],
+            **(extra or {}),
+        }
+        (bundle / "manifest.json").write_text(json.dumps(payload), encoding="utf-8")
+        return bundle
+
+    def test_plain_file_is_not_a_bundle(self, tmp_path) -> None:
+        document = tmp_path / "single.xml"
+        document.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/">'
+            '<UAObject NodeId="i=1" BrowseName="A"/></UANodeSet>',
+            encoding="utf-8",
+        )
+        assert bundle_files(document) == [document]
+
+    def test_directory_without_manifest_is_reported(self, tmp_path) -> None:
+        (tmp_path / "bundle").mkdir()
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(tmp_path / "bundle")
+        assert "a bundle needs one" in str(excinfo.value)
+
+    def test_manifest_that_is_not_json_is_reported(self, tmp_path) -> None:
+        bundle = self._bundle(tmp_path, [])
+        (bundle / "manifest.json").write_text("{ not json", encoding="utf-8")
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "is not valid JSON" in str(excinfo.value)
+
+    def test_manifest_must_be_a_json_object(self, tmp_path) -> None:
+        bundle = self._bundle(tmp_path, [])
+        (bundle / "manifest.json").write_text("[1, 2]", encoding="utf-8")
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "must contain a JSON object" in str(excinfo.value)
+
+    def test_unknown_schema_version_is_rejected(self, tmp_path) -> None:
+        bundle = self._bundle(
+            tmp_path, [{"uri": UA_NS, "output_file": "Machinery.xml"}],
+            extra={"schema_version": "2.0"},
+        )
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "unsupported bundle manifest schema_version" in str(excinfo.value)
+
+    def test_legacy_manifest_without_schema_version_still_loads(self, tmp_path) -> None:
+        bundle = self._bundle(tmp_path, [{"uri": UA_NS, "output_file": "Machinery.xml"}])
+        payload = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+        del payload["schema_version"]
+        (bundle / "manifest.json").write_text(json.dumps(payload), encoding="utf-8")
+        assert bundle_files(bundle) == [bundle / "Machinery.xml"]
+
+    def test_wrong_export_mode_is_rejected(self, tmp_path) -> None:
+        bundle = self._bundle(
+            tmp_path, [{"uri": UA_NS, "output_file": "Machinery.xml"}],
+            extra={"export_mode": "merged"},
+        )
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "expected 'split'" in str(excinfo.value)
+
+    def test_namespaces_must_be_an_array(self, tmp_path) -> None:
+        bundle = self._bundle(tmp_path, [], extra={"namespaces": {"uri": UA_NS}})
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "must contain a namespaces array" in str(excinfo.value)
+
+    def test_namespace_entry_must_be_an_object(self, tmp_path) -> None:
+        bundle = self._bundle(tmp_path, ["Machinery.xml"])
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "namespace entry 0" in str(excinfo.value)
+
+    def test_namespace_entry_needs_a_non_empty_output_file(self, tmp_path) -> None:
+        for bad in ({}, {"output_file": ""}, {"output_file": "   "}, {"output_file": 7}):
+            bundle = self._bundle(tmp_path, [bad])
+            with pytest.raises(ParseError) as excinfo:
+                bundle_files(bundle)
+            assert "non-empty output_file" in str(excinfo.value)
+
+    def test_entry_outside_the_bundle_is_rejected(self, tmp_path) -> None:
+        outside = tmp_path / "elsewhere.xml"
+        outside.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/">'
+            '<UAObject NodeId="i=1" BrowseName="A"/></UANodeSet>',
+            encoding="utf-8",
+        )
+        bundle = self._bundle(tmp_path, [{"uri": UA_NS, "output_file": "../elsewhere.xml"}])
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "lies outside the bundle" in str(excinfo.value)
+
+    def test_entry_escape_through_a_symlink_is_rejected(self, tmp_path) -> None:
+        # resolve() runs before the containment check, so a link inside the bundle that
+        # points outside cannot smuggle a file in.
+        outside = tmp_path / "elsewhere.xml"
+        outside.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/">'
+            '<UAObject NodeId="i=1" BrowseName="A"/></UANodeSet>',
+            encoding="utf-8",
+        )
+        bundle = self._bundle(tmp_path, [])
+        link = bundle / "link.xml"
+        try:
+            link.symlink_to(outside)
+        except OSError:  # platforms without symlink support: skip, the ../ case covers it
+            pytest.skip("platform cannot create symlinks")
+        self._bundle(tmp_path, [{"uri": UA_NS, "output_file": "link.xml"}])
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "lies outside the bundle" in str(excinfo.value)
+
+    def test_duplicate_entry_is_rejected(self, tmp_path) -> None:
+        bundle = self._bundle(
+            tmp_path,
+            [
+                {"uri": UA_NS, "output_file": "Machinery.xml"},
+                {"uri": OTHER, "output_file": "./Machinery.xml"},
+            ],
+        )
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "more than once" in str(excinfo.value)
+
+    def test_empty_namespace_list_is_rejected(self, tmp_path) -> None:
+        bundle = self._bundle(tmp_path, [])
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "lists no namespace files" in str(excinfo.value)
+
+    def test_missing_file_is_named(self, tmp_path) -> None:
+        bundle = self._bundle(tmp_path, [{"uri": UA_NS, "output_file": "Gone.xml"}])
+        with pytest.raises(ParseError) as excinfo:
+            bundle_files(bundle)
+        assert "names files that are not there" in str(excinfo.value)
+        assert "Gone.xml" in str(excinfo.value)
+
+    def test_manifest_file_itself_may_be_passed(self, tmp_path) -> None:
+        bundle = self._bundle(tmp_path, [{"uri": UA_NS, "output_file": "Machinery.xml"}])
+        assert bundle_files(bundle / "manifest.json") == [bundle / "Machinery.xml"]
+
+    def test_reader_and_published_schema_agree(self, tmp_path) -> None:
+        # The written manifest must satisfy the published JSON Schema, and a manifest the
+        # schema rejects must also be refused by the reader — otherwise the two contract
+        # definitions drift apart.
+        schema = json.loads(MANIFEST_SCHEMA.read_text(encoding="utf-8"))
+        good = self._bundle(tmp_path, [{"uri": UA_NS, "output_file": "Machinery.xml"}])
+        payload = json.loads((good / "manifest.json").read_text(encoding="utf-8"))
+        jsonschema.validate(payload, schema)
+        assert bundle_files(good) == [good / "Machinery.xml"]
+
+        for broken, marker in (
+            ({"schema_version": "9.9"}, "unsupported bundle manifest schema_version"),
+            ({"export_mode": "merged"}, "expected 'split'"),
+        ):
+            bundle = self._bundle(tmp_path, [{"uri": UA_NS, "output_file": "Machinery.xml"}],
+                                  extra=broken)
+            manifest_payload = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+            with pytest.raises(jsonschema.ValidationError):
+                jsonschema.validate(manifest_payload, schema)
+            with pytest.raises(ParseError) as excinfo:
+                bundle_files(bundle)
+            assert marker in str(excinfo.value)
+
