@@ -182,16 +182,19 @@ class UANode:
 class UAObject(UANode):
     """``UAObject`` instance."""
 
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("node_class", NodeClass.OBJECT)
-        kwargs.setdefault("role", NodeRole.INSTANCE)
-        super(UAObject, self).__init__(**kwargs)  # type: ignore[arg-type]
+    # The class *is* the node class: redeclaring the fields with defaults keeps the
+    # constructors typed.  A `**kwargs: object` __init__ made every field an `object` and
+    # silenced mypy on each `super().__init__(**kwargs)` call.
+    node_class: NodeClass = NodeClass.OBJECT
+    role: NodeRole = NodeRole.INSTANCE
 
 
 @dataclass(frozen=True, slots=True)
 class UAVariable(UANode):
     """``UAVariable`` instance; carries its semantic datatype."""
 
+    node_class: NodeClass = NodeClass.VARIABLE
+    role: NodeRole = NodeRole.INSTANCE
     data_type: ExpandedNodeId | None = field(default=None, kw_only=True)
     value_rank: int | None = field(default=None, kw_only=True)
     array_dimensions: tuple[str, ...] = field(default=(), kw_only=True)
@@ -205,26 +208,24 @@ class UAVariable(UANode):
 class UAMethod(UANode):
     """``UAMethod`` instance."""
 
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("node_class", NodeClass.METHOD)
-        kwargs.setdefault("role", NodeRole.METHOD)
-        super(UAMethod, self).__init__(**kwargs)  # type: ignore[arg-type]
+    node_class: NodeClass = NodeClass.METHOD
+    role: NodeRole = NodeRole.METHOD
 
 
 @dataclass(frozen=True, slots=True)
 class UAObjectType(UANode):
     """``UAObjectType`` — a type definition of an object."""
 
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("node_class", NodeClass.OBJECT_TYPE)
-        kwargs.setdefault("role", NodeRole.TYPE_DEFINITION)
-        super(UAObjectType, self).__init__(**kwargs)  # type: ignore[arg-type]
+    node_class: NodeClass = NodeClass.OBJECT_TYPE
+    role: NodeRole = NodeRole.TYPE_DEFINITION
 
 
 @dataclass(frozen=True, slots=True)
 class UAVariableType(UANode):
     """``UAVariableType`` — a type definition of a variable."""
 
+    node_class: NodeClass = NodeClass.VARIABLE_TYPE
+    role: NodeRole = NodeRole.TYPE_DEFINITION
     data_type: ExpandedNodeId | None = field(default=None, kw_only=True)
     value_rank: int | None = field(default=None, kw_only=True)
     array_dimensions: tuple[str, ...] = field(default=(), kw_only=True)
@@ -234,6 +235,8 @@ class UAVariableType(UANode):
 class UADataType(UANode):
     """``UADataType`` — including abstract base types and structured types."""
 
+    node_class: NodeClass = NodeClass.DATA_TYPE
+    role: NodeRole = NodeRole.TYPE_DEFINITION
     definition: Definition | None = field(default=None, kw_only=True)
     is_encoding: bool = field(default=False, kw_only=True)
 
@@ -242,30 +245,24 @@ class UADataType(UANode):
 class UAReferenceType(UANode):
     """``UAReferenceType`` — standard or custom reference type."""
 
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("node_class", NodeClass.REFERENCE_TYPE)
-        kwargs.setdefault("role", NodeRole.BASE_TYPE)
-        super(UAReferenceType, self).__init__(**kwargs)  # type: ignore[arg-type]
+    node_class: NodeClass = NodeClass.REFERENCE_TYPE
+    role: NodeRole = NodeRole.BASE_TYPE
 
 
 @dataclass(frozen=True, slots=True)
 class UAView(UANode):
     """``UAView`` — an organised subset of the address space."""
 
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("node_class", NodeClass.VIEW)
-        kwargs.setdefault("role", NodeRole.VIEW)
-        super(UAView, self).__init__(**kwargs)  # type: ignore[arg-type]
+    node_class: NodeClass = NodeClass.VIEW
+    role: NodeRole = NodeRole.VIEW
 
 
 @dataclass(frozen=True, slots=True)
 class UAInterface(UANode):
     """``UAInterface`` — an interface type (OPC UA Part 3 interfaces)."""
 
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("node_class", NodeClass.INTERFACE)
-        kwargs.setdefault("role", NodeRole.INTERFACE)
-        super(UAInterface, self).__init__(**kwargs)  # type: ignore[arg-type]
+    node_class: NodeClass = NodeClass.INTERFACE
+    role: NodeRole = NodeRole.INTERFACE
 
 
 @dataclass(frozen=True, slots=True)

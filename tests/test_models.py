@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from nodeset_linker.models.dependency import DependencyKind, MandatoryLevel
@@ -19,6 +21,8 @@ from nodeset_linker.models.node import (
     UAObject,
     UAObjectType,
     UAReferenceType,
+    UAVariable,
+    UAVariableType,
     UAView,
     is_placeholder,
     mandatory_level_of,
@@ -186,6 +190,78 @@ class TestNodeModel:
             "namespace",
             "optional",
         }
+
+
+class TestTypedNodeConstructors:
+    """Each subclass names its own node class and role by default.
+
+    The constructors are the dataclass-generated ones: a `**kwargs: object` __init__ made
+    every field type `object` and needed a `# type: ignore[arg-type]` per subclass, which
+    hid mistyped fields from mypy.
+    """
+
+    @staticmethod
+    def _node(cls: type[UANode]) -> UANode:
+        return cls(
+            node_id=ExpandedNodeId(identifier=NodeId.numeric_id(7), namespace_uri=UA),
+            browse_name=QualifiedName(name="Node"),
+        )
+
+    @pytest.mark.parametrize(
+        ("cls", "node_class", "role"),
+        [
+            (UAObject, NodeClass.OBJECT, NodeRole.INSTANCE),
+            (UAVariable, NodeClass.VARIABLE, NodeRole.INSTANCE),
+            (UAMethod, NodeClass.METHOD, NodeRole.METHOD),
+            (UAObjectType, NodeClass.OBJECT_TYPE, NodeRole.TYPE_DEFINITION),
+            (UAVariableType, NodeClass.VARIABLE_TYPE, NodeRole.TYPE_DEFINITION),
+            (UADataType, NodeClass.DATA_TYPE, NodeRole.TYPE_DEFINITION),
+            (UAReferenceType, NodeClass.REFERENCE_TYPE, NodeRole.BASE_TYPE),
+            (UAView, NodeClass.VIEW, NodeRole.VIEW),
+            (UAInterface, NodeClass.INTERFACE, NodeRole.INTERFACE),
+        ],
+    )
+    def test_defaults_match_the_class_they_are_named_after(
+        self, cls: type[UANode], node_class: NodeClass, role: NodeRole
+    ) -> None:
+        node = self._node(cls)
+        assert node.node_class is node_class
+        assert node.role is role
+
+    def test_an_explicit_class_or_role_still_wins(self) -> None:
+        method = UAMethod(
+            node_id=ExpandedNodeId(identifier=NodeId.numeric_id(8), namespace_uri=UA),
+            browse_name=QualifiedName(name="DoWork"),
+            role=NodeRole.ARGUMENT,
+        )
+        assert method.role is NodeRole.ARGUMENT
+        assert method.node_class is NodeClass.METHOD
+
+    def test_a_mistyped_field_is_a_type_error_not_a_silent_object(self) -> None:
+        # mypy is the guard here; at runtime the field still holds what was passed, so the
+        # assertion is that no `**kwargs: object` constructor swallows it.
+        import inspect
+
+        for cls in (UAObject, UAMethod, UAObjectType, UAReferenceType, UAView, UAInterface):
+            parameters = inspect.signature(cls.__init__).parameters.values()
+            assert not any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters
+            ), f"{cls.__name__} takes **kwargs, which erases the field types"
+
+    def test_node_module_needs_no_type_ignore(self) -> None:
+        # Comments only: the prose above mentions the directive, a comment token does not.
+        import io
+        import tokenize
+
+        source = (
+            Path(__file__).parents[1] / "src" / "nodeset_linker" / "models" / "node.py"
+        ).read_text(encoding="utf-8")
+        directives = [
+            token.line
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+            if token.type == tokenize.COMMENT and "type: ignore" in token.line
+        ]
+        assert directives == [], f"node.py still suppresses type errors: {directives}"
 
 
 def data_definition_kind(node: UADataType) -> str:
