@@ -36,8 +36,7 @@ lands as ordinary public PRs. What funding buys is *pace* and *focus*.
 
 - GitHub Sponsors — [github.com/AndreasHeine](https://github.com/AndreasHeine), recurring or one-off;
   the repo's Sponsor button points at the sponsor list above.
-- Direct contact for a larger contribution or a sponsorship agreement: open a
-  [discussion](https://github.com/AndreasHeine/opcua-nodeset-linker/discussions) and I will answer.
+- Direct contact for a larger contribution or a sponsorship agreement: info@andreas-heine.net
 
 **Ways to cooperate**
 
