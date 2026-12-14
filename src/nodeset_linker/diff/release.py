@@ -317,6 +317,86 @@ def _overall_recommendation(
     return f"Not reusable — publish {_next_uri(origin)} for {names} (§11.3)."
 
 
+#: The exit codes the CLI returns.  The v1 spelling keeps every gate at 1; `--exit-codes-v2`
+#: distinguishes which gate fired so CI can tell a breaking change from a release verdict.
+_EXIT_V1 = 1
+_EXIT_BREAKING_V2 = 3
+_EXIT_ADVISORY_V2 = 4
+_EXIT_RELEASE_V2 = 5
+
+#: The three console statuses a diff run reports.
+BLOCKED = "BLOCKED"
+REVIEW_REQUIRED = "REVIEW REQUIRED"
+PASSED = "PASSED"
+
+
+@dataclass(frozen=True, slots=True)
+class GateOutcome:
+    """What a diff run should exit with, and the status line that explains it.
+
+    Kept out of the CLI so the exit-code contract is importable by library users and
+    unit-testable without Click: a CI wrapper that runs the diff in-process gets the same
+    policy the terminal does.
+    """
+
+    #: ``BLOCKED`` / ``REVIEW_REQUIRED`` / ``PASSED``.
+    status: str
+    #: 0 when nothing gates the release.
+    exit_code: int
+    #: Which gate fired, as the line the CLI prints to stderr; ``None`` when nothing gates.
+    reason: str | None = None
+
+    @property
+    def blocked(self) -> bool:
+        return self.exit_code != 0
+
+
+def gate(
+    diff: SemanticDiff,
+    release: ReleaseVerdict | None = None,
+    *,
+    fail_on_breaking: bool = False,
+    fail_on_advisory: bool = False,
+    exit_codes_v2: bool = False,
+) -> GateOutcome:
+    """Map a diff (and its release verdict) to an exit code.
+
+    ``--fail-on-breaking`` reads unwaived findings only: a waiver or ``--accept-breaking``
+    marks a finding without deleting it, so the report keeps the fact and the reason while the
+    gate stops treating it as a failure (WP 15).  An advisory never fails
+    ``--fail-on-breaking`` — advisories are review hints (§4.3).  A non-reusable release
+    verdict always gates (§11.3).
+    """
+    breaking_gate = fail_on_breaking and bool(
+        diff.blocking_breaking() or diff.blocking_namespaces()
+    )
+    advisory_gate = fail_on_advisory and bool(
+        diff.blocking_advisory() or diff.blocking_advisory_namespaces()
+    )
+    release_gate = release is not None and not release.reusable
+    if breaking_gate:
+        return GateOutcome(
+            status=BLOCKED,
+            exit_code=_EXIT_BREAKING_V2 if exit_codes_v2 else _EXIT_V1,
+            reason="Returning exit code 1: blocking breaking changes found.",
+        )
+    if advisory_gate:
+        return GateOutcome(
+            status=BLOCKED,
+            exit_code=_EXIT_ADVISORY_V2 if exit_codes_v2 else _EXIT_V1,
+            reason="Returning exit code 1: blocking advisory findings found.",
+        )
+    if release_gate:
+        return GateOutcome(
+            status=BLOCKED,
+            exit_code=_EXIT_RELEASE_V2 if exit_codes_v2 else _EXIT_V1,
+            reason="Returning exit code 1: the release verdict is not reusable.",
+        )
+    if diff.breaking or diff.breaking_namespaces:
+        return GateOutcome(status=REVIEW_REQUIRED, exit_code=0)
+    return GateOutcome(status=PASSED, exit_code=0)
+
+
 def release_text(release: ReleaseVerdict) -> str:
     """The release verdict as report lines: the answer first, then the namespaces behind it."""
     lines = [release.recommendation]

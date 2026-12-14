@@ -33,8 +33,10 @@ from nodeset_linker.diff.model import (
 )
 from nodeset_linker.diff.release import (
     Baseline,
+    GateOutcome,
     NamespaceVerdict,
     ReleaseVerdict,
+    gate,
     load_baseline,
     release_text,
     release_verdict,
@@ -58,6 +60,7 @@ __all__ = [
     "Baseline",
     "BreakingChange",
     "Change",
+    "GateOutcome",
     "MetadataDelta",
     "NamespaceChange",
     "NamespaceVerdict",
@@ -79,6 +82,7 @@ __all__ = [
     "console_text",
     "dependents",
     "diff_models",
+    "gate",
     "html_text",
     "impacted",
     "json_text",

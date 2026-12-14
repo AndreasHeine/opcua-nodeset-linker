@@ -55,6 +55,7 @@ from nodeset_linker.diff import (
     console_markup,
     console_text,
     diff_models,
+    gate,
     html_text,
     json_text,
     load_baseline,
@@ -714,33 +715,22 @@ def diff(
         )
 
     # WP 15: the gate reads unwaived findings only.  A waiver or --accept-breaking marks a
-    # finding rather than deleting it, so the report keeps the fact and the reason.
-    breaking_gate = fail_on_breaking and bool(
-        result.blocking_breaking() or result.blocking_namespaces()
+    # finding rather than deleting it, so the report keeps the fact and the reason.  The
+    # policy itself lives in diff.release.gate(), so library callers get the same contract.
+    gate_outcome = gate(
+        result,
+        release,
+        fail_on_breaking=fail_on_breaking,
+        fail_on_advisory=fail_on_advisory,
+        exit_codes_v2=exit_codes_v2,
     )
-    advisory_gate = fail_on_advisory and bool(
-        result.blocking_advisory() or result.blocking_advisory_namespaces()
-    )
-    release_gate = release is not None and not release.reusable
     if not (as_json or markdown or html or output is not None):
         # Only the human console report gets a status line; machine formats stay clean.
-        if breaking_gate or advisory_gate or release_gate:
-            _render_status("BLOCKED")
-        elif result.breaking or result.breaking_namespaces:
-            _render_status("REVIEW REQUIRED")
-        else:
-            _render_status("PASSED")
-    if breaking_gate:
-        click.echo("Returning exit code 1: blocking breaking changes found.", err=True)
-        raise SystemExit(3 if exit_codes_v2 else 1)
-    if advisory_gate:
-        click.echo("Returning exit code 1: blocking advisory findings found.", err=True)
-        raise SystemExit(4 if exit_codes_v2 else 1)
-    if release_gate:
-        # The release question itself is the gate (§11.3): a published URI may not be extended
-        # with breaking findings, so the release has to publish a versioned namespace.
-        click.echo("Returning exit code 1: the release verdict is not reusable.", err=True)
-        raise SystemExit(5 if exit_codes_v2 else 1)
+        _render_status(gate_outcome.status)
+    if gate_outcome.reason is not None:
+        click.echo(gate_outcome.reason, err=True)
+    if gate_outcome.exit_code:
+        raise SystemExit(gate_outcome.exit_code)
 
 
 def _load_model(paths: Sequence[Path], label: str) -> SemanticModel:
