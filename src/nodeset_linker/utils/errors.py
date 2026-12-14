@@ -30,3 +30,7 @@ class ValidationError(LinkerError):
 
 class ExportError(LinkerError):
     """Export was refused (typically because validation failed)."""
+
+
+class RuleError(LinkerError):
+    """A diff change kind has no rule in the registry — a programming mistake, not user input."""

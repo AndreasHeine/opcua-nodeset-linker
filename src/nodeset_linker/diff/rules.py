@@ -23,6 +23,7 @@ from enum import Enum
 from typing import Any
 
 from nodeset_linker.models.node_class import ModellingRule
+from nodeset_linker.utils.errors import RuleError
 
 #: The paper the rationales are grounded in; shown in reports so a verdict can be checked.
 PAPER = "OPC 11030 v1.03.03 — Best Practices for Companion Models"
@@ -98,7 +99,9 @@ class RuleContext:
     rename_confidence: str = "exact"
 
 
-#: Fallback for anything the table below does not know: reporting, never gating.
+#: The one kind that reports without gating.  It is an explicit entry, not a fallback: an
+#: unknown kind must fail loudly (see :func:`verdict`), because a mistyped kind that fell
+#: back to INFO would silently drop a breaking finding from a release gate.
 _NEUTRAL = RuleVerdict(
     Severity.INFO,
     "Reported for information; nothing here changes the contract of the model.",
@@ -108,6 +111,7 @@ _NEUTRAL = RuleVerdict(
 #: One entry per change kind.  The kind is what the diff engine produced; the severity and
 #: rationale below are what the paper says about it.
 _RULES: dict[str, RuleVerdict] = {
+    "neutral": _NEUTRAL,
     "node_class": RuleVerdict(
         Severity.BREAKING,
         "The NodeClass of a published node shall not change (§3.2.17): a consumer that "
@@ -1002,4 +1006,41 @@ def verdict(kind: str, context: RuleContext | None = None) -> RuleVerdict:
             return _RULES.get(f"reference_{ctx.reference}_added", _RULES["reference_added"])
     if kind == "attributes" and ctx.symmetric_flip:
         return _RULES["symmetric_changed"]
-    return _RULES.get(kind, _NEUTRAL)
+    if kind in _RULES:
+        return _RULES[kind]
+    # An unregistered kind must fail, not report INFO: a typo in the engine would otherwise
+    # drop a breaking finding from the release gate silently.
+    raise RuleError(
+        f"unknown change kind {kind!r}: no rule in the registry "
+        f"(add an entry to diff/rules.py or fix the kind in diff/engine.py)"
+    )
+
+
+#: Kinds that only resolve through a :class:`RuleContext` branch of :func:`verdict`, never as
+#: a plain table entry.  They are part of the registry contract, so they count as known kinds.
+_CONTEXT_DISPATCHED_KINDS: frozenset[str] = frozenset(
+    {"renamed", "duplicate_member", "is_abstract", "modelling_rule"}
+)
+
+#: Every change kind the registry can resolve — table entries, member rules and the
+#: context-dispatched kinds.  A test asserts the diff layer only emits these.
+KNOWN_KINDS: frozenset[str] = (
+    frozenset(_RULES)
+    | _CONTEXT_DISPATCHED_KINDS
+    | frozenset(kind for _, kind in _MEMBER_RULES)
+)
+
+
+def rule_ids() -> frozenset[str]:
+    """Every stable ``BP-*`` slug the registry publishes."""
+    return frozenset(verdict.rule_id for verdict in _RULES.values())
+
+
+def table_rules() -> tuple[RuleVerdict, ...]:
+    """Every verdict in the registry, including the member rules keyed by (member, kind).
+
+    Walking the table is how a test checks that every rule is grounded in the paper: the
+    context-dispatched kinds only resolve through :func:`verdict` with a
+    :class:`RuleContext`, so they cannot be probed by kind alone.
+    """
+    return (*_RULES.values(), *_MEMBER_RULES.values())
