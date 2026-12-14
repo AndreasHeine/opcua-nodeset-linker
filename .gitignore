@@ -18,5 +18,8 @@ out/
 # Downloaded official nodesets and ad-hoc checks (scripts/check_official_nodesets.py)
 scratch/
 
+# Ad-hoc reviews and implementation notes (misc/review.md, misc/fixme.md)
+misc/
+
 __pycache__/
 *.pyc
