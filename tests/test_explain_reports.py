@@ -5,18 +5,19 @@ from __future__ import annotations
 import json
 
 import pytest
-from tests.conftest import DATA, UA_NS, Machinery_NS
+from tests.conftest import DATA, UA_NS, Machinery_NS, make_object, node_id
 
 from nodeset_linker.explain.explainer import Explainer
 from nodeset_linker.graph.engine import SemanticGraph
+from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId
 from nodeset_linker.pipeline import LinkerPipeline
 from nodeset_linker.reports.data import (
     build_dependency_report,
     build_namespace_report,
     compute_statistics,
 )
-from nodeset_linker.repository.model import load_nodesets
-from nodeset_linker.resolver.closure import Closure, DependencyResolver
+from nodeset_linker.repository.model import build_model, load_nodesets
+from nodeset_linker.resolver.closure import Closure, DependencyResolver, RetentionReason
 from nodeset_linker.utils.errors import ResolutionError
 
 
@@ -60,6 +61,83 @@ class TestExplain:
         explanations = Explainer(model, closure).explain_all()
         assert len(explanations) == len(closure.ids())
         assert all(e.retained for e in explanations)
+
+    def test_a_retained_explanation_renders_the_chain(self) -> None:
+        model, closure = closure_for_machinery()
+        text = Explainer(model, closure).explain("JobStateEnum").render()
+        assert "retained because:" in text
+        assert "JobDataType" in text
+
+    def test_a_document_local_namespace_index_is_resolved(self) -> None:
+        # `ns=1;i=…` is a document-local spelling; the merged namespace table decides the URI,
+        # exactly as a root selector does.
+        model, closure = closure_for_machinery()
+        explanation = Explainer(model, closure).explain("ns=1;i=2002")
+        assert explanation.node_label == "JobStateEnum"
+        assert explanation.retained
+
+    def test_an_unknown_nodeid_spelling_raises_without_guessing(self) -> None:
+        model, closure = closure_for_machinery()
+        with pytest.raises(ResolutionError, match="unknown node"):
+            Explainer(model, closure).explain("ns=1;i=999999")
+
+    def test_an_ambiguous_name_that_retention_cannot_resolve_raises(self) -> None:
+        # Two nodes share a BrowseName and neither is retained, so retention cannot pick one.
+        model = build_model(
+            [
+                make_object("Diagnostics", 1),
+                make_object("Diagnostics", 2),
+                make_object("UnrelatedRoot", 3),
+            ]
+        )
+        closure = Closure(retained={}, roots=(node_id(3, UA_NS),))
+        with pytest.raises(ResolutionError, match="several nodes"):
+            Explainer(model, closure).explain("Diagnostics")
+
+    def test_an_ambiguous_name_is_resolved_by_whichever_is_retained(self) -> None:
+        # Two nodes share a BrowseName; exactly one is retained, so retention picks it.
+        model = build_model([make_object("Diagnostics", 1), make_object("Diagnostics", 2)])
+        retained_id = node_id(2, UA_NS)
+        closure = Closure(
+            retained={
+                retained_id: RetentionReason(
+                    node_id=retained_id, origin=retained_id, origin_label="Diagnostics"
+                )
+            },
+            roots=(retained_id,),
+        )
+        explanation = Explainer(model, closure).explain("Diagnostics")
+        assert explanation.node_id == retained_id
+        assert explanation.retained
+
+    def test_a_root_is_explained_without_a_dependency_kind(self) -> None:
+        # A root has no incoming hop, so its explanation names the selector, not a kind.
+        model = build_model([make_object("PumpType", 7)])
+        root = node_id(7, UA_NS)
+        closure = Closure(
+            retained={root: RetentionReason(node_id=root, origin=root, origin_label="PumpType")},
+            roots=(root,),
+        )
+        explanation = Explainer(model, closure).explain("PumpType")
+        assert explanation.hops == ["PumpType", "(origin: PumpType, dependency kind: root)"]
+        assert explanation.reason == "selected root (PumpType)"
+
+    def test_a_retained_node_outside_the_model_is_labelled_by_its_id(self) -> None:
+        # External nodes are retained without being in the model, so there is no BrowseName
+        # to print and the id stands in for the label.
+        model = build_model([make_object("PumpType", 7)])
+        external = ExpandedNodeId(identifier=NodeId.numeric_id(24), namespace_uri=UA_NS)
+        closure = Closure(
+            retained={
+                external: RetentionReason(
+                    node_id=external, origin=external, origin_label="http://opcfoundation.org/UA/"
+                )
+            },
+            roots=(external,),
+        )
+        explanation = Explainer(model, closure).explain_all()[0]
+        assert explanation.node_label == str(external)
+        assert explanation.retained
 
 
 class TestReports:

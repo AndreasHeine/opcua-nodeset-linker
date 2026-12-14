@@ -352,6 +352,12 @@ class TestNaming:
         )
         assert codes(lint([node])) == set()
 
+    def test_inverse_name_that_no_identifier_can_carry_is_advisory(self) -> None:
+        # An InverseName with characters outside [A-Za-z0-9_] can never be PascalCase, so it is
+        # judged as a spelling problem rather than as a special-character BrowseName.
+        report = lint([reference_type("HasComponent", 9000, inverse="Component-Of")])
+        assert codes(report) == {"REFERENCE_INVERSE_NAME_SPELLING"}
+
     def test_object_type_needs_a_type_suffix(self) -> None:
         assert codes(lint([object_type("Pump", 9000)])) == {"TYPE_SUFFIX_MISSING"}
 
@@ -406,6 +412,51 @@ class TestDefinitionMembers:
         assert codes(lint([enum_type("JobStateEnum", 9000, ("idle",))])) == {
             "ENUM_VALUE_NOT_PASCAL_CASE"
         }
+
+    def test_placeholder_member_names_are_not_judged(self) -> None:
+        """A `<placeholder>` field or value is a template, so §2.2/§2.3 do not apply to it."""
+        structure = structure_of(
+            9000, (StructureField(name="<MacAddress>", data_type=UA_STATUS_CODE),)
+        )
+        enumeration = Definition(
+            kind="Enum", enum_values=(EnumValue(name="<Idle>", value=0),)
+        )
+        enum_node = data_type("JobStateEnum", 9001, definition=enumeration, role=NodeRole.ENUM)
+        assert codes(lint([structure, enum_node])) == set()
+
+    def test_member_names_with_special_characters_need_a_symbolic_name(self) -> None:
+        structure = structure_of(
+            9000, (StructureField(name="machine-status", data_type=UA_STATUS_CODE),)
+        )
+        enumeration = Definition(
+            kind="Enum", enum_values=(EnumValue(name="job-id", value=0),)
+        )
+        enum_node = data_type("JobStateEnum", 9001, definition=enumeration, role=NodeRole.ENUM)
+        report = lint([structure, enum_node])
+        assert codes(report) == {"BROWSE_NAME_SPECIAL_CHARS_WITHOUT_SYMBOLIC_NAME"}
+        text = " ".join(item.message for item in report.findings)
+        assert "field name 'machine-status'" in text
+        assert "enum name 'job-id'" in text
+
+    def test_member_names_with_special_characters_are_fine_with_a_symbolic_name(self) -> None:
+        structure = structure_of(
+            9000,
+            (
+                StructureField(
+                    name="machine-status",
+                    data_type=UA_STATUS_CODE,
+                    metadata=FieldMetadata(symbolic_name="MachineStatus"),
+                ),
+            ),
+        )
+        enumeration = Definition(
+            kind="Enum",
+            enum_values=(
+                EnumValue(name="job-id", value=0, metadata=FieldMetadata(symbolic_name="JobId")),
+            ),
+        )
+        enum_node = data_type("JobStateEnum", 9001, definition=enumeration, role=NodeRole.ENUM)
+        assert codes(lint([structure, enum_node])) == set()
 
     def test_field_names_must_be_unique(self) -> None:
         fields = (("State", UA_STATUS_CODE), ("State", UA_STATUS_CODE))
@@ -565,6 +616,70 @@ class TestRecursion:
         pump_type = object_type("PumpType", 9000, refs=components(9001))
         child = object_node("ChildPump", 9001, refs=typed_as(9000), rule=ModellingRule.OPTIONAL)
         assert codes(lint([pump_type, child])) == set()
+
+    def test_recursion_reaching_the_type_through_a_nested_instance_is_advisory(self) -> None:
+        # The declaration is typed as something else, so only its containment closure proves
+        # it comes back to PumpType.
+        pump_type = object_type("PumpType", 9000, refs=components(9001))
+        assembly = object_node("Assembly", 9001, refs=components(9002))
+        nested = object_node(
+            "InnerPump", 9002, refs=typed_as(9100) + components(9000), rule=ModellingRule.MANDATORY
+        )
+        assert codes(lint([pump_type, assembly, nested])) == {"MANDATORY_SELF_CONTAINED_DECLARATION"}
+
+    def test_a_declaration_containing_itself_is_advisory(self) -> None:
+        pump_type = object_type("PumpType", 9000, refs=components(9001))
+        nested = object_node(
+            "InnerPump", 9001, refs=typed_as(9100) + components(9001), rule=ModellingRule.MANDATORY
+        )
+        assert codes(lint([pump_type, nested])) == {"MANDATORY_SELF_CONTAINED_DECLARATION"}
+
+    def test_a_nested_instance_typed_as_the_enclosing_type_is_advisory(self) -> None:
+        pump_type = object_type("PumpType", 9000, refs=components(9001))
+        nested = object_node(
+            "InnerPump", 9001, refs=typed_as(9100) + components(9002), rule=ModellingRule.MANDATORY
+        )
+        innermost = object_node("Leaf", 9002, refs=typed_as(9000))
+        assert codes(lint([pump_type, nested, innermost])) == {
+            "MANDATORY_SELF_CONTAINED_DECLARATION"
+        }
+
+    def test_a_closure_that_never_returns_is_allowed(self) -> None:
+        # The closure visits 9003 then 9004 twice: the visited set stops the second visit and
+        # the walk ends without finding the enclosing type.
+        pump_type = object_type("PumpType", 9000, refs=components(9001))
+        nested = object_node(
+            "InnerPump",
+            9001,
+            refs=typed_as(9100) + components(9003, 9004),
+            rule=ModellingRule.MANDATORY,
+        )
+        middle = object_node("Middle", 9003, refs=components(9004))
+        leaf = object_node("Leaf", 9004, refs=typed_as(9100))
+        assert codes(lint([pump_type, nested, middle, leaf])) == set()
+
+    def test_an_unresolved_containment_target_ends_the_walk(self) -> None:
+        # The closure walks into a NodeId the model does not contain; that ends the walk
+        # instead of raising, and no recursion is claimed.
+        pump_type = object_type("PumpType", 9000, refs=components(9001))
+        nested = object_node(
+            "InnerPump", 9001, refs=typed_as(9100) + components(9999), rule=ModellingRule.MANDATORY
+        )
+        assert codes(lint([pump_type, nested])) == set()
+
+    def test_a_declaration_outside_any_type_is_not_judged(self) -> None:
+        # Its container is referenced but not in the model, so there is no enclosing type.
+        container = object_node("Assembly", 9001, refs=components(9002))
+        child = object_node("ChildPump", 9002, refs=typed_as(9100), rule=ModellingRule.MANDATORY)
+        assert codes(lint([container, child])) == set()
+
+    def test_a_containment_cycle_does_not_loop_forever(self) -> None:
+        # Two instances contain each other: the enclosing-type walk must stop rather than spin.
+        first = object_node("First", 9001, refs=components(9002) + typed_as(9100))
+        second = object_node(
+            "Second", 9002, refs=components(9001) + typed_as(9100), rule=ModellingRule.MANDATORY
+        )
+        assert codes(lint([first, second])) == set()
 
 
 class TestAuditEventsAndText:

@@ -13,16 +13,20 @@ from nodeset_linker.exporter.nodeset import (
     export,
     export_closure,
 )
-from nodeset_linker.models.identifiers import QualifiedName
+from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId, QualifiedName
 from nodeset_linker.models.namespace import Namespace
 from nodeset_linker.models.namespace_metadata import TYPES_XML_NAMESPACE
 from nodeset_linker.models.node import (
     Definition,
+    LocalizedText,
+    OptionSetValue,
     Reference,
     StructureField,
     UADataType,
     UANode,
     UAObject,
+    UAReferenceType,
+    UnionAlternative,
 )
 from nodeset_linker.models.node_class import NodeClass, NodeRole
 from nodeset_linker.repository.model import build_model, load_nodesets
@@ -378,6 +382,120 @@ class TestExport:
         exporter.write(tmp_path / "pruned-b.xml")
         assert len(exporter.dropped) == 1  # reset per build, not accumulated
 
+    def test_a_union_alternative_that_is_not_retained_is_a_drop(self, tmp_path) -> None:
+        """A Union field whose datatype is missing is recorded, never written as a stub."""
+        union = UADataType(
+            node_id=node_id(3200, Machinery_NS),
+            browse_name=QualifiedName(name="Choice"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.STRUCTURE,
+            definition=Definition(
+                kind="Union",
+                union_alternatives=(
+                    UnionAlternative(name="Idle", data_type=node_id(3201, Machinery_NS)),
+                ),
+            ),
+        )
+        model = build_model([union])
+        exporter = NodeSetExporter(model, {union.node_id})
+        exporter.write(tmp_path / "union.xml")
+        assert len(exporter.dropped) == 1
+        assert "union alternative Idle" in exporter.dropped[0]
+        assert "3201" in exporter.dropped[0]
+        # export() refuses rather than shipping a Union whose alternative vanished.
+        out = tmp_path / "union-refused.xml"
+        with pytest.raises(ExportError, match="union alternative Idle"):
+            export(
+                model, {union.node_id}, out, validate=False, mark_namespace_subsets=False
+            )
+        assert not out.exists()
+
+    def test_union_and_optionset_definitions_round_trip(self, tmp_path) -> None:
+        """Union alternatives and OptionSet bits are written, with their localized text."""
+        alternative = UADataType(
+            node_id=node_id(3201, Machinery_NS),
+            browse_name=QualifiedName(name="IdleState"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+        )
+        choice = UADataType(
+            node_id=node_id(3200, Machinery_NS),
+            browse_name=QualifiedName(name="Choice"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.UNION,
+            definition=Definition(
+                kind="Union",
+                union_alternatives=(
+                    UnionAlternative(
+                        name="Idle",
+                        data_type=alternative.node_id,
+                        display_names=(LocalizedText(text="Idle state", locale="en-US"),),
+                        descriptions=(LocalizedText(text="No job running"),),
+                    ),
+                ),
+            ),
+        )
+        bits = UADataType(
+            node_id=node_id(3202, Machinery_NS),
+            browse_name=QualifiedName(name="DiagnosticsFlag"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.OPTION_SET,
+            definition=Definition(
+                kind="OptionSet",
+                option_set_values=(OptionSetValue(name="Running", value=1, display_name="Running"),),
+            ),
+        )
+        model = build_model([alternative, choice, bits])
+        out = export(
+            model,
+            {alternative.node_id, choice.node_id, bits.node_id},
+            tmp_path / "union-optionset.xml",
+        )
+        xml = out.read_text(encoding="utf-8")
+        assert 'IsUnion="true"' in xml
+        assert 'IsOptionSet="true"' in xml
+        assert 'DisplayName Locale="en-US">Idle state' in xml
+        assert "<DisplayName>Running" in xml
+        assert "<Description>No job running" in xml
+        # export() validated the document and refused nothing: both members were written.
+        root = xml_parse(out)
+        fields = list(root.iter(f"{{{NODESET_XML_NAMESPACE}}}Field"))
+        assert [el.get("Name") for el in fields] == ["Idle", "Running"]
+        assert fields[0].get("DataType") is not None  # the alternative points at its datatype
+        assert fields[1].get("Value") == "1"
+
+    def test_a_foreign_reference_type_keeps_its_uri_and_server(self, tmp_path) -> None:
+        """An id this document cannot index is written with `nsu=` and `svr=`, not an index."""
+        foreign_type = ExpandedNodeId(
+            identifier=NodeId.numeric_id(700),
+            namespace_uri="http://vendor.example.org/ACME/",
+            server_uri="http://vendor.example.org/srv/",
+        )
+        target = UAObject(
+            node_id=node_id(3301, Machinery_NS),
+            browse_name=QualifiedName(name="Managed"),
+            role=NodeRole.INSTANCE,
+        )
+        holder = UAObject(
+            node_id=node_id(3300, Machinery_NS),
+            browse_name=QualifiedName(name="Holder"),
+            role=NodeRole.INSTANCE,
+            references=[
+                Reference(
+                    reference_type=foreign_type,
+                    type_name="AcmeManagedBy",
+                    target=target.node_id,
+                    is_forward=True,
+                )
+            ],
+        )
+        model = build_model([holder, target])
+        exporter = NodeSetExporter(model, {holder.node_id, target.node_id})
+        xml = exporter.write(tmp_path / "foreign.xml").read_text(encoding="utf-8")
+        assert "svr=1;nsu=http://vendor.example.org/ACME/;i=700" in xml
+        assert "<ServerUris>" in xml  # the server the id points at is declared
+        assert exporter.dropped == []  # the link survives: the URI names the target
+
     def test_exported_nodeids_use_new_indexes(self, tmp_path) -> None:
         model = load_nodesets([DATA / "ua_base.xml", DATA / "machinery.xml"])
         out = export(model, set(FULL), tmp_path / "full.xml")
@@ -410,3 +528,205 @@ class TestExport:
         model = load_nodesets([DATA / "ua_base.xml", DATA / "machinery.xml"])
         out = export(model, set(REDUCED), tmp_path / "unmarked.xml", mark_namespace_subsets=False)
         assert subset_value(out) == "false"
+
+    def test_write_creates_the_parent_directory_it_needs(self, tmp_path) -> None:
+        model = load_nodesets([DATA / "ua_base.xml", DATA / "machinery.xml"])
+        exporter = NodeSetExporter(model, set(REDUCED))
+        out = exporter.write(tmp_path / "nested" / "deeper" / "reduced.xml")
+        assert out.exists()
+
+    def test_an_unassigned_namespace_is_refused_when_written(self) -> None:
+        """An index is a contract: a namespace not in the table has no spelling here."""
+        assigner = NamespaceIndexAssigner({Machinery_NS: Namespace(uri=Machinery_NS)})
+        assert assigner.index_of(Machinery_NS) == 1
+        with pytest.raises(ExportError, match="has no export index"):
+            assigner.index_of("http://vendor.example.org/")
+
+    def test_a_redundant_alias_is_not_written(self, tmp_path) -> None:
+        """An alias that repeats the last URI segment adds nothing to the document."""
+        vendor_ns = "http://vendor.example.org/Machinery/"
+        node = UAObject(
+            node_id=node_id(4300, vendor_ns),
+            browse_name=QualifiedName(name="PumpType"),
+            role=NodeRole.INSTANCE,
+        )
+        model = build_model([node])
+        model.namespaces[vendor_ns] = Namespace(uri=vendor_ns, alias="Machinery")
+        exporter = NodeSetExporter(model, {node.node_id}, document_namespace=vendor_ns)
+        xml = exporter.write(tmp_path / "alias.xml").read_text(encoding="utf-8")
+        assert 'Alias="Machinery"' not in xml
+        assert vendor_ns in xml
+
+    def test_a_reference_type_only_the_model_names_is_written_as_an_identifier(self, tmp_path) -> None:
+        """No alias is invented for a reference type the document does not declare."""
+        target = UAObject(node_id=node_id(4401, Machinery_NS), browse_name=QualifiedName(name="T"))
+        holder = UAObject(
+            node_id=node_id(4400, Machinery_NS),
+            browse_name=QualifiedName(name="H"),
+            references=[
+                Reference(
+                    reference_type=ExpandedNodeId(
+                        identifier=NodeId.numeric_id(40), namespace_uri=Machinery_NS
+                    ),
+                    target=target.node_id,
+                    is_forward=True,
+                )
+            ],
+        )
+        model = build_model([holder, target])
+        out = export(
+            model,
+            {holder.node_id, target.node_id},
+            tmp_path / "no-alias.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+        xml = out.read_text(encoding="utf-8")
+        assert 'ReferenceType="nsu=http://opcfoundation.org/UA/Machinery/;i=40"' in xml
+        assert "HasComponent" not in xml  # nothing is invented from the numeric id alone
+
+    def test_a_value_that_names_a_removed_datatype_is_refused(self, tmp_path) -> None:
+        """A serialised value keeps its dependency: dropping the named type is a refusal."""
+        variable = UANode(
+            node_id=node_id(4500, Machinery_NS),
+            browse_name=QualifiedName(name="StatusValue"),
+            node_class=NodeClass.VARIABLE,
+            role=NodeRole.INSTANCE,
+            attributes={"DataType": "i=12"},
+            value_xml=(
+                f'<Value xmlns="{NODESET_XML_NAMESPACE}">'
+                "<DataType><Identifier>i=4501</Identifier></DataType></Value>"
+            ),
+            value_identifiers=(("i=4501", node_id(4501, Machinery_NS)),),
+        )
+        out = tmp_path / "removed-dependency.xml"
+        with pytest.raises(ExportError, match="was removed"):
+            export(
+                build_model([variable]),
+                {variable.node_id},
+                out,
+                validate=False,
+                mark_namespace_subsets=False,
+            )
+        assert not out.exists()
+
+    def test_a_value_with_no_identifier_is_written_unchanged(self, tmp_path) -> None:
+        """An empty NodeId wrapper carries nothing to re-index, so it is left alone."""
+        variable = UANode(
+            node_id=node_id(4600, Machinery_NS),
+            browse_name=QualifiedName(name="EmptyValue"),
+            node_class=NodeClass.VARIABLE,
+            role=NodeRole.INSTANCE,
+            attributes={"DataType": "i=12"},
+            value_xml=(
+                f'<Value xmlns="{NODESET_XML_NAMESPACE}">'
+                "<ExpandedNodeId></ExpandedNodeId></Value>"
+            ),
+        )
+        out = export(
+            build_model([variable]),
+            {variable.node_id},
+            tmp_path / "empty-value.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+        xml = out.read_text(encoding="utf-8")
+        assert "<ExpandedNodeId" in xml
+
+    def test_a_qualified_name_in_a_value_is_re_indexed(self, tmp_path) -> None:
+        """The name's namespace index is re-written from the source table, not copied."""
+        variable = UANode(
+            node_id=node_id(4700, Machinery_NS),
+            browse_name=QualifiedName(name="QualifiedValue"),
+            node_class=NodeClass.VARIABLE,
+            role=NodeRole.INSTANCE,
+            attributes={"DataType": "i=12"},
+            value_xml=(
+                f'<Value xmlns="{NODESET_XML_NAMESPACE}">'
+                "<QualifiedName><NamespaceIndex>2</NamespaceIndex><Name>JobId</Name>"
+                "</QualifiedName></Value>"
+            ),
+            value_qualified_names=(("2", Machinery_NS),),
+        )
+        out = export(
+            build_model([variable]),
+            {variable.node_id},
+            tmp_path / "qualified.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+        xml = out.read_text(encoding="utf-8")
+        assert "<NamespaceIndex>1</NamespaceIndex>" in xml
+        assert "JobId" in xml
+
+    def test_a_qualifier_without_a_namespace_index_is_left_alone(self, tmp_path) -> None:
+        variable = UANode(
+            node_id=node_id(4800, Machinery_NS),
+            browse_name=QualifiedName(name="BareQualifier"),
+            node_class=NodeClass.VARIABLE,
+            role=NodeRole.INSTANCE,
+            attributes={"DataType": "i=12"},
+            value_xml=(
+                f'<Value xmlns="{NODESET_XML_NAMESPACE}">'
+                "<QualifiedName><Name>Name</Name></QualifiedName></Value>"
+            ),
+        )
+        out = export(
+            build_model([variable]),
+            {variable.node_id},
+            tmp_path / "bare-qualifier.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+        xml = out.read_text(encoding="utf-8")
+        assert "<NamespaceIndex" not in xml
+
+    def test_translations_follow_the_node_class(self, tmp_path) -> None:
+        """A variable may carry translations; any other class loses them as a recorded omission."""
+        translation = "<Translation><Text>Pumpe</Text></Translation>"
+        variable = UANode(
+            node_id=node_id(4900, Machinery_NS),
+            browse_name=QualifiedName(name="Pump"),
+            node_class=NodeClass.VARIABLE,
+            role=NodeRole.INSTANCE,
+            translations_xml=(translation,),
+        )
+        object_node = UAObject(
+            node_id=node_id(4901, Machinery_NS),
+            browse_name=QualifiedName(name="PumpObject"),
+            role=NodeRole.INSTANCE,
+            translations_xml=(translation,),
+        )
+        model = build_model([variable, object_node])
+        exporter = NodeSetExporter(model, {variable.node_id, object_node.node_id})
+        xml = exporter.write(tmp_path / "translations.xml").read_text(encoding="utf-8")
+        assert "Translation>" in xml
+        assert "Pumpe" in xml
+        assert exporter.omitted == ["translation of PumpObject (Object)"]
+
+    def test_localized_inverse_names_are_written_without_a_plain_one(self, tmp_path) -> None:
+        ref = UAReferenceType(
+            node_id=node_id(5000, Machinery_NS),
+            browse_name=QualifiedName(name="HasPumpStatus"),
+            inverse_names=(LocalizedText(text="PumpStatusOf", locale="en-US"),),
+        )
+        model = build_model([ref])
+        exporter = NodeSetExporter(model, {ref.node_id})
+        xml = exporter.write(tmp_path / "inverse.xml").read_text(encoding="utf-8")
+        assert 'InverseName Locale="en-US">PumpStatusOf' in xml
+        assert exporter.omitted == []
+
+    def test_a_definition_symbolic_name_survives(self, tmp_path) -> None:
+        datatype = UADataType(
+            node_id=node_id(5100, Machinery_NS),
+            browse_name=QualifiedName(name="JobDataType"),
+            definition=Definition(
+                kind="Structure",
+                symbolic_name="JobDataType_V2",
+                fields=(StructureField(name="State", data_type=node_id(24, UA_NS)),),
+            ),
+        )
+        model = build_model([datatype])
+        exporter = NodeSetExporter(model, {datatype.node_id})
+        xml = exporter.write(tmp_path / "symbolic.xml").read_text(encoding="utf-8")
+        assert 'SymbolicName="JobDataType_V2"' in xml
