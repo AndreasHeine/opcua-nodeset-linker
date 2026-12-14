@@ -90,8 +90,11 @@ def test_fetch_uses_a_separate_cache_for_each_ref(script, tmp_path, monkeypatch)
 
 
 class FakeResponse:
+    """A streaming response: `read(size)` hands out chunks then EOF, like urllib does."""
+
     def __init__(self, payload: bytes) -> None:
         self._payload = payload
+        self._offset = 0
 
     def __enter__(self) -> FakeResponse:
         return self
@@ -99,8 +102,11 @@ class FakeResponse:
     def __exit__(self, *_exc: object) -> bool:
         return False
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, size: int | None = None) -> bytes:
+        end = len(self._payload) if size is None else self._offset + size
+        chunk = self._payload[self._offset : end]
+        self._offset += len(chunk)
+        return chunk
 
 
 class InterruptedResponse:
@@ -110,7 +116,7 @@ class InterruptedResponse:
     def __exit__(self, *_exc: object) -> bool:
         return False
 
-    def read(self) -> bytes:
+    def read(self, size: int | None = None) -> bytes:
         raise OSError("connection reset mid-stream")
 
 
@@ -134,6 +140,23 @@ def test_interrupted_download_leaves_no_cache_entry(script, tmp_path, monkeypatc
     cache = tmp_path / script.hashlib.sha256(b"latest").hexdigest()
     leftovers = sorted(p.name for p in cache.iterdir()) if cache.exists() else []
     assert leftovers == []  # neither the target nor a .part survives an interruption
+
+
+def test_oversized_download_is_capped_and_leaves_no_cache_entry(
+    script, tmp_path, monkeypatch
+) -> None:
+    """A hostile or misconfigured remote must not be read into memory past the XML cap."""
+    monkeypatch.setattr(script, "MAX_XML_BYTES", 1024)
+
+    def endless(url: str, timeout=None):
+        return FakeResponse(b"<UANodeSet/>" * 400)  # 4000 bytes, far past the cap
+
+    monkeypatch.setattr(script, "urlopen", endless)
+    with pytest.raises(OSError, match=r"exceeds the 1024 byte limit"):
+        script.fetch(tmp_path, "huge")
+    cache = tmp_path / script.hashlib.sha256(b"huge").hexdigest()
+    leftovers = sorted(p.name for p in cache.iterdir()) if cache.exists() else []
+    assert leftovers == []  # the cap fires before os.replace, so nothing is cached
 
 
 def test_complete_download_lands_atomically(script, tmp_path, monkeypatch) -> None:

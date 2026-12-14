@@ -32,7 +32,7 @@ from nodeset_linker.config.schema import LinkerConfig
 from nodeset_linker.pipeline import LinkerPipeline
 from nodeset_linker.repository.model import load_nodesets
 from nodeset_linker.utils.errors import ParseError
-from nodeset_linker.utils.xml import parse_xml
+from nodeset_linker.utils.xml import MAX_XML_BYTES, parse_xml
 from nodeset_linker.validator.semantic import SemanticValidator
 
 BASE_URL = "https://raw.githubusercontent.com/OPCFoundation/UA-Nodeset/{ref}/"
@@ -51,6 +51,9 @@ REF_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 #: Seconds a single download may take before it is abandoned.
 DOWNLOAD_TIMEOUT = 30
 
+#: Bytes read per chunk while streaming a download into the cache.
+DOWNLOAD_CHUNK_BYTES = 64 * 1024
+
 
 def fetch(directory: Path, ref: str) -> list[Path]:
     """Fetch/cache official files in a directory unique to the requested ref."""
@@ -66,8 +69,23 @@ def fetch(directory: Path, ref: str) -> list[Path]:
             # target and move it into place only after the stream is complete.
             staging = path.with_name(f"{path.name}.part")
             try:
+                # The body is read in chunks and capped: the parse-time limit in
+                # utils/xml.py only fires after the whole body is already in memory, so
+                # an oversized or hostile response would be a memory blow-up first.
                 with urlopen(base + remote, timeout=DOWNLOAD_TIMEOUT) as response:
-                    staging.write_bytes(response.read())
+                    remaining = MAX_XML_BYTES
+                    with staging.open("wb") as handle:
+                        while True:
+                            chunk = response.read(DOWNLOAD_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            remaining -= len(chunk)
+                            if remaining < 0:
+                                raise OSError(
+                                    f"{remote} exceeds the {MAX_XML_BYTES} byte limit "
+                                    "for XML documents"
+                                )
+                            handle.write(chunk)
                 os.replace(staging, path)
             except OSError as exc:
                 staging.unlink(missing_ok=True)
