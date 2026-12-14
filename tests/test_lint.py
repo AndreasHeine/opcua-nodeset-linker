@@ -699,13 +699,13 @@ class TestCli:
     def test_validate_reports_best_practices_without_failing(self) -> None:
         result = CliRunner().invoke(main, ["validate", str(MACHINERY), "--best-practices"])
         assert result.exit_code == 0
-        assert "best practices" in result.output
+        assert "best practices" in result.output.lower()
         assert "BP-" in result.output
 
     def test_validate_without_the_flag_stays_a_validation(self) -> None:
         result = CliRunner().invoke(main, ["validate", str(MACHINERY)])
         assert result.exit_code == 0
-        assert "best practices" not in result.output
+        assert "best practices" not in result.output.lower()
 
     def test_best_practices_reports_model_without_model_version(self, tmp_path) -> None:
         source = MACHINERY.read_text(encoding="utf-8")
@@ -724,10 +724,10 @@ class TestCli:
             ["validate", str(MACHINERY), "--fail-on-best-practices"],
         )
         assert result.exit_code == 1
-        assert "best practices" in result.output
+        assert "best practices" in result.output.lower()
         assert "authoring findings" in result.output
 
     def test_best_practice_findings_remain_non_gating_by_default(self) -> None:
         result = CliRunner().invoke(main, ["validate", str(MACHINERY), "--best-practices"])
         assert result.exit_code == 0
-        assert "best practices" in result.output
+        assert "best practices" in result.output.lower()

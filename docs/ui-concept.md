@@ -107,7 +107,7 @@ run must use the same words, the same detail level and the same verdict.
 
 | CLI behaviour | Where | UI counterpart |
 | --- | --- | --- |
-| Closing result line: `Status: PASSED` / `PASSED WITH WARNINGS` / `FAILED` / `REVIEW REQUIRED` / `BLOCKED` | `validate`, console `diff` | the gate line (§3) and the diff banner (§3.7) use exactly these five states, localized |
+| Closing result line: `Status: PASSED` / `PASSED WITH WARNINGS` / `FAILED` / `REVIEW REQUIRED` / `BLOCKED` | every console command (`analyze`, `link`, `diff`, `validate`, `stats`, `explain`) | the gate line (§3) and the diff banner (§3.7) use exactly these five states, localized |
 | Exit codes: legacy `1`; opt-in `--exit-codes-v2` → 0 success, 2 input/usage, 3 breaking, 4 advisory, 5 release verdict | `diff --exit-codes-v2` | the app shows the *reason*, not the number; a `serve`/WASM run returns the same five states |
 | Detail levels: `--quiet` = one result line; default = concise; `--verbose` = namespace report + dependency tree | `analyze`, `link` | single-line toast / default screen / collapsible detail pane — one tier each |
 | Report modes: `--summary-only` (console *and* JSON), `--show-values` reveals raw `<Value>` XML | `diff` | headline banner alone; instance values expand on request; JSON keeps full values |
@@ -115,23 +115,29 @@ run must use the same words, the same detail level and the same verdict.
 | Progress: spinner only on an interactive terminal; plain lines when piped | `analyze`, `link` | per-file progress ("3/12 Dateien geparst"), never spinner-only (§5) |
 | Identifiers printed verbatim: markup escaped, long URIs never hard-wrapped | validation and lint findings | `overflow-wrap:anywhere`, copyable, markup-like text escaped (§4) |
 | Previews before any write: `RootResolver.preview(selectors)`, `RetentionEngine.policy_preview()`, the *Planned split output* panel of `analyze` | resolver, retention, pipeline | step 3 chip resolution, step 4 rule-hit counts, step 8 file list (§3.3, §3.4, §3.8) |
-| Next-step hints: `analyze` ends with the exact `link` command, `link` ends with `validate` + `stats` | summary panels | the gate line names the next action (§3) |
+| Next-step hints: `analyze` ends with the exact `link` command, `link` ends with `validate` + `stats` | the `Next` section | the gate line names the next action (§3) |
 | External dependencies carry a *Consumer action* line | `analyze`, `link` | hatched tile states "vom Consumer bereitzustellen" (§3.5) |
 | Onboarding: `init` writes a loadable starter config and refuses to overwrite; `examples` lists each demo with its command; `scripts/run_examples.py` runs all four end to end | `init`, `examples` | *Workspace anlegen* and *Demo-Nodesets laden* (§3.1) map to these |
 | `--output` means different things: `link -o` = export destination (file or split directory), `diff -o` = the report file, parent dirs created | `link`, `diff` | the export screen labels which artifact each field writes (§3.8) |
 | Config errors name the YAML spelling the user typed; a missing input says what to pass | config loader, `diff`/`validate`/`stats` | inline form errors and the diagnosis panel (§3.2) |
 
 The UX review asked for a four-line final block — `Status` / `Operation` / `Artifacts` / `Next`. The
-CLI ships only a single `Status:` line; `Operation`, `Artifacts` and `Next` are facts that already
-exist elsewhere (the summary panels and the `wrote` lines). The UI therefore renders the same four
-lines, assembled from the CLI's own parts, and keeps the CLI's five state words:
+CLI now ships all four: a headline block (the operation and its counters), the `wrote` artifact lines,
+a `Next` section, and a closing `Status:` line — on every console command. The UI renders the same
+four lines from the same parts and keeps the CLI's five state words:
 
 | Line | Source in the CLI | Rendered by the UI |
 | --- | --- | --- |
-| `Status` | `Status:` on console `validate` and `diff` | banner + gate line, localized |
-| `Operation` | implied by the command run | *analyzed* / *linked* / *validated* / *compared* |
+| `Status` | `Status:` closing every console command | banner + gate line, localized |
+| `Operation` | the headline block (`Analysis complete` / `Link complete` / `Summary`) | *analyzed* / *linked* / *validated* / *compared* |
 | `Artifacts` | `wrote …` lines, `output_files`, `manifest_path` | artifact list with counts (§3.8) |
-| `Next` | the `Next:` block in the analyze/link summaries | gate line naming the next action (§3) |
+| `Next` | the `Next` section of the analyze/link summaries | gate line naming the next action (§3) |
+
+One grammar covers all commands: a section title at column 0, entries indented two spaces, details
+four — the shape the console diff report writes. Counter labels are lowercase (`nodes:`, `breaking:`,
+`validation:`). Cards (`Panel`) decorate only the headline and the external-dependency block, and only
+on an interactive terminal; piped and CI output stays border-free, and a written report is byte-identical
+to the console text apart from colour.
 
 Machine formats stay clean: `Status:` never appears in JSON, Markdown or HTML, so an artifact never
 carries UI chrome (§2.2).

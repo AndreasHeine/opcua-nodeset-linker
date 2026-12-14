@@ -19,7 +19,6 @@ name neither side declares is an error rather than an empty report.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -27,12 +26,23 @@ from typing import NoReturn
 
 import click
 from lxml.etree import XMLSchema
-from rich.console import Console
 from rich.json import JSON
 from rich.markup import escape
 from rich.panel import Panel
 from rich.tree import Tree
 
+from nodeset_linker.cli.render import (
+    ADVISORY,
+    BREAKING,
+    INFO,
+    card,
+    console,
+    fail,
+    findings,
+    section,
+    status,
+    wrote,
+)
 from nodeset_linker.config.schema import load_config
 from nodeset_linker.diff import (
     DEFAULT_IMPACT_LIMIT,
@@ -41,6 +51,7 @@ from nodeset_linker.diff import (
     WaiverSet,
     apply_impact,
     apply_waivers,
+    console_markup,
     console_text,
     diff_models,
     html_text,
@@ -64,8 +75,6 @@ from nodeset_linker.validator.semantic import (
     declared_external_namespaces,
     validate_model,
 )
-
-console = Console()
 
 
 @click.group(
@@ -111,15 +120,19 @@ def analyze(config: Path, quiet: bool, verbose: bool) -> None:
             )
         return
     _render_analysis_summary(config, result)
-    _render_statistics(result.statistics)
-    _render_external(result.external)
     _render_split_preview(result)
+    _render_external(result.external)
     if verbose and result.namespace_report is not None:
         console.print(Panel(JSON(result.namespace_report.as_json()), title="Namespace report"))
     if verbose and result.dependency_report is not None:
         _render_dependency_tree(result.dependency_report)
+    if verbose and result.statistics is not None:
+        _render_statistics(result.statistics)
     if result.validation is not None:
         _render_validation(result.validation)
+    _render_status(
+        "FAILED" if result.validation is not None and result.validation.errors else "PASSED"
+    )
 
 
 CONFIG_TEMPLATE = """\
@@ -220,16 +233,9 @@ def link(config: Path, output: Path | None, quiet: bool) -> None:
         )
         return
     _render_link_summary(result)
-    _render_statistics(result.statistics)
     _render_external(result.external)
-    if result.manifest_path is not None:
-        for path in result.output_files.values():
-            console.print(f"[green]wrote[/] {path}", soft_wrap=True)
-        console.print(f"[green]wrote[/] {result.manifest_path}", soft_wrap=True)
-    elif result.output_path is not None:
-        console.print(f"[green]wrote[/] {result.output_path}", soft_wrap=True)
-    else:
-        console.print("[yellow]no output path configured; nothing written[/]")
+    has_output = result.manifest_path is not None or result.output_path is not None
+    _render_status("PASSED" if has_output else "PASSED WITH WARNINGS")
 
 
 @main.command()
@@ -249,10 +255,12 @@ def explain(config: Path, node: str) -> None:
         for hop in explanation.hops or []:
             tree.add(hop)
         console.print(tree)
+        _render_status("PASSED")
     else:
         console.print(
             f"[red]{explanation.node_label}[/] removed - not reachable from any selected root"
         )
+        _render_status("PASSED WITH WARNINGS")
 
 
 @main.command()
@@ -263,18 +271,15 @@ def stats(output: Path) -> None:
         model = load_nodesets(bundle_files(output, "input"))
     except LinkerError as exc:
         _fail(str(exc))
-    console.print(
-        JSON(
-            json.dumps(
-                {
-                    "nodes": model.node_count(),
-                    "namespaces": len(model.namespaces),
-                    "edges": sum(len(node.references) for node in model.iter_nodes()),
-                },
-                indent=2,
-            )
-        ),
+    section(
+        "Summary",
+        [
+            f"nodes: {model.node_count()}",
+            f"namespaces: {len(model.namespaces)}",
+            f"edges: {sum(len(node.references) for node in model.iter_nodes())}",
+        ],
     )
+    _render_status("PASSED")
 
 
 @main.command(
@@ -357,7 +362,7 @@ def validate(
     if failures:
         _render_status("FAILED")
         raise SystemExit(1)
-    _render_status("PASSED WITH WARNINGS" if report.warnings else "PASSED")
+    _render_status(_validation_status(report))
 
 
 @main.command(
@@ -681,11 +686,25 @@ def diff(
         if output.parent and not output.parent.exists():
             output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(f"{text}\n", encoding="utf-8", newline="\n")
-        console.print(f"[green]wrote[/] {output}")
+        wrote(output)
     elif as_json or markdown or html:
         click.echo(text)
     else:
-        console.print(text, markup=False, soft_wrap=True)
+        # The console view adds severity colour; the text it prints stays identical to the
+        # written report, so a terminal and a redirected file never disagree about content.
+        console.print(
+            console_markup(
+                result,
+                impact=impact,
+                breaking_only=breaking_only,
+                include_advisory=include_advisory,
+                release=release,
+                waivers=outcome,
+                show_values=show_values,
+                summary_only=summary_only,
+            ),
+            soft_wrap=True,
+        )
 
     # WP 15: the gate reads unwaived findings only.  A waiver or --accept-breaking marks a
     # finding rather than deleting it, so the report keeps the fact and the reason.
@@ -885,47 +904,60 @@ def _validate_schema(output: Path, schema: Path) -> int:
 
 
 def _render_link_summary(result: object) -> None:
-    """A concise success headline and verification commands after a link run."""
+    """A concise success headline and the written artifacts after a link run."""
     output_path = getattr(result, "output_path", None)
     manifest_path = getattr(result, "manifest_path", None)
     output_files = getattr(result, "output_files", {})
     statistics = getattr(result, "statistics", None)
 
-    lines = ["[bold green]Link complete[/]"]
+    lines: list[str] = []
     if manifest_path is not None:
-        lines.append(f"  wrote {len(output_files)} namespace file(s) + manifest")
-        lines.append(f"  destination: {manifest_path.parent}")
+        lines.append(f"wrote {len(output_files)} namespace file(s) + manifest")
+        lines.append(f"destination: {manifest_path.parent}")
     elif output_path is not None:
-        lines.append(f"  wrote: {output_path}")
+        lines.append(f"destination: {output_path}")
     else:
-        lines.append("  no output destination configured; no file was written")
+        lines.append("no output destination configured; no file was written")
     if isinstance(statistics, Statistics):
         lines.append(
-            f"  nodes: {statistics.retained_nodes} retained / "
+            f"nodes: {statistics.retained_nodes} retained / "
             f"{statistics.removed_nodes} removed / {statistics.external_nodes} external"
         )
+    card("Link complete", lines)
 
-    lines.append("[bold]Next:[/]")
+    if manifest_path is not None:
+        for path in output_files.values():
+            wrote(path)
+        wrote(manifest_path)
+    elif output_path is not None:
+        wrote(output_path)
+    else:
+        console.print("[yellow]no output path configured; nothing written[/]")
+
     destination = manifest_path if manifest_path is not None else output_path
     if destination is not None:
-        lines.append(f"  nodeset-linker validate {destination}")
-        lines.append(f"  nodeset-linker stats {destination}")
-    console.print(Panel("\n".join(lines), title="Success", border_style="green"))
+        section(
+            "Next",
+            [
+                f"nodeset-linker validate {destination}",
+                f"nodeset-linker stats {destination}",
+            ],
+        )
 
 
 def _render_analysis_summary(config: Path, result: object) -> None:
     """A concise headline plus the exact next command after an analyze run."""
     statistics = getattr(result, "statistics", None)
     validation = getattr(result, "validation", None)
-    lines: list[str] = ["[bold green]Analysis complete[/]"]
+    lines: list[str] = []
     if isinstance(statistics, Statistics):
         lines.append(
-            f"  [bold]{statistics.original_nodes}[/] declared -> "
+            f"nodes: [bold]{statistics.original_nodes}[/] declared → "
             f"[bold]{statistics.retained_nodes}[/] retained / "
             f"[bold]{statistics.removed_nodes}[/] removed / "
             f"[bold]{statistics.external_nodes}[/] external"
         )
-        lines.append(f"  reduction: {statistics.reduction_percent:.1f}%")
+        lines.append(f"reduction: {statistics.reduction_percent:.1f}%")
     if validation is not None:
         if validation.errors:
             state = f"[red]blocked ({len(validation.errors)} error(s))[/]"
@@ -933,14 +965,14 @@ def _render_analysis_summary(config: Path, result: object) -> None:
             state = f"[yellow]passed with {len(validation.warnings)} warning(s)[/]"
         else:
             state = "[green]passed[/]"
-        lines.append(f"  validation: {state}")
-    lines.append("[bold]Next:[/] run the configured link command")
-    lines.append(f"  nodeset-linker link {config}")
-    console.print(Panel("\n".join(lines), title="Summary", border_style="green"))
+        lines.append(f"validation: {state}")
+    card("Analysis complete", lines)
+
+    section("Next", [f"nodeset-linker link {config}"])
 
 
 def _render_statistics(statistics: Statistics | None) -> None:
-    """Print the reduction statistics as a JSON panel."""
+    """The statistics as a JSON panel — only for `--verbose` detail."""
     if statistics is None:
         return
     console.print(Panel(JSON(statistics.as_json()), title="Statistics"))
@@ -952,9 +984,8 @@ def _render_split_preview(result: object) -> None:
     output_files = getattr(namespace_report, "output_files", {})
     if not output_files:
         return
-    lines = [f"  {filename}" for filename in sorted(output_files.values())]
-    lines.append("  manifest.json")
-    console.print(Panel("\n".join(lines), title="Planned split output", border_style="cyan"))
+    files = sorted(output_files.values())
+    section("Planned split output", [*files, "manifest.json"])
 
 
 def _render_external(external: frozenset[str]) -> None:
@@ -965,10 +996,15 @@ def _render_external(external: frozenset[str]) -> None:
     """
     if not external:
         return
-    lines = [f"[cyan]{uri}[/]" for uri in sorted(external)]
-    lines.append("[dim]declarations not in the file; the importer must provide them[/]")
-    lines.append("[bold]Consumer action:[/] load the listed models alongside this export")
-    console.print(Panel("\n".join(lines), title="External dependencies"))
+    card(
+        "External dependencies",
+        [f"[cyan]{uri}[/]" for uri in sorted(external)]
+        + [
+            "[dim]declarations not in the file; the importer must provide them[/]",
+            "[bold]Consumer action:[/] load the listed models alongside this export",
+        ],
+        border_style="cyan",
+    )
 
 
 def _render_dependency_tree(report: DependencyReportData) -> None:
@@ -983,21 +1019,22 @@ def _render_dependency_tree(report: DependencyReportData) -> None:
 
 
 def _render_validation(report: ValidationReport) -> None:
-    # Findings carry NodeIds and URIs: escape markup-like text and never hard-wrap them.
+    """Semantic findings in the shared grammar: counts first, then the findings themselves.
+
+    Findings carry NodeIds and URIs: escape markup-like text and never hard-wrap them.
+    """
+    plain: list[str] = []
     if report.errors:
-        console.print(f"[red]{len(report.errors)} error(s)[/]")
-        for finding in report.errors:
-            console.print(f"  [red]{escape(str(finding))}[/]", soft_wrap=True)
+        plain.append(f"errors: {len(report.errors)}")
     if report.warnings:
-        console.print(f"[yellow]{len(report.warnings)} warning(s)[/]")
-        for finding in report.warnings:
-            console.print(f"  [yellow]{escape(str(finding))}[/]", soft_wrap=True)
+        plain.append(f"warnings: {len(report.warnings)}")
+    if not plain:
+        plain.append("validation passed - no findings")
+    section("Validation", plain)
     if report.errors:
-        return
+        findings([str(finding) for finding in report.errors], colour=BREAKING)
     if report.warnings:
-        console.print("[green]validation passed with warnings[/]")
-    else:
-        console.print("[green]validation passed - no findings[/]")
+        findings([str(finding) for finding in report.warnings], colour=ADVISORY)
 
 
 def _render_lint(report: LintReport) -> None:
@@ -1006,28 +1043,26 @@ def _render_lint(report: LintReport) -> None:
     The severity buckets are the ones the diff report uses: *advisory* and *information*.  A
     lint finding is not a failure, so nothing here touches the exit code.
     """
-    console.print(f"[bold]best practices[/] - {report.summary()}")
-    for severity, colour in ((Severity.ADVISORY, "yellow"), (Severity.INFO, "blue")):
-        for item in report.by_severity(severity):
-            console.print(f"  [{colour}]{escape(str(item))}[/]", soft_wrap=True)
+    section("Best practices", [report.summary()])
+    for severity, colour in ((Severity.ADVISORY, ADVISORY), (Severity.INFO, INFO)):
+        findings([str(item) for item in report.by_severity(severity)], colour=colour)
     if not report.findings:
         console.print("[green]no best-practice findings[/]")
 
 
-def _render_status(status: str) -> None:
+def _render_status(state: str) -> None:
     """The closing result line of a human-readable run: one place to look for the outcome."""
-    if status in {"FAILED", "BLOCKED"}:
-        colour = "red"
-    elif status == "PASSED":
-        colour = "green"
-    else:
-        colour = "yellow"
-    console.print(f"[bold {colour}]Status: {status}[/]")
+    status(state)
+
+
+def _validation_status(report: ValidationReport) -> str:
+    """The closing state of a validation pass: errors fail, warnings only qualify the pass."""
+    if report.errors:
+        return "FAILED"
+    return "PASSED WITH WARNINGS" if report.warnings else "PASSED"
 
 
 def _fail(message: str) -> NoReturn:
     """Report a failure and exit with code 1."""
-    # A failure usually names a path, so it is printed unwrapped: word wrap would break the
-    # message at whatever column the path happens to run to.
-    console.print(f"[bold red]error:[/] {message}", soft_wrap=True)
+    fail(message)
     raise SystemExit(1)

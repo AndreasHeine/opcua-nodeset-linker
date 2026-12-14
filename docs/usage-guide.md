@@ -282,18 +282,18 @@ OptionSet values, Union alternatives), namespace totals, and the breaking subset
 
 ```
 Summary
-Nodes: 18 → 18
-Added: 1   Removed: 1   Modified: 0
-Breaking changes: 1
-Total Impact: 1 node
+  nodes: 18 → 18
+  added: 1   removed: 1   modified: 0
+  breaking: 1
+  total impact: 1 node
 
 Removed nodes
   JobDataType [DataType, ns=Machinery, i=2001]
-    Impact: MachineStatusStructure
+    impact: MachineStatusStructure
 
 Breaking changes
   JobDataType [i=2001]: DataType removed
-    Affects 1 node
+    affects: 1 node
 ```
 
 `--impact` names the nodes that depend on each change by walking the dependency graph backwards;
@@ -343,11 +343,11 @@ ADVISORY and INFO never gate unless `--fail-on-advisory` is passed explicitly:
 
 ```
 Summary
-Nodes: 18 → 18
-Added: 1   Removed: 1   Modified: 0
-Breaking changes: 1
-Advisory: 2
-Waived: 1
+  nodes: 18 → 18
+  added: 1   removed: 1   modified: 0
+  breaking: 1
+  advisory: 2
+  waived: 1
 ```
 
 A waiver accepts a finding without deleting it. The report still lists it with its severity, rule

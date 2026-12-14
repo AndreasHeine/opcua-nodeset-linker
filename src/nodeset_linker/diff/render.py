@@ -14,6 +14,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TypeVar
 
+from rich.markup import escape
+
 from nodeset_linker.diff.impact import total_impact
 from nodeset_linker.diff.model import (
     BreakingChange,
@@ -82,12 +84,67 @@ def console_text(
     lines: list[str] = []
     for section in sections:
         lines.append(section.title)
-        lines.extend(section.plain)
+        lines.extend(f"  {line}" for line in section.plain)
         for entry in section.entries:
             lines.append(f"  {entry.header}")
             lines.extend(f"    {detail}" for detail in entry.details)
         lines.append("")
     return "\n".join(lines).rstrip("\n")
+
+
+#: The colour a console report gives a section's entries: breaking red, advisory amber.
+#: Only the terminal view is coloured; ``console_text`` stays plain, so a written report and
+#: a Markdown/HTML artifact keep the byte-identical text.
+CONSOLE_COLOURS = {"Breaking changes": "red", "Advisory": "yellow"}
+
+
+def console_markup(
+    diff: SemanticDiff,
+    *,
+    impact: bool = False,
+    breaking_only: bool = False,
+    include_advisory: bool = True,
+    release: ReleaseVerdict | None = None,
+    waivers: WaiverOutcome | None = None,
+    show_values: bool = False,
+    summary_only: bool = False,
+) -> str:
+    """The console report with severity colour, as Rich markup.
+
+    Same lines as :func:`console_text` — titles, indentation and wording — so the terminal
+    view and the report written with ``--output`` never disagree about content.  Report text
+    carries NodeIds and URIs, so every line is escaped before it becomes markup.
+    """
+    sections = _sections(
+        diff,
+        impact=impact,
+        breaking_only=breaking_only,
+        include_advisory=include_advisory,
+        release=release,
+        waivers=waivers,
+        show_values=show_values,
+        summary_only=summary_only,
+    )
+    if not sections:
+        return "No semantic differences found."
+    lines: list[str] = []
+    for section in sections:
+        lines.append(f"[bold]{escape(section.title)}[/]")
+        colour = CONSOLE_COLOURS.get(section.title)
+        for plain in section.plain:
+            lines.append(f"  {escape(plain)}")
+        for entry in section.entries:
+            lines.append(_styled(f"  {entry.header}", colour))
+            lines.extend(_styled(f"    {detail}", colour) for detail in entry.details)
+        lines.append("")
+    return "\n".join(lines).rstrip("\n")
+
+
+def _styled(line: str, colour: str | None) -> str:
+    """A report line in its severity colour, escaped so identifiers stay verbatim."""
+    if colour is None:
+        return escape(line)
+    return f"[{colour}]{escape(line)}[/]"
 
 
 def markdown_text(
@@ -382,7 +439,7 @@ def _sections(
         total = total_impact(diff)
         if total:
             namespace_counts = _impact_namespace_counts(diff)
-            namespace_summary = "Impact namespaces: " + ", ".join(
+            namespace_summary = "impact namespaces: " + ", ".join(
                 f"{alias} {count}" for alias, count in namespace_counts
             )
             sections.append(
@@ -411,28 +468,27 @@ def _summary_lines(
     release: ReleaseVerdict | None = None,
 ) -> tuple[str, ...]:
     lines = [
-        _count_line("Nodes", diff.old_nodes, diff.new_nodes),
-        f"Added: {len(diff.added)}   Removed: {len(diff.removed)}   Modified: {len(diff.modified)}",
+        _count_line("nodes", diff.old_nodes, diff.new_nodes),
+        f"added: {len(diff.added)}   removed: {len(diff.removed)}   modified: {len(diff.modified)}",
     ]
     if diff.renumbered:
-        lines.append(f"Renumbered: {len(diff.renumbered)}")
+        lines.append(f"renumbered: {len(diff.renumbered)}")
     breaking_count = len(diff.breaking) + len(diff.breaking_namespaces)
-    lines.append(f"Breaking changes: {breaking_count}")
+    lines.append(f"breaking: {breaking_count}")
     if breaking_count:
-        lines.append("Release verdict: breaking changes require review")
-        lines.append(f"Breaking findings: {breaking_count}")
+        lines.append("release verdict: breaking changes require review")
     else:
-        lines.append("Release verdict: no breaking findings")
+        lines.append("release verdict: no breaking findings")
     advisory_namespaces = [
         entry for entry in diff.namespaces if entry.severity is Severity.ADVISORY
     ]
     if (diff.advisory or advisory_namespaces) and include_advisory:
-        lines.append(f"Advisory: {len(diff.advisory) + len(advisory_namespaces)}")
+        lines.append(f"advisory: {len(diff.advisory) + len(advisory_namespaces)}")
     if release is not None:
-        lines.append(f"Release: {release.recommendation}")
+        lines.append(f"release: {release.recommendation}")
     waived = diff.waived_findings()
     if waived:
-        lines.append(f"Waived: {waived}")
+        lines.append(f"waived: {waived}")
     if impact:
         lines.append(_node_count(total_impact(diff)))
     return tuple(lines)
@@ -484,7 +540,7 @@ def _impact_namespace_counts(diff: SemanticDiff) -> tuple[tuple[str, int], ...]:
     return tuple(sorted(counts.items()))
 
 
-def _node_count(count: int, *, prefix: str = "Total Impact: ") -> str:
+def _node_count(count: int, *, prefix: str = "total impact: ") -> str:
     """An impact count in one line, singular for one node."""
     return f"{prefix}{count} node" if count == 1 else f"{prefix}{count} nodes"
 
@@ -496,8 +552,8 @@ def _impact_details(
     if not impact:
         return ()
     if count_only:
-        return (_node_count(len(impact), prefix="Impact: "),)
-    shown = [f"Impact: {name}" for name in impact[:limit]]
+        return (_node_count(len(impact), prefix="impact: "),)
+    shown = [f"impact: {name}" for name in impact[:limit]]
     if limit is not None and len(impact) > limit:
         shown.append(f"... and {len(impact) - limit} more")
     return tuple(shown)
@@ -550,9 +606,9 @@ def _namespace_line(entry: NamespaceChange, *, include_advisory: bool = True) ->
     facts a release note has to state, so they stay (§11.1, §11.3).
     """
     details = [
-        _count_line("Nodes", *entry.nodes),
-        _count_line("References", *entry.references),
-        _count_line("DataTypes", *entry.datatypes),
+        _count_line("nodes", *entry.nodes),
+        _count_line("references", *entry.references),
+        _count_line("datatypes", *entry.datatypes),
     ]
     details.extend(delta.describe() for delta in entry.metadata)
     strongest = _strongest(entry.all_verdicts())
@@ -581,7 +637,7 @@ def _breaking_line(entry: BreakingChange) -> Entry:
     if entry.rule_id is not None:
         details.append(f"{entry.rule_id}: {entry.rationale or ''}")
     if entry.affected is not None:
-        details.append(_node_count(entry.affected, prefix="Affects "))
+        details.append(_node_count(entry.affected, prefix="affects: "))
     if entry.waived:
         # WP 15: a waived or acknowledged finding stays in the report; only the gate skips it.
         details.append(f"waived: {entry.waived_by or 'by waiver'}")

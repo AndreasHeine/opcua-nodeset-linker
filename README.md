@@ -301,7 +301,7 @@ What the run does with such a model:
 * its namespace is not marked as a subset — it is not part of the file
 * reports keep it apart: `external_nodes` in the statistics, `external_models` and
   `external_references` in the namespace report, and `analyze`/`link` print an
-  *External dependencies* panel naming the URIs
+  *External dependencies* block naming the URIs
 
 Statistics distinguish actual reduction from externalization:
 `original_nodes = retained_nodes + removed_nodes + external_nodes`.
@@ -477,9 +477,9 @@ namespace:
 
 ```
 Machinery (http://opcfoundation.org/UA/Machinery/)
-  Nodes: 18 → 19 (+1)
-  References: 30 → 32 (+2)
-  DataTypes: 6 → 6
+  nodes: 18 → 19 (+1)
+  references: 30 → 32 (+2)
+  datatypes: 6 → 6
 ```
 
 An inconsistent re-declaration of one identifier inside one input does not abort the run: the

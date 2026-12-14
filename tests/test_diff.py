@@ -479,14 +479,14 @@ class TestImpact:
             tmp_path, BASE, BASE.replace("</UANodeSet>", ADDED_TYPE + "</UANodeSet>")
         )
         apply_impact(diff, old_model, new_model)
-        assert "Total Impact" in console_text(diff, impact=True)
+        assert "total impact" in console_text(diff, impact=True)
 
     def test_impact_summary_can_group_by_namespace(self, tmp_path) -> None:
         old_model, new_model, diff = diff_texts(tmp_path, BASE, remove_node(BASE, "ns=1;i=2100"))
         apply_impact(diff, old_model, new_model)
 
         text = console_text(diff, impact=True)
-        assert "Impact namespaces:" in text
+        assert "impact namespaces:" in text
 
     def test_incoming_edges_are_cached_across_repeated_impact_walks(
         self, tmp_path, monkeypatch
@@ -562,7 +562,7 @@ class TestOutputFormats:
         diff = diff_models(old_model, new_model)
         text = console_text(diff)
         # Advisory findings are shown to a reader and never exit the build (§7 checklist).
-        assert "Advisory: 1" in text
+        assert "advisory: 1" in text
         assert "Best practices to review" in text
         assert "BP-Interface-Added" in text
         assert "Best practices to review" not in console_text(diff, breaking_only=True)
@@ -699,7 +699,7 @@ class TestCli:
         result = CliRunner().invoke(main, ["diff", str(old), str(new)])
         assert result.exit_code == 0, result.output
         assert "LegacyMachineType" in result.output
-        assert "Nodes:" in result.output
+        assert "nodes:" in result.output
 
     def test_diff_json(self, tmp_path) -> None:
         old = write(tmp_path, "old.xml", BASE)
@@ -757,8 +757,8 @@ class TestCli:
         ))
         result = CliRunner().invoke(main, ["diff", str(old), str(new)])
         assert result.exit_code == 0
-        assert "Release verdict:" in result.output
-        assert "Breaking findings:" in result.output
+        assert "release verdict:" in result.output
+        assert "breaking: 1" in result.output
 
     def test_diff_validation_remains_opt_in(self, tmp_path) -> None:
         invalid = BASE.replace(
@@ -876,7 +876,7 @@ class TestCli:
         assert "BP-Namespace-VersionDrift" not in hidden.output
         assert "Advisory:" not in hidden.output
         assert "Namespace changes" in hidden.output
-        assert "Nodes: 18 → 18" in hidden.output
+        assert "nodes: 18 → 18" in hidden.output
 
     def test_version_drift_never_gates_a_release(self, tmp_path) -> None:
         # Version is display-only (Annex F.2), so a drift is a manual-review note: it can gate
@@ -978,7 +978,7 @@ class TestCli:
             ["diff", str(old), str(new), "--release-verdict", "--baseline", str(tmp_path)],
         )
         assert result.exit_code == 0, result.output
-        assert "Release: Reusable" in result.output
+        assert "release: Reusable" in result.output
 
         result = CliRunner().invoke(
             main,
@@ -1037,7 +1037,7 @@ class TestCli:
         )
         assert result.exit_code == 0, result.output
         assert out.read_text(encoding="utf-8").startswith("# Semantic diff")
-        assert "Total Impact" in out.read_text(encoding="utf-8")
+        assert "total impact" in out.read_text(encoding="utf-8")
 
     def test_missing_file_reports_error(self, tmp_path) -> None:
         result = CliRunner().invoke(main, ["diff", str(tmp_path / "nope.xml"), str(MACHINERY)])
@@ -1132,7 +1132,7 @@ class TestBundleInput:
         result = CliRunner().invoke(main, ["diff", str(old), str(bundle)])
         assert result.exit_code == 0, result.output
         assert "No semantic differences found." not in result.output
-        assert "Advisory: 1" in result.output
+        assert "advisory: 1" in result.output
         assert "BP-Merge-Conflict" in result.output
         assert "one.xml" in result.output and "two.xml" in result.output
 
@@ -2219,7 +2219,7 @@ class TestImpactIdentifiers:
         assert total_impact(diff) == 5
         diff.impact_limit = 2
         text = console_text(diff, impact=True)
-        assert "Impact: MSSControllerInstance" in text
+        assert "impact: MSSControllerInstance" in text
         assert "... and 3 more" in text
         removed = json.loads(json_text(diff))["removed_nodes"]
         entry = next(e for e in removed if e["label"] == "IMachineStatus")
@@ -2279,7 +2279,7 @@ class TestRenumberedRendering:
         # §3.2.17: the identifier moved, so a published consumer loses the node.
         assert diff.breaking
         assert diff.breaking[0].rule_id == "BP-NodeId-Immutable"
-        assert "Renumbered: 1" in console_text(diff)
+        assert "renumbered: 1" in console_text(diff)
         assert "## Renumbered nodes" in markdown_text(diff)
         assert "<h2>Renumbered nodes</h2>" in html_text(diff)
         assert "old.xml" in html_text(diff)

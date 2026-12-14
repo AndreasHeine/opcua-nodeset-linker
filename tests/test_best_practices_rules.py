@@ -797,7 +797,7 @@ class TestReleaseReport:
         text = console_text(diff, release=release)
         assert "Release verdict" in text
         assert text.index("Release verdict") < text.index("Modified nodes")
-        assert "Release: Not reusable" in text
+        assert "release: Not reusable" in text
         assert "## Release verdict" in markdown_text(diff, release=release)
         assert "Release verdict" in html_text(diff, release=release)
 

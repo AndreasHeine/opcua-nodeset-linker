@@ -39,7 +39,7 @@ from nodeset_linker.diff.release import (
     release_text,
     release_verdict,
 )
-from nodeset_linker.diff.render import console_text, html_text, markdown_text
+from nodeset_linker.diff.render import console_markup, console_text, html_text, markdown_text
 from nodeset_linker.diff.rules import PAPER, RuleContext, RuleVerdict, Severity, verdict
 from nodeset_linker.diff.waivers import (
     Waiver,
@@ -75,6 +75,7 @@ __all__ = [
     "WaiverSet",
     "apply_impact",
     "apply_waivers",
+    "console_markup",
     "console_text",
     "dependents",
     "diff_models",

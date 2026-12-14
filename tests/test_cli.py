@@ -53,6 +53,40 @@ class TestCli:
         assert "Status: BLOCKED" in gated.output
         assert "Status:" not in as_json.output
 
+    def test_analyze_and_link_close_with_the_same_status_sentinel(self, tmp_path) -> None:
+        """Every human-readable run ends on one grep-able line."""
+        config = str(config_file(tmp_path))
+        analyzed = CliRunner().invoke(main, ["analyze", config])
+        linked = CliRunner().invoke(main, ["link", config])
+        assert analyzed.output.strip().endswith("Status: PASSED")
+        assert linked.output.strip().endswith("Status: PASSED")
+
+    def test_piped_output_has_no_card_borders(self, tmp_path) -> None:
+        """Cards are terminal decoration only: a redirected report stays border-free."""
+        analyzed = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
+        assert "─" not in analyzed.output
+        assert "┌" not in analyzed.output
+
+    def test_cards_appear_on_an_interactive_terminal(self, tmp_path, monkeypatch) -> None:
+        """The headline is a card when a human is reading it, and only then."""
+        from nodeset_linker.cli import render
+
+        monkeypatch.setattr(render, "is_tty", lambda: True)
+        with render.console.capture() as capture:
+            CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
+        assert "┌" in capture.get()
+
+    def test_console_diff_text_matches_the_written_report(self, tmp_path) -> None:
+        """Colouring the console view must not change what the report says."""
+        old, new = "examples/demo3/original.xml", "examples/demo3/modified.xml"
+        report = tmp_path / "diff.txt"
+        console = CliRunner().invoke(main, ["diff", old, new, "--impact"])
+        CliRunner().invoke(main, ["diff", old, new, "--impact", "--output", str(report)])
+        written = report.read_text(encoding="utf-8").strip()
+        assert console.output.strip().splitlines()[:2] == written.splitlines()[:2]
+        assert "BP-DataType-Immutable" in console.output
+        assert "BP-DataType-Immutable" in written
+
     def test_output_option_help_says_what_each_command_writes(self) -> None:
         link_help = " ".join(CliRunner().invoke(main, ["link", "--help"]).output.split())
         diff_help = " ".join(CliRunner().invoke(main, ["diff", "--help"]).output.split())
@@ -148,9 +182,9 @@ class TestCli:
     def test_analyze_reports_statistics(self, tmp_path) -> None:
         result = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
         assert result.exit_code == 0, result.output
-        assert "original_nodes" in result.output
+        assert "nodes:" in result.output
         assert "Analysis complete" in result.output
-        assert "Next:" in result.output
+        assert "Next" in result.output
         assert "nodeset-linker link" in result.output
         assert not (tmp_path / "reduced.xml").exists()
 
@@ -159,9 +193,10 @@ class TestCli:
         assert result.exit_code == 0, result.output
         assert (tmp_path / "reduced.xml").exists()
         assert "Link complete" in result.output
-        assert "Next:" in result.output
+        assert "Next" in result.output
         assert "nodeset-linker validate" in result.output
         assert "wrote" in result.output
+        assert "Status: PASSED" in result.output
 
     def test_link_output_override(self, tmp_path) -> None:
         result = CliRunner().invoke(
@@ -198,7 +233,15 @@ class TestCli:
         CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
         result = CliRunner().invoke(main, ["stats", str(tmp_path / "reduced.xml")])
         assert result.exit_code == 0, result.output
-        assert '"nodes"' in result.output
+        assert "nodes:" in result.output
+        assert "Status: PASSED" in result.output
+
+    def test_stats_verbose_is_not_the_default_shape(self, tmp_path) -> None:
+        """The default report is the shared flat grammar, not a JSON block."""
+        CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
+        result = CliRunner().invoke(main, ["stats", str(tmp_path / "reduced.xml")])
+        assert '"nodes"' not in result.output
+        assert "Summary" in result.output
 
     def test_validate_and_stats_accept_a_split_bundle(self, tmp_path) -> None:
         bundle = tmp_path / "bundle"
@@ -222,9 +265,9 @@ class TestCli:
         statistics = CliRunner().invoke(main, ["stats", str(bundle / "manifest.json")])
 
         assert validation.exit_code == 0, validation.output
-        assert "validation passed" in validation.output
+        assert "Validation" in validation.output
         assert statistics.exit_code == 0, statistics.output
-        assert '"nodes"' in statistics.output
+        assert "nodes:" in statistics.output
 
     def test_schema_output_keeps_paths_intact_at_narrow_width(self, tmp_path, monkeypatch) -> None:
         from nodeset_linker.cli.main import _validate_schema, console
@@ -386,7 +429,7 @@ class TestCli:
         )
         result = CliRunner().invoke(main, ["analyze", str(config)])
         assert result.exit_code == 0, result.output
-        assert "original_nodes" in result.output
+        assert "nodes:" in result.output
 
     def test_bundle_manifest_cannot_escape_the_bundle(self, tmp_path) -> None:
         """Manifest entries are data, not trust: paths outside the bundle directory fail."""
