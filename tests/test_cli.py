@@ -12,6 +12,10 @@ from nodeset_linker.cli.main import main
 
 CONFIG = """nodesets:\n  - {base}\n  - {machinery}\nroots:\n  - browseName=MSSControllerType\noutput: {output}\nmode: STRICT\n"""
 
+#: Rich draws boxes with either glyph style depending on the platform; tests assert that a
+#: border exists, never which characters form it.
+BOX_GLYPHS = frozenset("┌┐└┘╭╮╰╯─│═║╔╗╚╝")
+
 
 def config_file(tmp_path: Path) -> Path:
     path = tmp_path / "config.yaml"
@@ -64,17 +68,22 @@ class TestCli:
     def test_piped_output_has_no_card_borders(self, tmp_path) -> None:
         """Cards are terminal decoration only: a redirected report stays border-free."""
         analyzed = CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
-        assert "─" not in analyzed.output
-        assert "┌" not in analyzed.output
+        assert not any(glyph in analyzed.output for glyph in BOX_GLYPHS)
 
     def test_cards_appear_on_an_interactive_terminal(self, tmp_path, monkeypatch) -> None:
-        """The headline is a card when a human is reading it, and only then."""
+        """The headline is a card when a human is reading it, and only then.
+
+        Only *that a border is drawn* is asserted, not which glyphs Rich happens to pick:
+        it uses ``╭╮`` on Linux and ``┌┘`` on Windows.
+        """
         from nodeset_linker.cli import render
 
         monkeypatch.setattr(render, "is_tty", lambda: True)
         with render.console.capture() as capture:
             CliRunner().invoke(main, ["analyze", str(config_file(tmp_path))])
-        assert "┌" in capture.get()
+        text = capture.get()
+        assert "Analysis complete" in text
+        assert any(glyph in text for glyph in BOX_GLYPHS)
 
     def test_console_diff_text_matches_the_written_report(self, tmp_path) -> None:
         """Colouring the console view must not change what the report says."""
