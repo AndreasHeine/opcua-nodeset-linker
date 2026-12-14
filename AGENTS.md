@@ -20,20 +20,22 @@ diffs two semantic models. `src/nodeset_linker/` is the only package; hatchling 
 ## Commands
 
 ```bash
-.venv\Scripts\python.exe -m pytest --no-cov -q                    # 778 tests, ~18s
+.venv\Scripts\python.exe -m pytest --no-cov -q                    # 833 tests, ~17s
 .venv\Scripts\python.exe -m pytest tests/test_diff.py::TestCli -q # one file/class/test
 .venv\Scripts\python.exe -m ruff check src tests scripts
 .venv\Scripts\python.exe -m mypy src
 ```
 
-- `addopts` always enables `--cov --cov-branch --cov-report=term-missing`; use `--no-cov` to iterate and
-  plain `pytest` for the real gate (currently ~94%). Branch coverage counts: an untested half of an
-  `if/else` is untested.
+- `addopts` always enables `--cov --cov-branch --cov-report=term-missing --cov-fail-under=92`; use
+  `--no-cov` to iterate (the floor is skipped) and plain `pytest` for the real gate (currently
+  ~94%). Branch coverage counts: an untested half of an `if/else` is untested.
 - CI = pytest on ubuntu/windows/macOS × 3.12/3.13 (job env sets `PYTHONIOENCODING=utf-8`) plus
-  `ruff check src tests scripts` + `mypy src` (3.12, Linux only). Local order mirrors it:
-  ruff → mypy → pytest. `mypy` is strict; `lxml.*` stubs are ignored on purpose. Workflow actions are
-  SHA-pinned with a `# vN` comment — bump the SHA, keep the comment (Dependabot opens weekly PRs for
-  actions and pip).
+  `ruff check src tests scripts` + `mypy src` (3.12, Linux only) and the demo-report freshness job.
+  Installs are pinned with `constraints.txt` (`pip install -e ".[dev]" -c constraints.txt`) while
+  `pyproject.toml` keeps the floor ranges; refresh the pins with `python -m pip freeze`. Local order
+  mirrors it: ruff → mypy → pytest. `mypy` is strict; `lxml.*` stubs are ignored on purpose. Workflow
+  actions are SHA-pinned with a `# vN` comment — bump the SHA, keep the comment (Dependabot opens
+  weekly PRs for actions and pip).
 - `scripts/check_official_nodesets.py` is **manual**, not a test and never in CI: it downloads the
   official OPC UA/DI/Machinery/IA nodesets into `scratch/` (`--ref` must be tag/branch/commit-shaped,
   atomic `.part` write, 30s timeout) and schema+semantically validates both the sources and the output.

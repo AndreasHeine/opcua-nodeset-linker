@@ -33,9 +33,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path:
+            pyproject.toml
+            constraints.txt
       - name: Install project and development dependencies
-        run: python -m pip install -e ".[dev]"
+        # Pinned by constraints.txt so a leg cannot drift to a newer dependency mid-review.
+        run: python -m pip install -e ".[dev]" -c constraints.txt
       - name: Run tests with coverage
         run: python -m pytest --cov-report=xml
       - name: Upload coverage report
@@ -64,9 +67,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path:
+            pyproject.toml
+            constraints.txt
       - name: Install project and development dependencies
-        run: python -m pip install -e ".[dev]"
+        run: python -m pip install -e ".[dev]" -c constraints.txt
       - name: Regenerate into a scratch directory and compare with the committed files
         # examples/demo3|demo4/diff.md|json are documentation the tool produces.  Regenerating
         # into a scratch directory (never in place) means a rule or rendering change that leaves
@@ -86,9 +91,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path:
+            pyproject.toml
+            constraints.txt
       - name: Install project and development dependencies
-        run: python -m pip install -e ".[dev]"
+        run: python -m pip install -e ".[dev]" -c constraints.txt
       - name: Run Ruff
         run: python -m ruff check src tests scripts
       - name: Run mypy

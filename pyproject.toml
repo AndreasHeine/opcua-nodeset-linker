@@ -82,4 +82,5 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 # Branch coverage is measured, not only line coverage: a branch no test exercises is where a
 # silent fallback survives, so the uncovered half of an if/else counts as untested.
-addopts = "--cov=nodeset_linker --cov-branch --cov-report=term-missing"
+# The floor is enforced, not just reported: coverage that drops below it fails the run.
+addopts = "--cov=nodeset_linker --cov-branch --cov-report=term-missing --cov-fail-under=92"
