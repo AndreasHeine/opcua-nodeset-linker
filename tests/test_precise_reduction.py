@@ -196,6 +196,30 @@ def test_runtime_repairs_optional_target_required_by_non_navigation_link() -> No
     assert result.validation.ok
 
 
+def test_repaired_target_is_written_to_the_exported_file(tmp_path) -> None:
+    """A node brought back by `repair()` must be shipped, not just retained in memory.
+
+    The pipeline re-runs `repair_navigation` only when repair restored something, so this
+    guards the shortcut: the restored node's own references have to be rewritten too.
+    """
+    cfg = LinkerConfig(
+        nodesets=[str(DATA / "ua_base.xml"), str(DATA / "machinery.xml")],
+        roots=["browseName=MSSControllerType"], mode="RUNTIME", output=str(tmp_path / "reduced.xml"),
+    )
+    pipeline = LinkerPipeline(cfg)
+    model = pipeline.load()
+    root = model.find_by_browse_name("MSSControllerType")[0]
+    diagnostics = model.find_by_browse_name("Diagnostics")[0]
+    model.nodes[root.node_id] = root.with_references(
+        (*root.references, Reference(target=diagnostics.node_id, type_name="RequiresDiagnostics"))
+    )
+    result = pipeline.run()
+    assert diagnostics.node_id in result.retained
+    assert result.output_path is not None
+    reloaded = load_nodesets([str(result.output_path)])
+    assert diagnostics.node_id in reloaded.nodes
+
+
 def test_custom_retained_type_gets_its_dependencies_and_explanation() -> None:
     cfg = LinkerConfig(
         nodesets=[str(DATA / "ua_base.xml"), str(DATA / "machinery.xml")],

@@ -117,14 +117,20 @@ class LinkerPipeline:
         export_model = repair_navigation(
             model, graph, retained, external, navigation_only=closure.navigation_only
         )
-        engine.repair(
+        # repair() walks the *navigation-repaired* model, so a target reachable only through
+        # a link that was pruned cannot be brought back.  It adds restored identifiers to
+        # `retained`, which is what the second pass below rewrites references for.
+        restored = engine.repair(
             SemanticGraph.from_model(export_model),
             retained,
             repairable=set(engine.dropped) - set(engine.excluded) - external_ids,
         )
-        export_model = repair_navigation(
-            model, graph, retained, external, navigation_only=closure.navigation_only
-        )
+        if restored:
+            # `repair_navigation` is deterministic on (model, graph, retained), so re-running
+            # it is only meaningful after repair() enlarged the retained set.
+            export_model = repair_navigation(
+                model, graph, retained, external, navigation_only=closure.navigation_only
+            )
 
         effective = Closure(
             retained={
