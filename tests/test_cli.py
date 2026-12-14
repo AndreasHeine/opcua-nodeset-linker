@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 from tests.conftest import DATA, NODESET_SCHEMA
 
@@ -294,6 +295,22 @@ class TestCli:
         text = capture.get()
         assert "invalid.xml" in text  # never split across lines by the wrap
         assert "UANodeSet.xsd" in text
+
+    def test_internal_error_during_schema_check_surfaces(self, tmp_path, monkeypatch) -> None:
+        # A bug in the tool must not be reported as "your file is invalid": only ParseError,
+        # OSError and XMLSyntaxError are turned into a validation failure.
+        import importlib
+
+        # `nodeset_linker.cli.main` is shadowed by the Click group re-exported from the
+        # package, so the module itself is fetched explicitly.
+        cli_module = importlib.import_module("nodeset_linker.cli.main")
+
+        def boom(path):
+            raise TypeError("internal bug in the schema check")
+
+        monkeypatch.setattr(cli_module, "parse_xml", boom)
+        with pytest.raises(TypeError):
+            cli_module._validate_schema(tmp_path / "anything.xml", NODESET_SCHEMA)
 
     def test_bundle_schema_validation_checks_every_namespace_file(self, tmp_path) -> None:
         bundle = tmp_path / "bundle"

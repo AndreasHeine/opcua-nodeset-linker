@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import NoReturn
 
 import click
-from lxml.etree import XMLSchema
+from lxml.etree import XMLSchema, XMLSchemaParseError, XMLSyntaxError
 from rich.json import JSON
 from rich.markup import escape
 from rich.panel import Panel
@@ -68,7 +68,7 @@ from nodeset_linker.pipeline import LinkerPipeline
 from nodeset_linker.reports.data import DependencyReportData, Statistics
 from nodeset_linker.repository.bundle import bundle_files
 from nodeset_linker.repository.model import SemanticModel, load_nodesets
-from nodeset_linker.utils.errors import LinkerError
+from nodeset_linker.utils.errors import LinkerError, ParseError
 from nodeset_linker.utils.xml import parse_xml
 from nodeset_linker.validator.semantic import (
     ValidationReport,
@@ -879,14 +879,19 @@ def _validate_schema(output: Path, schema: Path) -> int:
         raise SystemExit(1)
     try:
         document = parse_xml(output)
-    except Exception as exc:  # any unreadable document is a validation failure
+    except (ParseError, OSError, XMLSyntaxError) as exc:
+        # Only an unreadable document is a validation failure.  A TypeError or
+        # AttributeError here is a bug in the tool and must surface, not be reported to
+        # the user as if their file were invalid.
         console.print(
             f"[bold red]error:[/] cannot read {escape(str(output))}: {exc}", soft_wrap=True
         )
         return 1
     try:
         xsd = XMLSchema(parse_xml(schema))
-    except Exception as exc:  # a schema that cannot be read is a failure, not a crash
+    except (ParseError, OSError, XMLSyntaxError, XMLSchemaParseError) as exc:
+        # A schema that cannot be read or compiled is a failure, not a crash — but again
+        # only for the input errors listed above.
         console.print(
             f"[bold red]error:[/] cannot read schema {escape(str(schema))}: {exc}", soft_wrap=True
         )
