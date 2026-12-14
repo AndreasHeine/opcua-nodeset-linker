@@ -31,6 +31,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.tree import Tree
 
+from nodeset_linker import __version__
 from nodeset_linker.cli.render import (
     ADVISORY,
     BREAKING,
@@ -84,8 +85,14 @@ from nodeset_linker.validator.semantic import (
     "  nodeset-linker validate out/reduced.xml --schema tests/data/schema/UANodeSet.xsd\n"
     "  nodeset-linker diff old.xml new.xml --impact --fail-on-breaking"
 )
+@click.version_option(version=__version__, prog_name="nodeset-linker")
 def main() -> None:
-    """OPC UA NodeSet Linker - semantic dependency linker and tree shaker."""
+    """OPC UA NodeSet Linker - semantic dependency linker and tree shaker.
+
+    ``--version`` prints the build that is actually running: a plain ``python`` on Windows can
+    resolve the stale installed ``nodeset_linker`` copy instead of ``src/``, and this line makes
+    which build ran visible instead of leaving a green-looking run testing the wrong code.
+    """
 
 
 def _working(message: str) -> AbstractContextManager[object]:

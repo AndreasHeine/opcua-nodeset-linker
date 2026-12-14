@@ -169,6 +169,20 @@ class TestCli:
             assert demo in result.output
         assert "nodeset-linker diff" in result.output
 
+    def test_version_reports_the_build_that_is_running(self) -> None:
+        # The stale installed copy on Windows would print its own version, which is how a
+        # wrong build becomes visible instead of a silently green run.
+        import tomllib
+
+        from nodeset_linker import __version__
+
+        pyproject = Path(__file__).parents[1] / "pyproject.toml"
+        expected = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
+        result = CliRunner().invoke(main, ["--version"])
+        assert result.exit_code == 0
+        assert result.output.strip() == f"nodeset-linker, version {expected}"
+        assert __version__ == expected
+
     def test_top_level_help_shows_workflow_examples(self) -> None:
         result = CliRunner().invoke(main, ["--help"])
         assert result.exit_code == 0

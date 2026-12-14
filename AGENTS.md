@@ -11,7 +11,8 @@ diffs two semantic models. `src/nodeset_linker/` is the only package; hatchling 
 - The global Windows Store Python has a **stale installed `nodeset_linker` (0.1.1-alpha)**: plain
   `python` imports that copy, not `src/`. It fails loudly for the diff layer but *silently* for modules
   the old copy still has — including `scripts/check_official_nodesets.py`, whose imports resolve in the
-  stale build and still print PASS/FAIL. Never verify a change outside `.venv`.
+  stale build and still print PASS/FAIL. Never verify a change outside `.venv`. `nodeset-linker
+  --version` prints the build that actually ran, so a stale build is visible rather than green.
 - CLI output needs `set PYTHONIOENCODING=utf-8` (`→`/box-drawing crash cp1252; `§` is fine).
 - Avoid `findstr`/`tail`/`grep` pipelines and `python -c "..."` in this shell (quoting breaks); write a
   throwaway probe script in the temp dir instead.
