@@ -46,7 +46,7 @@ policy questions — open an issue.
 
 ## Reporting
 
-Report by email to **security@opcua-nodeset-linker.invalid** — replace this address with the
+Report by email to **info@andreas-heine.net** — replace this address with the
 maintainer's real one before 1.0 (see `docs/semantic-diff.md` §8). Prefer a private
 [GitHub security advisory](https://github.com/AndreasHeine/opcua-nodeset-linker/security/advisories/new)
 when you can: it keeps the fix coordinated and lets a CVE be assigned.
