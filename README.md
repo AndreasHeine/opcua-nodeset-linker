@@ -87,6 +87,22 @@ python -m venv .venv
 python -m pip install -e ".[dev]"
 ```
 
+### Container image
+
+The `Dockerfile` builds the library plus the CLI with the runtime dependencies only — no dev
+extras, no test data, no examples — as a non-root user against a mounted `/work` directory:
+
+```bash
+docker build -t nodeset-linker .
+docker run --rm -v "$PWD:/work" nodeset-linker diff old.xml new.xml --json --fail-on-breaking
+```
+
+The entrypoint is `nodeset-linker` itself, so the image is a one-shot job: stdout is the artifact
+(`--json`, `--markdown`, `--html`), the exit code is the verdict, and a `--json` failure is one JSON
+record on stderr naming the kind and gate. Size it by the input: documents above 64 MiB are refused,
+and `--stream` keeps peak memory tracking the nodes instead of the XML tree. See
+`docs/usage-guide.md#running-as-a-one-shot-container-job`.
+
 ## Quick start
 
 ```bash

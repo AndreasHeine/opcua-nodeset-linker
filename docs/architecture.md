@@ -268,6 +268,23 @@ when `export(validate=True)` is called directly (`exporter/nodeset.py`, `export`
 metadata object was dropped is a warning and exports fine — `out/reduced.xml` marks both
 namespaces `IsNamespaceSubset=true` and validates with no findings.
 
+## Deployment
+
+The CLI is the only layer that renders or touches a terminal, so the same pipeline runs as a
+one-shot job: `Dockerfile` builds the library plus the console script from `pyproject.toml` with
+the runtime dependencies only, runs as a non-root user with `/work` as the mounted input directory,
+and uses `ENTRYPOINT ["nodeset-linker"]` so the container's arguments are the CLI's own
+(`docs/usage-guide.md#running-as-a-one-shot-container-job`). The job contract is the exit code plus
+the artifact on stdout (`--json`, `--markdown`, `--html`); a failure in `--json` mode is one JSON
+record on stderr naming the kind and the gate, which is what a CI wrapper reads.
+
+Memory is bounded by the XML layer, not by the pipeline: `utils/xml.py` refuses a document above
+`MAX_XML_BYTES` (64 MiB) before parsing, and `iter_root_children` enforces the same cap chunk by
+chunk while streaming. A DOM parse holds the document and the objects it converts; a streamed parse
+(`--stream`, `parse_nodeset(path, stream=True)`) releases each node element as it is converted, so
+peak memory tracks the declared nodes. Consumers size containers from the input pair, not from a
+fixed process footprint.
+
 ## Extensibility seam
 
 Because retention consumes `NodeRole`, `ModellingRule` and `DependencyKind` — never XML — new

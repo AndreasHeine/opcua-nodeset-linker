@@ -116,6 +116,23 @@ jobs:
           path: out/benchmark.json
           if-no-files-found: ignore
 
+  container-image:
+    name: Container image builds and runs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the one-shot job image
+        # The image carries the library plus the CLI and nothing else; the build context is set by
+        # .dockerignore, so this also guards against the suite or demo artifacts entering the image.
+        run: docker build -t nodeset-linker .
+      - name: Run the CLI inside the image
+        # --version prints the build that actually ran, and a real diff proves the entrypoint and
+        # the JSON-first contract work without an interactive terminal.
+        run: >
+          docker run --rm nodeset-linker --version &&
+          docker run --rm -v "$PWD:/work" nodeset-linker
+          diff examples/demo3/original.xml examples/demo3/modified.xml --json --stream
+
   quality:
     name: Ruff and mypy
     runs-on: ubuntu-latest

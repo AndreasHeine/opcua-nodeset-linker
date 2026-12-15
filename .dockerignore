@@ -1,0 +1,21 @@
+# The image builds from pyproject.toml + src/ only; the suite, demo artifacts and scratch output
+# are development material and must not enter the build context.
+.git
+.github
+.venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.coverage
+coverage.xml
+dist
+out
+scratch
+misc
+tests
+examples
+Dockerfile
+.dockerignore
+AGENTS.md
+CHANGELOG.md
+constraints.txt

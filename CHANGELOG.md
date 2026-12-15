@@ -30,6 +30,11 @@ text ships in `docs/OPC-11030-v1.03.03.md`.
   released before the next arrives, so peak memory tracks the nodes instead of a DOM tree. The
   hardened parser options and the byte cap are the same ones the document-wide path uses; the cap
   is enforced while reading.
+- **Container image** — `Dockerfile` builds the library plus the CLI with the runtime dependencies
+  only (no dev extras, test data or examples) and runs as a non-root user with `/work` mounted;
+  `ENTRYPOINT ["nodeset-linker"]` makes the image a one-shot job whose arguments are the CLI's own.
+  CI builds the image and runs `--version` plus a streamed `--json` diff inside it. `.dockerignore`
+  keeps the suite and demo artifacts out of the build context.
 
 ### Changed
 

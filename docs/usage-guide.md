@@ -460,6 +460,40 @@ can omit explicit optional declarations. `OPTIONAL_AWARE` keeps the same nodes a
 but classifies dependencies in reports. `CUSTOM` applies configured `retain:` and `exclude:`
 rules. See [the README](../README.md#retention-modes) for their behavior and constraints.
 
+## Running as a one-shot container job
+
+The repository ships a `Dockerfile` that builds the library and the CLI into an image with the
+runtime dependencies only — no dev extras, no test data, no examples. It runs as a non-root user
+against a mounted directory and the entrypoint is `nodeset-linker` itself, so a CI step is one
+command and one exit code:
+
+```powershell
+docker build -t nodeset-linker .
+docker run --rm -v "$PWD:/work" nodeset-linker diff old.xml new.xml --json --fail-on-breaking
+```
+
+The contract is deliberately non-interactive and JSON-first:
+
+- stdout is the artifact when `--json`, `--markdown` or `--html` is requested; stderr carries the
+  failure record (`kind`, `message`, `exit_code`, plus `rule_id`, `severity` and `gate` when they
+  apply) in `--json` mode, so a wrapper reads *which gate fired* without parsing prose.
+- The exit code is the verdict: 0 when nothing blocks, 1 for any failure, or with
+  `--exit-codes-v2` 2 usage, 3 breaking, 4 advisory and 5 release verdict.
+- `--verbose` adds library log records on stderr and never touches the artifact, so a JSON report
+  stays byte-identical with and without it.
+- Nothing writes outside the mounted directory unless a `--output` path or an export destination in
+  a config file points there.
+
+Size the container by the input, not by the process: a document above 64 MiB is refused
+(`nodeset_linker.utils.xml.MAX_XML_BYTES`), checked before parsing and — with `--stream` — while
+reading. A DOM parse holds that document plus the domain objects it converts; `--stream` converts
+and releases node element by node, so peak memory tracks the nodes rather than the XML on top of
+them. 512 MB is comfortable for one large pair; use `--stream` for a pair near the cap:
+
+```powershell
+docker run --rm -m 512m --memory-swap -1 -v "$PWD:/work" nodeset-linker diff old.xml new.xml --stream --json
+```
+
 ## More detail
 
 - [Reduction Example](reduction-example.md) traces the example through merge, graph
