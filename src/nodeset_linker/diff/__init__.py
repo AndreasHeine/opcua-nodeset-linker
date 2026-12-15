@@ -10,6 +10,7 @@ whitespace and ``NamespaceIndex`` never reach the comparison — identity is
 
 from __future__ import annotations
 
+from nodeset_linker.diff.api import DiffReport, compare, diff_bundles
 from nodeset_linker.diff.engine import diff_models, node_label
 from nodeset_linker.diff.impact import (
     INHERITANCE_DEPTH_LIMIT,
@@ -43,6 +44,7 @@ from nodeset_linker.diff.release import (
 )
 from nodeset_linker.diff.render import console_markup, console_text, html_text, markdown_text
 from nodeset_linker.diff.rules import PAPER, RuleContext, RuleVerdict, Severity, verdict
+from nodeset_linker.diff.scoping import node_class_filter, scope_model, validate_namespace_filters
 from nodeset_linker.diff.waivers import (
     Waiver,
     WaiverFileError,
@@ -60,6 +62,7 @@ __all__ = [
     "Baseline",
     "BreakingChange",
     "Change",
+    "DiffReport",
     "GateOutcome",
     "MetadataDelta",
     "NamespaceChange",
@@ -78,9 +81,11 @@ __all__ = [
     "WaiverSet",
     "apply_impact",
     "apply_waivers",
+    "compare",
     "console_markup",
     "console_text",
     "dependents",
+    "diff_bundles",
     "diff_models",
     "gate",
     "html_text",
@@ -89,9 +94,12 @@ __all__ = [
     "load_baseline",
     "load_waivers",
     "markdown_text",
+    "node_class_filter",
     "node_label",
     "release_text",
     "release_verdict",
+    "scope_model",
     "total_impact",
+    "validate_namespace_filters",
     "verdict",
 ]

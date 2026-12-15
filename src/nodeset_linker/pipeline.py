@@ -16,6 +16,7 @@ from nodeset_linker.exporter.split import export_split, split_output_files
 from nodeset_linker.graph.engine import SemanticGraph
 from nodeset_linker.models.identifiers import ExpandedNodeId
 from nodeset_linker.policies.registry import build_policy
+from nodeset_linker.ports import ModelSource, NodeSetSource
 from nodeset_linker.reports.data import (
     DependencyReportData,
     NamespaceReportData,
@@ -24,7 +25,7 @@ from nodeset_linker.reports.data import (
     build_namespace_report,
     compute_statistics,
 )
-from nodeset_linker.repository.model import SemanticModel, load_nodesets
+from nodeset_linker.repository.model import SemanticModel
 from nodeset_linker.resolver.closure import Closure, DependencyResolver
 from nodeset_linker.resolver.roots import RootResolver, RootSelector
 from nodeset_linker.retention.engine import RetentionEngine, repair_navigation
@@ -55,15 +56,24 @@ class LinkResult:
 
 
 class LinkerPipeline:
-    """Runs the whole reduction for one configuration."""
+    """Runs the whole reduction for one configuration.
 
-    def __init__(self, config: LinkerConfig) -> None:
+    The model comes from a :class:`~nodeset_linker.ports.ModelSource`, not from reading
+    ``config.nodesets`` here: an embedder that already holds documents in memory passes an
+    :class:`~nodeset_linker.ports.InMemorySource`, and a split-export bundle passes a
+    :class:`~nodeset_linker.ports.BundleSource`.
+    """
+
+    def __init__(
+        self, config: LinkerConfig, source: ModelSource | None = None
+    ) -> None:
         self._config = config
+        self._source: ModelSource = source or NodeSetSource(config.nodesets, "config")
         self._model: SemanticModel | None = None
 
     def load(self) -> SemanticModel:
         if self._model is None:
-            self._model = load_nodesets(list(self._config.nodesets))
+            self._model = self._source.load()
         return self._model
 
     def run(self, *, export_output: bool = True) -> LinkResult:
