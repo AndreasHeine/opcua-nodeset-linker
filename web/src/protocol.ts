@@ -39,6 +39,14 @@ export interface Artifact {
 }
 
 /** The payload `AppResponse.as_json()` produces. */
+export interface RootCandidate {
+  selector: string;
+  browse_name: string;
+  node_id: string;
+  node_class: string;
+  is_namespace_metadata: boolean;
+}
+
 export interface AppResult {
   operation: Operation;
   status: Status;
@@ -47,6 +55,7 @@ export interface AppResult {
   artifacts: {
     roots?: string[];
     merged?: Artifact;
+    archive?: Artifact;
     manifest?: Artifact;
     files?: Record<string, Artifact>;
     json_sha256?: string;

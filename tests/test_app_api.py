@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -11,6 +12,9 @@ from click.testing import CliRunner
 from nodeset_linker.app import AppRequest, config_json_schema, run_operation
 from nodeset_linker.cli.main import main as cli
 from nodeset_linker.config import LinkerConfig
+from nodeset_linker.utils.errors import ExportError
+from nodeset_linker.validator.semantic import Finding as ValidationFinding
+from nodeset_linker.validator.semantic import ValidationReport
 
 UA_NS = "http://opcfoundation.org/UA/"
 MACHINERY_NS = "http://opcfoundation.org/UA/Machinery/"
@@ -149,6 +153,24 @@ class TestReduceAndValidate:
         external = response.summary.get("external_nodes", 0)
         assert response.summary["retained_nodes"] + response.summary["removed_nodes"] == 71 - external
         assert response.artifacts["roots"]
+
+    def test_analysis_reports_export_subset_blockers_before_export(
+        self, monkeypatch, ua_base: Path, machinery: Path
+    ) -> None:
+        report = ValidationReport(
+            errors=[ValidationFinding(code="REF_TARGET_MISSING", message="reference target omitted")]
+        )
+        monkeypatch.setattr("nodeset_linker.app.api.validate_export_model", lambda *args, **kwargs: report)
+        response = run_operation(
+            AppRequest(
+                operation="reduce",
+                config=config([ua_base, machinery]),
+                nodesets=(ua_base.as_posix(), machinery.as_posix()),
+            )
+        )
+        assert response.status == "FAILED"
+        assert response.findings[0].code == "REF_TARGET_MISSING"
+        assert "adjust_roots" in response.next_actions
 
     def test_validate_keeps_findings_and_drops_artifacts(
         self, ua_base: Path, machinery: Path
@@ -295,6 +317,14 @@ class TestExport:
         assert response.artifacts["manifest"]["path"].endswith("manifest.json")
         assert response.artifacts["files"]
         assert all(entry["sha256"] for entry in response.artifacts["files"].values())
+        archive_path = Path(response.artifacts["archive"]["path"])
+        assert archive_path.name == "bundle.zip"
+        with zipfile.ZipFile(archive_path) as archive:
+            names = set(archive.namelist())
+        assert "manifest.json" in names
+        assert {
+            Path(entry["path"]).name for entry in response.artifacts["files"].values()
+        } <= names
 
     def test_export_without_output_is_refused(self, ua_base: Path, machinery: Path) -> None:
         response = run_operation(
@@ -306,6 +336,34 @@ class TestExport:
         )
         assert response.status == "FAILED"
         assert response.summary["kind"] == "export"
+
+    def test_export_validation_failure_returns_each_blocking_finding(
+        self, monkeypatch, tmp_path: Path, ua_base: Path, machinery: Path
+    ) -> None:
+        report = ValidationReport(
+            errors=[
+                ValidationFinding(code="MISSING_TARGET", message="reference target is absent"),
+                ValidationFinding(code="BAD_PARENT", message="parent type is not valid"),
+            ]
+        )
+
+        def refuse_export(*args: object, **kwargs: object) -> Path:
+            raise ExportError("export blocked: 2 error(s), 0 warning(s)", findings=report)
+
+        monkeypatch.setattr("nodeset_linker.app.api.export", refuse_export)
+        response = run_operation(
+            AppRequest(
+                operation="export",
+                config=config([ua_base, machinery]),
+                nodesets=(ua_base.as_posix(), machinery.as_posix()),
+                output=(tmp_path / "reduced.xml").as_posix(),
+            )
+        )
+
+        assert response.status == "FAILED"
+        assert response.summary["errors"] == 2
+        assert [finding.code for finding in response.findings] == ["MISSING_TARGET", "BAD_PARENT"]
+        assert response.next_actions == ("validate", "adjust_mode")
 
 
 class TestRequestRules:

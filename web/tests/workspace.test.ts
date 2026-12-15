@@ -70,10 +70,19 @@ describe("invalidation", () => {
     }
   });
 
+  it("keeps document loading fresh when only the retention policy changes", () => {
+    let state = workspaceWithResults(["load", "roots", "reduce"]);
+    state = setConfig(state, "mode: RUNTIME\nroots:\n  - browseName=MSSControllerType\n");
+    expect(isFresh(state, "load")).toBe(true);
+    expect(state.stale).toContain("roots");
+    expect(state.stale).toContain("reduce");
+  });
+
   it("also invalidates the comparison when the configuration changes", () => {
-    let state = workspaceWithResults(["roots", "reduce", "diff"]);
+    let state = workspaceWithResults(["load", "roots", "reduce", "diff"]);
     state = setConfig(state, "mode: RUNTIME\nroots:\n  - browseName=MSSControllerType\n");
     expect(state.stale).toContain("diff");
+    expect(isFresh(state, "load")).toBe(true);
     expect(state.exportStatus).toBeNull();
   });
 

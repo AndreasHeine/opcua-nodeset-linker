@@ -100,7 +100,7 @@ def export_split(
             subset_model(model, shipped, external), source=model, external=external
         ).validate()
         if not report.ok:
-            raise ExportError(f"export blocked: {report.summary()}")
+            raise ExportError(f"export blocked: {report.summary()}", findings=report)
     out = Path(directory)
     try:
         if out.is_symlink():

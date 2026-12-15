@@ -12,7 +12,13 @@ import { flushSync } from "svelte";
 import { get, writable, type Readable, type Writable } from "svelte/store";
 
 import { EngineClient, type RunOutcome } from "../client";
-import { readDocument, type AppRequestPayload, type DocumentInput, type Operation } from "../protocol";
+import {
+  readDocument,
+  type AppRequestPayload,
+  type DocumentInput,
+  type Operation,
+  type RootCandidate,
+} from "../protocol";
 import {
   initialWorkspace,
   record,
@@ -23,9 +29,9 @@ import {
   type WorkspaceState,
 } from "./workspace";
 
-/** The policy a fresh session starts with: a Machinery instance root and the UA model externalized. */
+/** The showcase example root; the root picker replaces/adds roots for other models. */
 export const DEFAULT_POLICY =
-  "mode: STRICT\nroots:\n  - browseName=MSSControllerInstance\nexternal:\n  - http://opcfoundation.org/UA/\nvalidate_before_export: true\n";
+  "mode: STRICT\nroots:\n  - nodeId=nsu=http://umati.org/UA/ShowCaseMachineTool/;i=5003\nexternal:\n  - http://opcfoundation.org/UA/\nvalidate_before_export: true\n";
 
 export interface CompareSides {
   old: string;
@@ -39,6 +45,9 @@ export interface SessionState {
   /** Peak worker memory reported by the last run that measured it. */
   memoryBytes: number;
   compareSides: CompareSides;
+  rootCandidates: RootCandidate[];
+  rootSearchError: string | null;
+  rootSearchQuery: string;
 }
 
 const store: Writable<SessionState> = writable({
@@ -46,6 +55,9 @@ const store: Writable<SessionState> = writable({
   running: null,
   memoryBytes: 0,
   compareSides: { old: "", new: "" },
+  rootCandidates: [],
+  rootSearchError: null,
+  rootSearchQuery: "",
 });
 
 export const session: Readable<SessionState> = { subscribe: store.subscribe };
@@ -57,6 +69,45 @@ let pendingOperation: Operation | null = null;
 let pendingDocuments: HeldDocument[] | null = null;
 /** Compare paths chosen for the pending diff, recorded when its reply arrives. */
 let pendingCompare: CompareSides | null = null;
+let pendingRootSearch = false;
+let pendingRootQuery = "";
+
+/** Reads the simple top-level selector list used by LinkerConfig, preserving selector text. */
+function rootSelectorsFromPolicy(policy: string): string[] {
+  const lines = policy.split(/\r\n|\n|\r/);
+  const index = lines.findIndex((line) => /^roots\s*:/.test(line));
+  if (index === -1) return [];
+  const header = lines[index] ?? "";
+  const inline = header.slice(header.indexOf(":") + 1).trim();
+  if (inline.startsWith("[") && inline.endsWith("]")) {
+    return inline
+      .slice(1, -1)
+      .split(",")
+      .map((selector) => selector.trim().replace(/^(["'])(.*)\1$/, "$2"))
+      .filter(Boolean);
+  }
+  const selectors: string[] = [];
+  for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
+    const line = lines[cursor] ?? "";
+    if (line !== "" && !/^[ \t]/.test(line)) break;
+    const match = line.match(/^\s+-\s*(.*?)\s*$/);
+    if (match?.[1]) selectors.push(match[1].replace(/^(["'])(.*)\1$/, "$2"));
+  }
+  return selectors;
+}
+
+/** Replaces only the top-level YAML roots list, preserving every other policy field. */
+function withRootSelectors(policy: string, selectors: string[]): string {
+  const lines = policy.split(/\r\n|\n|\r/);
+  const rootIndex = lines.findIndex((line) => /^roots\s*:/.test(line));
+  const section = ["roots:", ...selectors.map((selector) => `  - ${selector}`)];
+  if (rootIndex === -1) return `${policy.trimEnd()}\n${section.join("\n")}\n`;
+
+  let end = rootIndex + 1;
+  while (end < lines.length && (lines[end] === "" || /^[ \t]/.test(lines[end] ?? ""))) end += 1;
+  lines.splice(rootIndex, end - rootIndex, ...section);
+  return `${lines.join("\n").replace(/\n+$/, "")}\n`;
+}
 
 /** Composes the config the engine validates: the edited policy plus the documents in the request. */
 function configText(state: SessionState, documents: HeldDocument[]): string {
@@ -114,6 +165,29 @@ function failure(state: SessionState, operation: Operation, kind: string, messag
  */
 function applyOutcome(operation: Operation, outcome: RunOutcome): void {
   const current = get(store);
+  if (pendingRootSearch) {
+    const matches = outcome.result?.summary.matches;
+    const rootCandidates = Array.isArray(matches) ? (matches as RootCandidate[]) : [];
+    const failureMessage =
+      outcome.state !== "completed"
+        ? outcome.error ?? ""
+        : outcome.result?.status === "FAILED"
+          ? outcome.result.findings[0]?.message ?? ""
+          : null;
+    const newerQuery = current.rootSearchQuery !== pendingRootQuery ? current.rootSearchQuery : null;
+    pendingRootSearch = false;
+    pendingRootQuery = "";
+    pendingOperation = null;
+    store.set({
+      ...current,
+      running: null,
+      rootCandidates: failureMessage === null ? rootCandidates : [],
+      rootSearchError: failureMessage,
+    });
+    flushSync();
+    if (newerQuery !== null) searchRootCandidates(newerQuery);
+    return;
+  }
   let next: SessionState;
   if (outcome.state !== "completed" || outcome.result === undefined) {
     next = failure(
@@ -190,7 +264,72 @@ export function run(
 ): void {
   pendingDocuments = null;
   pendingCompare = null;
+  pendingRootSearch = false;
+  pendingRootQuery = "";
   startRun(operation, extra, waiveRules);
+}
+
+/**
+ * Searches BrowseNames through the Python root resolver, using its glob matcher and preview output.
+ * Search requests are preview-only: they do not overwrite the actual configured roots result.
+ */
+export function searchRootCandidates(query: string): void {
+  const trimmed = query.trim();
+  const state = get(store);
+  store.set({ ...state, rootSearchQuery: trimmed, rootCandidates: [], rootSearchError: null });
+  flushSync();
+  if (trimmed.length < 2) return;
+  if (state.workspace.documents.length === 0 || state.running !== null || client === null) return;
+
+  const held = state.workspace.documents;
+  const selector = /^(?:nsu=|ns=|i=|s=|g=|b=)/i.test(trimmed)
+    ? trimmed
+    : `browseName=*${trimmed}*`;
+  const searchPolicy = withRootSelectors(state.workspace.configText, [selector]);
+  const searchState: SessionState = {
+    ...state,
+    workspace: { ...state.workspace, configText: searchPolicy },
+  };
+  pendingDocuments = null;
+  pendingCompare = null;
+  pendingRootSearch = true;
+  pendingRootQuery = trimmed;
+  startRun(
+    "roots",
+    { config_text: configText(searchState, held), preview_roots: true },
+    []
+  );
+}
+
+/** Selects exactly one engine-returned node, replacing the policy's root list with its stable id. */
+export function selectRoot(nodeId: string): void {
+  const state = get(store);
+  const policy = withRootSelectors(state.workspace.configText, [`nodeId=${nodeId}`]);
+  pendingRootSearch = false;
+  pendingRootQuery = "";
+  store.set({
+    ...state,
+    workspace: setConfig(state.workspace, policy),
+    rootCandidates: [],
+    rootSearchError: null,
+    rootSearchQuery: "",
+  });
+}
+
+/** Adds a selected node to the current resolved roots, preserving the existing root set. */
+export function addRoot(nodeId: string): void {
+  const state = get(store);
+  const resolved = state.workspace.results.roots?.summary.roots;
+  const resolvedRoots = Array.isArray(resolved)
+    ? resolved.filter((value): value is string => typeof value === "string")
+    : null;
+  const existing =
+    resolvedRoots !== null && !state.workspace.stale.includes("roots")
+      ? resolvedRoots.map((root) => `nodeId=${root}`)
+      : rootSelectorsFromPolicy(state.workspace.configText);
+  const selectors = [...new Set([...existing, `nodeId=${nodeId}`])];
+  const policy = withRootSelectors(state.workspace.configText, selectors);
+  store.set({ ...state, workspace: setConfig(state.workspace, policy), rootSearchError: null });
 }
 
 /**
@@ -240,5 +379,8 @@ export function reset(): void {
     running: null,
     memoryBytes: 0,
     compareSides: { old: "", new: "" },
+    rootCandidates: [],
+    rootSearchError: null,
+    rootSearchQuery: "",
   });
 }
