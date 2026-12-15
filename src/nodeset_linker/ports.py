@@ -43,27 +43,49 @@ class ModelSource(Protocol):
 class NodeSetSource:
     """NodeSet files merged into one model."""
 
-    def __init__(self, paths: Sequence[Path | str], label: str = "nodesets") -> None:
+    def __init__(
+        self,
+        paths: Sequence[Path | str],
+        label: str = "nodesets",
+        *,
+        stream: bool = False,
+        cap: int | None = None,
+    ) -> None:
         self.paths = [Path(path) for path in paths]
         self.label = label
+        self.stream = stream
+        self.cap = cap
 
     def load(self, *, tolerate_duplicates: bool = False) -> SemanticModel:
-        return load_nodesets(self.paths, tolerate_duplicates=tolerate_duplicates)
+        return load_nodesets(
+            self.paths, tolerate_duplicates=tolerate_duplicates, stream=self.stream, cap=self.cap
+        )
 
 
 class BundleSource:
     """A split-export bundle, whose namespace files merge into one model."""
 
-    def __init__(self, path: Path | str, label: str = "bundle") -> None:
+    def __init__(
+        self,
+        path: Path | str,
+        label: str = "bundle",
+        *,
+        stream: bool = False,
+        cap: int | None = None,
+    ) -> None:
         self.path = Path(path)
         self.label = label
+        self.stream = stream
+        self.cap = cap
 
     def files(self) -> list[Path]:
         """The documents the bundle represents, resolved and checked to stay inside it."""
         return bundle_files(self.path, self.label)
 
     def load(self, *, tolerate_duplicates: bool = False) -> SemanticModel:
-        return load_nodesets(self.files(), tolerate_duplicates=tolerate_duplicates)
+        return load_nodesets(
+            self.files(), tolerate_duplicates=tolerate_duplicates, stream=self.stream, cap=self.cap
+        )
 
 
 class InMemorySource:
@@ -78,13 +100,16 @@ class InMemorySource:
         return self.model
 
 
-def model_source(path: Path | str, label: str = "input") -> ModelSource:
+def model_source(
+    path: Path | str, label: str = "input", *, stream: bool = False
+) -> ModelSource:
     """The source a path describes: a bundle if it has a manifest, otherwise files.
 
     One entry point for both input shapes, which is what the CLI and library callers need:
-    a diff side may be a single NodeSet or a namespace-split export.
+    a diff side may be a single NodeSet or a namespace-split export.  ``stream=True`` reads the
+    documents incrementally, so a large input costs its nodes rather than a DOM tree.
     """
     source = Path(path)
     if source.is_dir() or source.name == "manifest.json":
-        return BundleSource(source, label)
-    return NodeSetSource([source], label)
+        return BundleSource(source, label, stream=stream)
+    return NodeSetSource([source], label, stream=stream)

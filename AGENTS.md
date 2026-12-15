@@ -46,10 +46,12 @@ diffs two semantic models. `src/nodeset_linker/` is the only package; hatchling 
   document-local `NamespaceIndex`/`ServerUris` to URIs, so reordered/re-indexed documents diff as
   identical. `diff/engine.py` compares `SemanticModel` objects only.
 - **XML enters only through `utils/xml.py`.** Every reader (parser, CLI schema check, official-nodeset
-  script, exporter fragments) uses `parse_xml`/`parse_fragment` on `SECURE_PARSER` (no entity/DTD
-  resolution, no network, 64 MiB cap checked before parsing). Do not add raw lxml
-  `parse`/`fromstring` call sites in `src/` or `scripts/` — the hardening must stay unbypassable. Tests
-  may parse trusted fixtures with the default parser.
+  script, exporter fragments) uses `parse_xml`/`parse_fragment`/`iter_root_children` on the shared
+  `SECURE_PARSER_OPTIONS` (no entity/DTD resolution, no network, 64 MiB cap — checked before parsing,
+  and while *reading* on the streaming path). Do not add raw lxml
+  `parse`/`fromstring`/`iterparse` call sites in `src/` or `scripts/` — the hardening must stay
+  unbypassable (`tests/test_streaming_parse.py` scans for them). Tests may parse trusted fixtures with
+  the default parser.
 - **Export refuses instead of pruning.** `NodeSetExporter.build_document()` records `dropped` identifiers
   and class-illegal `omitted` attributes (`Value` on a non-variable, `InverseName` on a non-reference
   type); `export()` refuses the write when `dropped` is non-empty, so `validate=False` must never become

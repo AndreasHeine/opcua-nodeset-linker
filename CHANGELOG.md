@@ -24,6 +24,12 @@ text ships in `docs/OPC-11030-v1.03.03.md`.
 - **`nodeset_linker.utils.logging`** — the package logger with a `NullHandler` (silent by default),
   `configure()` / `reset_logging()`, and `FailureRecord` for consumers that call the library
   in-process.
+- **Incremental parsing** — `--stream` on `diff`, `validate` and `stats` (and `stream=True` on
+  `parse_nodeset`, `load_nodesets`, `NodeSetSource` and `BundleSource`) reads a document node by
+  node through `nodeset_linker.utils.xml.iter_root_children`: each node element is converted and
+  released before the next arrives, so peak memory tracks the nodes instead of a DOM tree. The
+  hardened parser options and the byte cap are the same ones the document-wide path uses; the cap
+  is enforced while reading.
 
 ### Changed
 

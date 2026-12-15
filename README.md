@@ -651,7 +651,9 @@ Changes to how the tool reports, compared with earlier releases — per-release 
 - A `HasSubtype` declared by the base itself (`IsForward="true"`) counts as a base, so hierarchy and
   cycle checks see edges the previous first-base-only walk missed.
 - Every XML read goes through one hardened parser: entity and DTD declarations are never resolved,
-  documents are capped at 64 MiB, and parsing does not reach the network.
+  documents are capped at 64 MiB, and parsing does not reach the network. `--stream` reads a
+  document incrementally through the same parser and cap, so a large NodeSet costs only the nodes
+  it declares instead of a DOM tree on top of them.
 - `nodeset_linker.__version__` now matches the project version, pinned by a test.
 
 ## Architecture

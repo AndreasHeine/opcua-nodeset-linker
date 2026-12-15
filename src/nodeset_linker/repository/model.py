@@ -184,7 +184,11 @@ class SemanticModel:
 
 
 def load_nodesets(
-    paths: Sequence[Path | str], *, tolerate_duplicates: bool = False
+    paths: Sequence[Path | str],
+    *,
+    tolerate_duplicates: bool = False,
+    stream: bool = False,
+    cap: int | None = None,
 ) -> SemanticModel:
     """Load and merge NodeSet files into one semantic model.
 
@@ -193,10 +197,13 @@ def load_nodesets(
     declaration and lands in :attr:`SemanticModel.conflicts`, which the diff reports as an
     advisory finding.  A reduction does *not* use it — exporting from a model that silently
     dropped a declaration would publish a model nobody declared.
+
+    ``stream=True`` reads each file incrementally, so a large NodeSet costs the nodes it declares
+    rather than a DOM tree on top of them.  ``cap`` is the byte limit enforced while reading.
     """
     model = SemanticModel()
     for path in paths:
-        nodes, info = parse_nodeset(path)
+        nodes, info = parse_nodeset(path, stream=stream, cap=cap)
         for namespace in info.namespaces:
             known = model.namespaces.get(namespace.uri)
             if known is None:

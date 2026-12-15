@@ -59,7 +59,12 @@ from nodeset_linker.models.node import (
 from nodeset_linker.models.node_class import ModellingRule, NodeClass, NodeRole
 from nodeset_linker.models.standard import STANDARD_DATA_TYPE_IDS as CANONICAL_DATA_TYPE_IDS
 from nodeset_linker.utils.errors import ParseError
-from nodeset_linker.utils.xml import parse_xml
+from nodeset_linker.utils.xml import (
+    copy_element,
+    iter_root_children,
+    new_element,
+    parse_xml,
+)
 
 UA_NAMESPACE = "http://opcfoundation.org/UA/"
 
@@ -261,6 +266,12 @@ class NamespaceResolver:
         )
 
 
+#: The header tables a streamed parse must read before any node: the namespace and server
+#: tables, the alias table, the model table and the legacy ``NamespaceMetadata`` header
+#: element.  Everything else is a node element.
+_HEADER_TAGS = ("NamespaceUris", "ServerUris", "Aliases", "Models", "NamespaceMetadata")
+
+
 class NodeSetParser:
     """Parse one UANodeSet XML document into immutable domain objects."""
 
@@ -295,6 +306,41 @@ class NodeSetParser:
             for el in root
             if _local(el.tag) in NODE_CLASS_BY_XML_TAG
         ]
+        return self
+
+    @classmethod
+    def parse_stream(cls, path: Path | str, *, cap: int | None = None) -> Self:
+        return cls().parse_path_stream(Path(path), cap=cap)
+
+    def parse_path_stream(self, path: Path, *, cap: int | None = None) -> Self:
+        """Parse ``path`` incrementally: header tables first, then one node at a time.
+
+        The document is streamed through :func:`nodeset_linker.utils.xml.iter_root_children`, so
+        no DOM tree is ever built: each node element is converted to domain objects and released
+        before the next one arrives.  The header tables are read in a first pass because a
+        ``NamespaceIndex`` has to be resolved to a URI while the nodes are converted; they are
+        tiny, and copying them out of the stream keeps the second pass independent of document
+        order.  The same hardened parser options and the same byte cap apply — streaming is a
+        memory strategy, not a relaxation.
+        """
+        header = new_element("UANodeSet")
+        for element in iter_root_children(
+            path, tags=_HEADER_TAGS, root_tag="UANodeSet", cap=cap
+        ):
+            header.append(copy_element(element))
+
+        self.source_path = str(path)
+        self.namespaces = self._parse_namespaces(header)
+        self.server_uris = self._parse_server_uris(header)
+        self._resolver = NamespaceResolver(self.namespaces, self.server_uris)
+        resolver = self._resolver
+        self.aliases = self._parse_aliases(header, resolver)
+        self.models = self._parse_models(header)
+        self._attach_model_version_info()
+        for element in iter_root_children(
+            path, tags=tuple(NODE_CLASS_BY_XML_TAG), root_tag="UANodeSet", cap=cap, release=True
+        ):
+            self.nodes.append(self._parse_node(element, resolver))
         return self
 
     def document_info(self) -> DocumentInfo:
@@ -1031,7 +1077,18 @@ def _name_of_standard_reference(number: int) -> str:
     return ""
 
 
-def parse_nodeset(path: Path | str) -> tuple[list[UANode], DocumentInfo]:
-    """Parse a NodeSet file and return its nodes plus document metadata."""
-    parser = NodeSetParser.parse_file(path)
+def parse_nodeset(
+    path: Path | str, *, stream: bool = False, cap: int | None = None
+) -> tuple[list[UANode], DocumentInfo]:
+    """Parse a NodeSet file and return its nodes plus document metadata.
+
+    ``stream=True`` reads the document incrementally (see :meth:`NodeSetParser.parse_path_stream`):
+    the same nodes, the same hardened parser, the same cap — only without holding the DOM tree.
+    ``cap`` raises or lowers that limit; it is enforced while reading, never after.
+    """
+    parser = (
+        NodeSetParser.parse_stream(path, cap=cap)
+        if stream
+        else NodeSetParser.parse_file(path)
+    )
     return parser.nodes, parser.document_info()

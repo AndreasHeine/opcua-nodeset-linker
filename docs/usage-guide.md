@@ -241,6 +241,23 @@ Inspect the exported node and namespace counts with:
 nodeset-linker stats out/reduced.xml
 ```
 
+### Reading a large NodeSet
+
+`diff`, `validate` and `stats` accept `--stream`, which reads each document node by node instead of
+building a DOM tree first, so peak memory tracks the nodes the document declares rather than the
+bytes of XML on top of them:
+
+```powershell
+nodeset-linker diff old.xml new.xml --stream
+```
+
+Streaming is a memory strategy, not a relaxation: the same hardened parser options apply (entity
+and DTD declarations stay unresolved, no network access), and the 64 MiB cap is enforced *while
+reading*, so the refusal is the same one the document-wide path gives. In the library the choice is
+`parse_nodeset(path, stream=True)`, `load_nodesets(paths, stream=True)` or the `stream=True`
+argument of `NodeSetSource` / `BundleSource`; `cap` raises or lowers the byte limit and is enforced
+the same way. A document above the default cap parses only when a caller passes a larger `cap`.
+
 ## 6. Compare two model versions
 
 `diff` answers "what changed in this information model" on the semantic model, not on the XML.

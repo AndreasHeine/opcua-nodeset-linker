@@ -300,10 +300,16 @@ def explain(config: Path, node: str) -> None:
 
 @main.command()
 @click.argument("output", type=Path)
-def stats(output: Path) -> None:
+@click.option(
+    "--stream",
+    is_flag=True,
+    help="Read each document incrementally instead of building a DOM tree. The hardened parser "
+    "and the byte cap are unchanged.",
+)
+def stats(output: Path, stream: bool) -> None:
     """Show node statistics of a produced NodeSet or split-export bundle."""
     try:
-        model = load_nodesets(bundle_files(output, "input"))
+        model = load_nodesets(bundle_files(output, "input"), stream=stream)
     except LinkerError as exc:
         _fail(str(exc))
     section(
@@ -345,12 +351,19 @@ def stats(output: Path) -> None:
     is_flag=True,
     help="Treat semantic validation warnings as failures (exit code 1).",
 )
+@click.option(
+    "--stream",
+    is_flag=True,
+    help="Read each document incrementally instead of building a DOM tree. The hardened parser "
+    "and the byte cap are unchanged.",
+)
 def validate(
     output: Path,
     schema: Path | None,
     best_practices: bool,
     fail_on_best_practices: bool,
     strict: bool,
+    stream: bool,
 ) -> None:
     """Validate a NodeSet file or split bundle: semantics, and XSD when ``--schema`` is given.
 
@@ -371,7 +384,7 @@ def validate(
     lint_report: LintReport | None = None
     try:
         files = bundle_files(output, "input")
-        model = load_nodesets(files)
+        model = load_nodesets(files, stream=stream)
     except LinkerError as exc:
         _fail(str(exc))
     if schema is not None:
@@ -533,6 +546,12 @@ def validate(
     help="Use stable exit codes: 0 success, 2 input/usage, 3 breaking, "
     "4 advisory, 5 release verdict.",
 )
+@click.option(
+    "--stream",
+    is_flag=True,
+    help="Read each input incrementally instead of building a DOM tree, so a large NodeSet "
+    "costs only the nodes it declares. The hardened parser and the byte cap are unchanged.",
+)
 def diff(
     old: Path,
     new: Path,
@@ -560,6 +579,7 @@ def diff(
     node_classes: tuple[str, ...],
     output: Path | None,
     exit_codes_v2: bool,
+    stream: bool,
 ) -> None:
     """Compare two semantic OPC UA models.
 
@@ -614,8 +634,8 @@ def diff(
                 json_mode=as_json,
             )
     try:
-        old_source = model_source(old, old.as_posix())
-        new_source = model_source(new, new.as_posix())
+        old_source = model_source(old, old.as_posix(), stream=stream)
+        new_source = model_source(new, new.as_posix(), stream=stream)
     except LinkerError as exc:
         _fail(str(exc), kind="usage", json_mode=as_json)
     old_model = _load_model(old_source, "old", json_mode=as_json)
@@ -665,7 +685,7 @@ def diff(
             if not path.exists():
                 _fail(f"no nodeset file at {path}", kind="usage", json_mode=as_json)
         try:
-            sources = [model_source(path, "context") for path in context_paths]
+            sources = [model_source(path, "context", stream=stream) for path in context_paths]
         except LinkerError as exc:
             _fail(str(exc), kind="usage", json_mode=as_json)
         context = [
