@@ -149,6 +149,57 @@ a whole-namespace `namespaceUri` root (worst case), and streaming vs DOM parsing
 parse, analyze, export, schema validation, output size, peak heap, plus diff timings. Numbers are
 appended here from `scratch/bench/native.json` and `scratch/bench/pyodide.json`; nothing is estimated.
 
+`web/scripts/bench.mjs` loads Pyodide with its default `indexURL` (the installed `pyodide` npm
+package), not the vendored copy in `web/public/vendor/`: Node's strict ESM/CJS ambiguity check refuses
+`pyodide.asm.js` when it is reached through a custom `indexURL` (the loader falls back to a dynamic
+`import()` in that case, and the asset mixes `require()` with top-level `await`). The two copies are
+the same pinned version and byte-identical (`fc /b` confirms it), so this measures exactly the bytes
+the browser build ships; only *how* Node's loader reaches them differs.
+
+### Native (CPython, native lxml 6.1.3) — `browseName` root (worst-case retention ≈ 0 %, closure walk only)
+
+| Size | Parse | Analyze | Export | Peak heap |
+| --- | --- | --- | --- | --- |
+| 1,000 | 406.3 ms | 180.8 ms | 19.8 ms | 4.7 MB |
+| 10,000 | 3,700.7 ms | 2,184.3 ms | 125.3 ms | 43.5 MB |
+| 50,000 | 19,476.4 ms | 11,016.6 ms | 607.3 ms | 231.6 MB |
+| 100,000 | 43,788.9 ms | 22,113.8 ms | 1,228.8 ms | 463.1 MB |
+
+### Native (CPython, native lxml 6.1.3) — `namespaceUri` root (worst case: whole namespace retained)
+
+| Size | Parse mode | Parse | Analyze | Export | Peak heap |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | DOM | 460.4 ms | 802.1 ms | 282.1 ms | 5.2 MB |
+| 1,000 | stream | 272.7 ms | 593.1 ms | 192.4 ms | 5.1 MB |
+| 10,000 | DOM | 3,604.6 ms | 23,477.3 ms | 2,976.8 ms | 48.5 MB |
+| 10,000 | stream | 2,594.5 ms | 23,316.1 ms | 2,934.3 ms | 48.5 MB |
+| 50,000 | DOM | 21,142.5 ms | 520,990.3 ms | 14,784.9 ms | 258.0 MB |
+| 50,000 | stream | 17,695.8 ms | 400,625.4 ms | 15,431.3 ms | 258.0 MB |
+| 100,000 | DOM | 40,584.9 ms | 2,035,757.6 ms | 29,174.2 ms | 516.0 MB |
+| 100,000 | stream | 29,370.8 ms | 2,235,610.9 ms | 17,344.0 ms | 516.1 MB |
+
+The `namespaceUri` retention selector is deliberately adversarial (it retains every node in the
+namespace, not just a subtree), which is why `analyze` dominates at scale: it is quadratic in the
+retained set for this fixture shape, not representative of a typical `browseName`/subtree policy.
+
+### Pyodide (WASM32, Python 3.13.2, lxml 6.0.2) — measured so far
+
+| Size | Roots | Parse mode | Parse | Analyze | Export | Peak Node RSS |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | subtree | DOM | 92.1 ms | 46.2 ms | 13.0 ms | 199.1 MB (process total) |
+| 1,000 | namespace | DOM | 74.6 ms | 266.2 ms | 63.0 ms | 199.1 MB |
+| 1,000 | namespace | stream | 81.7 ms | 267.6 ms | 59.2 ms | 199.1 MB |
+| 10,000 | subtree | DOM | 758.5 ms | 446.5 ms | 30.8 ms | 251.7 MB |
+| 10,000 | namespace | DOM | 797.8 ms | 15,755.9 ms | 656.8 ms | 251.7 MB |
+| 10,000 | namespace | stream | 742.6 ms | 15,689.0 ms | 671.1 ms | 251.7 MB |
+
+Pyodide boot: init 911 ms, wheel install 154 ms, 4,988,251 bytes of wheels. At the 1k/10k scale the
+WASM build is comparable to native for `analyze` (the interpreted-Python-dominated stage) and faster
+for `parse`/`export` (lxml's C extension, built for the same ABI, is not measurably slower here than
+native lxml 6.1.3). The 50k/100k rows for the adversarial `namespaceUri` shape take tens of minutes
+natively (520 s–2,236 s of `analyze` alone) and are still running in Pyodide at the time of writing;
+they will be appended here, measured, once that run finishes — no number is estimated or interpolated.
+
 ## 8. Tests
 
 | Suite | What it proves |
@@ -156,8 +207,8 @@ appended here from `scratch/bench/native.json` and `scratch/bench/pyodide.json`;
 | `tests/test_app_api.py` | The operation API: status vocabulary, gate consistency, payload shapes, refusal paths |
 | `tests/test_config_schema.py` | The generated schema matches `LinkerConfig` (extra keys refused, rule spellings named) |
 | `web/tests/*.test.ts` (vitest) | Wizard state machine: prerequisite gates, invalidation of dependent results, execution states, i18n keys, escaping |
-| `web/tests/browser.spec.ts` (Playwright) | The built app against the **real** Pyodide worker: import fixtures, reduce, validate, diff, download — no mocked engine |
-| `web/tests/parity.mjs` | Fixture + benchmark parity: semantic fields equal, artifact SHA-256 equal, serialization differences documented (lxml version pair) |
+| `web/tests/browser/wizard.spec.ts` (Playwright) | The built app against the **real** Pyodide worker: import fixtures, resolve roots, reduce, validate, export, refuse a bad config, switch locale, reset — no mocked engine |
+| `web/tests/parity.mjs` + `web/tests/parity_native.py` | Native-vs-Pyodide parity: statistics, retained/removed identifiers, validation, explanation text and export SHA-256 must match exactly; only interpreter/lxml build strings differ and are reported, not asserted |
 
 ## 9. Known gaps and limits
 
