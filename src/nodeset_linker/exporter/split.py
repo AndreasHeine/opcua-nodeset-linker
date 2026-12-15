@@ -9,10 +9,10 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from nodeset_linker.exporter.nodeset import NodeSetExporter, _subset_model
+from nodeset_linker.exporter.nodeset import NodeSetExporter
 from nodeset_linker.models.identifiers import ExpandedNodeId
 from nodeset_linker.models.namespace import alias_from_uri
-from nodeset_linker.repository.model import SemanticModel
+from nodeset_linker.repository.model import SemanticModel, subset_model
 from nodeset_linker.utils.errors import ExportError
 from nodeset_linker.validator.semantic import SemanticValidator
 
@@ -97,7 +97,7 @@ def export_split(
     files = split_output_files(model, shipped)
     if validate:
         report = SemanticValidator(
-            _subset_model(model, shipped), source=model, external=external
+            subset_model(model, shipped, external), source=model, external=external
         ).validate()
         if not report.ok:
             raise ExportError(f"export blocked: {report.summary()}")

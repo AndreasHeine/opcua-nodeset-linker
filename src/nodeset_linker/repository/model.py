@@ -208,6 +208,29 @@ def load_nodesets(
     return model
 
 
+def subset_model(
+    model: SemanticModel, keep: set[ExpandedNodeId], external: frozenset[str] = frozenset()
+) -> SemanticModel:
+    """The model containing only the nodes that are shipped — what validation checks.
+
+    One helper for every layer that needs a reduced model: the pipeline validates it before
+    exporting, the exporter serialises it, and a split export validates each namespace file.
+    Nodes of an ``external`` model are never part of the subset, because the output states that
+    dependency in its header instead of declaring it (§11.2).
+    """
+    subset = SemanticModel(
+        namespaces=dict(model.namespaces),
+        documents=list(model.documents),
+        models=dict(model.models),
+    )
+    subset.nodes = {
+        node_id: node
+        for node_id, node in model.nodes.items()
+        if node_id in keep and node_id.namespace not in external
+    }
+    return subset
+
+
 def build_model(
     nodes: list[UANode], namespaces: dict[str, Namespace] | None = None
 ) -> SemanticModel:

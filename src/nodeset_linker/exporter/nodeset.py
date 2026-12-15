@@ -57,7 +57,7 @@ from nodeset_linker.models.node import (
     referenced_identifiers,
 )
 from nodeset_linker.models.node_class import ModellingRule, NodeClass
-from nodeset_linker.repository.model import SemanticModel
+from nodeset_linker.repository.model import SemanticModel, subset_model
 from nodeset_linker.retention.engine import repair_navigation
 from nodeset_linker.utils.errors import ExportError
 from nodeset_linker.utils.schema import validate_nodeset_document
@@ -481,10 +481,32 @@ class NodeSetExporter:
         aliases: dict[int, str],
         assigner: NamespaceIndexAssigner,
     ) -> Element:
+        """One node's element, emitted class by class.
+
+        Identity first, then the attributes only that node class carries, then the children.
+        Attributes illegal for the class are recorded as omitted instead of written, so a
+        source-document mistake shows up in the report rather than in a schema-invalid file.
+        """
         index, local, server = ids[node.node_id]
         element = Element(
             XML_TAG_FOR_CLASS[node.node_class.value], NodeId=_id_xml(index, local, server)
         )
+        self._write_identity(element, node, assigner)
+        self._write_class_attributes(element, node, ids, assigner)
+        self._write_passthrough_attributes(element, node)
+        self._write_text_children(element, node)
+        self._write_references(element, node, ids, aliases, assigner)
+        self._write_element_lists(element, node)
+        self._write_value(element, node, ids, assigner)
+        self._write_translations(element, node)
+        self._write_inverse_name(element, node)
+        self._write_definition(element, node, ids, assigner)
+        return element
+
+    def _write_identity(
+        self, element: Element, node: UANode, assigner: NamespaceIndexAssigner
+    ) -> None:
+        """``NodeId`` is set by the caller; the browse name and the class markers follow."""
         # A BrowseName is qualified with the namespace *the name belongs to*, re-indexed into
         # this document; a name in the OPC UA namespace is index 0 and is written bare, as
         # official documents do.  The node's own NodeId index is never used for a browse name.
@@ -501,6 +523,14 @@ class NodeSetExporter:
         if node.node_class in TYPE_CLASSES and node.is_abstract:
             element.set("IsAbstract", "true")
 
+    def _write_class_attributes(
+        self,
+        element: Element,
+        node: UANode,
+        ids: dict[ExpandedNodeId, tuple[int, str, int | None]],
+        assigner: NamespaceIndexAssigner,
+    ) -> None:
+        """The attributes only this node class is allowed to carry (OPC 10000-6)."""
         data_type = getattr(node, "data_type", None)
         if data_type is not None and node.node_class in {
             NodeClass.VARIABLE,
@@ -517,7 +547,6 @@ class NodeSetExporter:
         array_dimensions = getattr(node, "array_dimensions", ())
         if array_dimensions:
             element.set("ArrayDimensions", ",".join(array_dimensions))
-
         if node.node_class in INSTANCE_CLASSES and node.parent_node_id is not None:
             parent = self._id_of(node.parent_node_id, ids, assigner)
             if parent is None:
@@ -531,11 +560,15 @@ class NodeSetExporter:
             else:
                 element.set("MethodDeclarationId", declaration)
 
+    def _write_passthrough_attributes(self, element: Element, node: UANode) -> None:
+        """Attributes the class keeps verbatim, filtered by the per-class allow list."""
         allowed = PASSTHROUGH_ATTRIBUTES[node.node_class.value]
         for name, value in node.attributes.items():
             if name in allowed and value:
                 element.set(name, value)
 
+    def _write_text_children(self, element: Element, node: UANode) -> None:
+        """DisplayName, Description, Category and Documentation."""
         self._append_localized(element, "DisplayName", node.display_names, node.display_name)
         self._append_localized(element, "Description", node.descriptions, node.description)
         for category in node.categories:
@@ -543,14 +576,24 @@ class NodeSetExporter:
         if node.documentation:
             SubElement(element, "Documentation").text = node.documentation
 
+    def _write_references(
+        self,
+        element: Element,
+        node: UANode,
+        ids: dict[ExpandedNodeId, tuple[int, str, int | None]],
+        aliases: dict[int, str],
+        assigner: NamespaceIndexAssigner,
+    ) -> None:
         references = self._serialise_references(node, ids, aliases, assigner)
-        if references:
-            references_el = SubElement(element, "References")
-            for child in references:
-                references_el.append(child)
+        if not references:
+            return
+        references_el = SubElement(element, "References")
+        for child in references:
+            references_el.append(child)
 
-        # RolePermissions and Extensions are single elements holding a list, not one element
-        # per entry — the schema declares each of them with minOccurs 0 only.
+    def _write_element_lists(self, element: Element, node: UANode) -> None:
+        """RolePermissions and Extensions are single elements holding a list, not one element
+        per entry — the schema declares each of them with minOccurs 0 only."""
         if node.role_permissions_xml:
             permissions_el = SubElement(element, "RolePermissions")
             for serialized in node.role_permissions_xml:
@@ -560,84 +603,112 @@ class NodeSetExporter:
             for serialized in node.extensions_xml:
                 extensions_el.append(parse_fragment(serialized))
 
-        # ``Value`` is only legal on variables (OPC 10000-6); a stray value on another
-        # node class is a source-document mistake — record it, never write it verbatim.
-        if node.value_xml is not None and node.node_class in {
-            NodeClass.VARIABLE,
-            NodeClass.VARIABLE_TYPE,
-        }:
-            value = parse_fragment(node.value_xml)
-            dependencies = dict(node.value_dependencies)
-            identifiers = dict(node.value_identifiers)
-            identifiers.update(dependencies)
-            for value_field in value.iter():
-                field_name = value_field.tag.rsplit("}", 1)[-1]
-                if field_name not in {"TypeId", "DataType", "NodeId", "ExpandedNodeId"}:
-                    continue
-                identifier = next(
-                    (
-                        child
-                        for child in value_field
-                        if child.tag.rsplit("}", 1)[-1] == "Identifier"
-                    ),
-                    None,
-                )
-                if identifier is None:
-                    continue
-                raw_identifier = (identifier.text or "").strip()
-                resolved = identifiers.get(raw_identifier)
-                if resolved is None:
-                    if field_name in {"TypeId", "DataType"}:
-                        raise ExportError(
-                            f"value dependency {raw_identifier!r} has no resolved source identifier"
-                        )
-                    if not raw_identifier.startswith(("i=", "s=", "g=", "b=")):
-                        raise ExportError(
-                            f"value identifier {raw_identifier!r} cannot be re-indexed without "
-                            "its source namespace/server table"
-                        )
-                    continue
-                if field_name in {"TypeId", "DataType"}:
-                    target = self._id_of(resolved, ids, assigner)
-                    if target is None:
-                        raise ExportError(f"value dependency {resolved} was removed")
-                else:
-                    target = self._value_id_xml(resolved, assigner)
-                identifier.text = target
-            qualified_names = dict(node.value_qualified_names)
-            for qualified_name in value.iter():
-                if qualified_name.tag.rsplit("}", 1)[-1] != "QualifiedName":
-                    continue
-                namespace_index = next(
-                    (
-                        child
-                        for child in qualified_name
-                        if child.tag.rsplit("}", 1)[-1] == "NamespaceIndex"
-                    ),
-                    None,
-                )
-                if namespace_index is None:
-                    continue
-                source_index = (namespace_index.text or "").strip()
-                namespace_uri = qualified_names.get(source_index)
-                if namespace_uri is not None:
-                    namespace_index.text = str(assigner.index_of(namespace_uri))
-                elif source_index != "0":
-                    raise ExportError(
-                        f"QualifiedName namespace index {source_index!r} cannot be re-indexed "
-                        "without its source namespace table"
-                    )
-            element.append(value)
-        elif node.value_xml is not None:
+    def _write_value(
+        self,
+        element: Element,
+        node: UANode,
+        ids: dict[ExpandedNodeId, tuple[int, str, int | None]],
+        assigner: NamespaceIndexAssigner,
+    ) -> None:
+        """``Value`` is only legal on variables (OPC 10000-6); a stray value on another node
+        class is a source-document mistake — record it, never write it verbatim."""
+        if node.value_xml is None:
+            return
+        if node.node_class not in {NodeClass.VARIABLE, NodeClass.VARIABLE_TYPE}:
             self._record_omitted(node, "value")
-        if node.translations_xml:
-            if node.node_class is NodeClass.VARIABLE:
-                for serialized in node.translations_xml:
-                    element.append(self._nodeset_fragment(serialized))
+            return
+        value = parse_fragment(node.value_xml)
+        self._reindex_value_identifiers(value, node, ids, assigner)
+        self._reindex_qualified_names(value, node, assigner)
+        element.append(value)
+
+    def _reindex_value_identifiers(
+        self,
+        value: Element,
+        node: UANode,
+        ids: dict[ExpandedNodeId, tuple[int, str, int | None]],
+        assigner: NamespaceIndexAssigner,
+    ) -> None:
+        """Rewrite every identifier inside a value into this document's indexes."""
+        dependencies = dict(node.value_dependencies)
+        identifiers = dict(node.value_identifiers)
+        identifiers.update(dependencies)
+        for value_field in value.iter():
+            field_name = value_field.tag.rsplit("}", 1)[-1]
+            if field_name not in {"TypeId", "DataType", "NodeId", "ExpandedNodeId"}:
+                continue
+            identifier = next(
+                (
+                    child
+                    for child in value_field
+                    if child.tag.rsplit("}", 1)[-1] == "Identifier"
+                ),
+                None,
+            )
+            if identifier is None:
+                continue
+            raw_identifier = (identifier.text or "").strip()
+            resolved = identifiers.get(raw_identifier)
+            if resolved is None:
+                if field_name in {"TypeId", "DataType"}:
+                    raise ExportError(
+                        f"value dependency {raw_identifier!r} has no resolved source identifier"
+                    )
+                if not raw_identifier.startswith(("i=", "s=", "g=", "b=")):
+                    raise ExportError(
+                        f"value identifier {raw_identifier!r} cannot be re-indexed without "
+                        "its source namespace/server table"
+                    )
+                continue
+            if field_name in {"TypeId", "DataType"}:
+                target = self._id_of(resolved, ids, assigner)
+                if target is None:
+                    raise ExportError(f"value dependency {resolved} was removed")
             else:
-                self._record_omitted(node, "translation")
-        # ``InverseName`` belongs to reference types only; on any other class it would
-        # make the written document fail the schema — record it, do not write it.
+                target = self._value_id_xml(resolved, assigner)
+            identifier.text = target
+
+    def _reindex_qualified_names(
+        self, value: Element, node: UANode, assigner: NamespaceIndexAssigner
+    ) -> None:
+        """Rewrite a ``QualifiedName``'s namespace index into this document's indexes."""
+        qualified_names = dict(node.value_qualified_names)
+        for qualified_name in value.iter():
+            if qualified_name.tag.rsplit("}", 1)[-1] != "QualifiedName":
+                continue
+            namespace_index = next(
+                (
+                    child
+                    for child in qualified_name
+                    if child.tag.rsplit("}", 1)[-1] == "NamespaceIndex"
+                ),
+                None,
+            )
+            if namespace_index is None:
+                continue
+            source_index = (namespace_index.text or "").strip()
+            namespace_uri = qualified_names.get(source_index)
+            if namespace_uri is not None:
+                namespace_index.text = str(assigner.index_of(namespace_uri))
+            elif source_index != "0":
+                raise ExportError(
+                    f"QualifiedName namespace index {source_index!r} cannot be re-indexed "
+                    "without its source namespace table"
+                )
+
+    def _write_translations(self, element: Element, node: UANode) -> None:
+        """Translations belong on variables; anywhere else they are recorded, not written."""
+        if not node.translations_xml:
+            return
+        if node.node_class is NodeClass.VARIABLE:
+            for serialized in node.translations_xml:
+                element.append(self._nodeset_fragment(serialized))
+        else:
+            self._record_omitted(node, "translation")
+
+    def _write_inverse_name(self, element: Element, node: UANode) -> None:
+        """``InverseName`` belongs to reference types only; on any other class it would make
+        the written document fail the schema — record it, do not write it."""
         if node.inverse_name:
             if node.node_class is NodeClass.REFERENCE_TYPE:
                 self._append_localized(
@@ -648,9 +719,15 @@ class NodeSetExporter:
         elif node.inverse_names and node.node_class is NodeClass.REFERENCE_TYPE:
             self._append_localized(element, "InverseName", node.inverse_names, None)
 
+    def _write_definition(
+        self,
+        element: Element,
+        node: UANode,
+        ids: dict[ExpandedNodeId, tuple[int, str, int | None]],
+        assigner: NamespaceIndexAssigner,
+    ) -> None:
         if isinstance(node, UADataType) and node.definition is not None:
             self._serialise_definition(element, node, node.definition, ids, assigner)
-        return element
 
     def _serialise_references(
         self,
@@ -891,7 +968,7 @@ def export(
     """
     declared = frozenset(external)
     shipped = {node_id for node_id in keep if node_id.namespace not in declared}
-    subset = _subset_model(model, shipped)
+    subset = subset_model(model, shipped, declared)
     if validate:
         report = SemanticValidator(subset, source=model, external=declared).validate()
         if not report.ok:
@@ -918,19 +995,3 @@ def export_closure(
     )
     return export(prepared, keep, path, external=external)
 
-
-def _subset_model(
-    model: SemanticModel, keep: set[ExpandedNodeId], external: frozenset[str] = frozenset()
-) -> SemanticModel:
-    """A model containing only the nodes this document ships — what validation checks."""
-    subset = SemanticModel(
-        namespaces=dict(model.namespaces),
-        documents=list(model.documents),
-        models=dict(model.models),
-    )
-    subset.nodes = {
-        node_id: node
-        for node_id, node in model.nodes.items()
-        if node_id in keep and node_id.namespace not in external
-    }
-    return subset

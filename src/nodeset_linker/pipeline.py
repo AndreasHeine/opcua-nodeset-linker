@@ -25,7 +25,7 @@ from nodeset_linker.reports.data import (
     build_namespace_report,
     compute_statistics,
 )
-from nodeset_linker.repository.model import SemanticModel
+from nodeset_linker.repository.model import SemanticModel, subset_model
 from nodeset_linker.resolver.closure import Closure, DependencyResolver
 from nodeset_linker.resolver.roots import RootResolver, RootSelector
 from nodeset_linker.retention.engine import RetentionEngine, repair_navigation
@@ -159,7 +159,7 @@ class LinkerPipeline:
             namespace_report.output_files = split_output_files(export_model, retained)
 
         validation = SemanticValidator(
-            _subset_model(export_model, retained), source=model, external=external
+            subset_model(export_model, retained), source=model, external=external
         ).validate()
         if not validation.ok:
             # A retention choice that breaks the model must never be exported; report it
@@ -242,17 +242,6 @@ class LinkerPipeline:
                     "whose declarations are not exported; a root cannot live in an "
                     "external dependency"
                 )
-
-
-def _subset_model(model: SemanticModel, keep: set[ExpandedNodeId]) -> SemanticModel:
-    """Model restricted to the retained nodes — what validation checks."""
-    subset = SemanticModel(
-        namespaces=dict(model.namespaces),
-        documents=list(model.documents),
-        models=dict(model.models),
-    )
-    subset.nodes = {node_id: node for node_id, node in model.nodes.items() if node_id in keep}
-    return subset
 
 
 def _label(model: SemanticModel, node_id: ExpandedNodeId) -> str:
