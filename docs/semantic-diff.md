@@ -730,19 +730,24 @@ release comparison):
 
 | Priority | Item | Why |
 | --- | --- | --- |
-| P0 | Identifier-move is breaking (§7.1.1) | The release gate currently misses the riskiest change. |
-| P0 | Bundle-aware diff + graceful merge degradation (§7.3.10) | Blocks real multi-spec release workflows as soon as specs grow. |
-| P1 | Version/RequiredModel metadata diff (§7.2.7) | Release notes and compatibility decisions depend on it. |
-| P1 | Rule ids + severity + waivers (§7.4.15–16) | Makes CI gating precise instead of all-or-nothing. |
+| P0 | Bundle-aware diff + graceful merge degradation (§7.3.10) | Blocks real multi-spec release workflows as soon as specs grow; the remaining 1.0 blocker. |
+| P1 | Version/RequiredModel metadata diff (§7.2.7) *(implemented)* | Release notes and compatibility decisions depend on it. |
+| P1 | Rule ids + severity + waivers (§7.4.15–16) *(implemented)* | Makes CI gating precise instead of all-or-nothing; ids are frozen by the release policy. |
+| P1 | Identifier-move is breaking (§7.1.1) *(implemented)* | A renumbered release used to slip through the gate. |
 | P1 | Release verdict over a published namespace (§7.5.20) *(implemented)* | A release that reuses a published NamespaceUri silently breaks consumers (§11.3). |
+| P1 | Security contact + support matrix (`SECURITY.md`) *(needs a real address)* | 1.0 ships a documented reporting path; the placeholder address is not usable. |
 | P1 | Impact by NodeId + context loading (§7.3.12) *(done)* | Impact numbers become trustworthy across specs. |
-| P2 | Scoping filters, grouped reports, performance (§7.3.11/13/14) | Usability at registry scale. |
+| P2 | Scoping filters, grouped reports, performance (§7.3.11/13/14) *(scoping and the benchmark budget are done)* | Usability at registry scale. |
 | P2 | ServerUri, Extensions/RolePermissions, value-dependency diffs (§7.1.4–5) | Correctness for vendor/server-qualified models. |
+| P2 | `--exit-codes-v2` becomes the default at 1.0 (§7.4) | A wrapper that reads `1` must migrate; `--exit-codes-v1` stays through 1.x. |
 | P3 | CU/Profile *retention* policies, release fingerprints and aggregation, PR action (§7.5) | Longer-term roadmap on the existing seams. |
 
 ## 9. Related documents
 
 * [README — Semantic diff](../README.md#semantic-diff-diff) — user-facing summary and breaking rules
+* [README — Release policy](../README.md#release-policy) — what stays stable, how a rule id or exit
+  code is deprecated, and the plan for 1.0
+* [SECURITY](../SECURITY.md) — supported versions, the hostile-NodeSet threat model and how to report
 * [Usage Guide §6](usage-guide.md#6-compare-two-model-versions) — practical workflow
 * [Architecture](architecture.md) — layers, identity rule, extensibility seam
 * [OPC 11030 v1.03.03](OPC-11030-v1.03.03.md) — the best-practices whitepaper itself; every finding

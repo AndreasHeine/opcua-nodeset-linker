@@ -672,6 +672,44 @@ Changes to how the tool reports, compared with earlier releases — per-release 
   it declares instead of a DOM tree on top of them.
 - `nodeset_linker.__version__` now matches the project version, pinned by a test.
 
+## Release policy
+
+What is guaranteed to stay stable, and how it changes. See `SECURITY.md` for the support matrix and
+how to report a vulnerability.
+
+- **Rule ids are the contract.** `BP-*` slugs (`diff/rules.py`, `lint/rules.py`) appear in CLI
+  `--waive`, waiver files, CI config and reports, so they are never renamed, re-spelled or removed in
+  a minor release. A clause citation may change (the paper is republished more often than the base
+  specs); the slug never does. Adding a rule is a minor release. Retiring one takes a major release:
+  it is first documented as deprecated in the CHANGELOG and stays accepted by `--waive` until the next
+  major, so a waiver file written against an older release keeps loading.
+- **Severity is the part that can move.** A rule's severity may be re-severitized (ADVISORY →
+  BREAKING or the reverse) when a clause demands it; that changes what gates, so it ships in a minor
+  and is listed in the CHANGELOG under "Changed". Rule ids and clause citations stay the same.
+- **Exit codes.** `0` means nothing gated, `1` any failure — this is the stable contract.
+  `--exit-codes-v2` (2 usage, 3 breaking, 4 advisory, 5 release verdict) is opt-in; it becomes the
+  default in 1.0, and the legacy `1` stays available as `--exit-codes-v1` for that major release so a
+  pipeline that parses `1` can migrate.
+- **JSON keys are additive.** A key is never renamed or removed in a minor release; the report payload
+  on stdout is byte-for-byte reproducible for the same input, and failure records go to stderr.
+- **Library API.** Public functions in `nodeset_linker` keep their signature through a minor release;
+  argument additions are keyword-only and defaulted. Removing one takes a major release.
+- **Python and dependencies.** 3.12 and 3.13 (Linux, Windows, macOS). A Python version is dropped when
+  it reaches upstream end-of-life, which is a minor bump. Runtime dependencies are floor ranges in
+  `pyproject.toml`; `constraints.txt` pins what CI resolves, so a dependency upgrade is a deliberate
+  change rather than a surprise.
+
+### Plan for 1.0
+
+1. Close the P0 gap in `docs/semantic-diff.md` §8 — identifier-move classification is already done;
+   the bundle-aware diff and graceful merge degradation (§7.3.10) are the remaining blockers.
+2. Make `--exit-codes-v2` the default and keep `--exit-codes-v1` for the 1.x line.
+3. Freeze the rule-id registry: `docs/best-practices-alignment.md` states every OPC 11030 clause as
+   `aligned`/`stricter`/`looser`/`not checked`, with no `not checked` left for a clause the diff claims.
+4. Real security contact in `SECURITY.md` and a published support matrix.
+5. Drop `-alpha` from the version, and keep the demo reports (`examples/demo3`, `examples/demo4`)
+   byte-for-byte fresh in CI as the artifact contract.
+
 ## Architecture
 
 See `docs/architecture.md`, `docs/dependency-resolution.md` and

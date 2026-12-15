@@ -15,7 +15,12 @@ memory:
   run by `lint_model()` and by `validate --best-practices`.
 
 A slug is stable and the clause is provenance only: the paper is republished more often than the
-base specifications, so `BP-BrowseName-Immutable` never encodes "§3.2.17" of one revision.
+base specifications, so `BP-BrowseName-Immutable` never encodes "§3.2.17" of one revision. The
+full contract is in [README — Release policy](../README.md#release-policy): a slug is never renamed
+or removed in a minor release, retiring one takes a major release (the slug stays accepted by
+`--waive` until then), and only a rule's *severity* may move — which is what a minor release lists
+under "Changed". Every `not checked` and `looser` row below is a gap tracked in
+[Semantic Diff](semantic-diff.md) §5, and closing one is what a 1.0 requires.
 
 ## Verdict vocabulary
 

@@ -46,6 +46,11 @@ text ships in `docs/OPC-11030-v1.03.03.md`.
   `ENTRYPOINT ["nodeset-linker"]` makes the image a one-shot job whose arguments are the CLI's own.
   CI builds the image and runs `--version` plus a streamed `--json` diff inside it. `.dockerignore`
   keeps the suite and demo artifacts out of the build context.
+- **Release policy** — README "Release policy" states what is guaranteed stable (`BP-*` rule ids,
+  severity as the only movable part, exit codes, additive JSON keys, library signatures) and how a
+  deprecation is carried out; `SECURITY.md` holds the support matrix, the threat model (a hostile
+  NodeSet, a CI pipeline that trusts the exit code) and how to report a vulnerability.
+  `--exit-codes-v2` becomes the default at 1.0, with `--exit-codes-v1` kept for the 1.x line.
 
 ### Changed
 
