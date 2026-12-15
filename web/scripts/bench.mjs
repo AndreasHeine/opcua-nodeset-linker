@@ -138,15 +138,32 @@ def diff(size):
 await pyodide.runPythonAsync(ENGINE);
 
 const rows = [];
+function writeReport() {
+  const report = {
+    pyodide_runtime: "0.29.5 (wasm32, python 3.13.2)",
+    init_ms: initMs,
+    install_ms: installMs,
+    wheel_bytes: wheelBytes,
+    node_rss_after_install_mb: Number((heapAfterInstall / 1048576).toFixed(1)),
+    node_rss_final_mb: Number((process.memoryUsage().rss / 1048576).toFixed(1)),
+    rows,
+  };
+  return writeFile(join(BENCH, "pyodide.json"), `${JSON.stringify(report, null, 2)}\n`);
+}
+
 for (const size of sizes) {
   pyodide.FS.writeFile(`/bench/bench-${size}.xml`, await readFile(join(BENCH, `bench-${size}.xml`)));
   pyodide.FS.writeFile(`/bench/bench-${size}-v2.xml`, await readFile(join(BENCH, `bench-${size}-v2.xml`)));
   for (const [roots, stream] of [["subtree", false], ["namespace", false], ["namespace", true]]) {
     const json = await pyodide.runPythonAsync(`json.dumps(run(${size}, ${JSON.stringify(roots)}, ${stream ? "True" : "False"}))`);
     rows.push(JSON.parse(json));
+    // Written after every row, not just at the end: a run killed partway through (the adversarial
+    // namespaceUri shape takes tens of minutes at 50k/100k) still leaves every measured row on disk.
+    await writeReport();
   }
   const diffRow = JSON.parse(await pyodide.runPythonAsync(`json.dumps(diff(${size}))`));
   rows.push(diffRow);
+  await writeReport();
   const rss = process.memoryUsage().rss;
   console.log(
     `${size} ${rows.at(-2).roots}/${rows.at(-2).parse_mode} nodes=${rows.at(-2).nodes} ` +
@@ -157,14 +174,4 @@ for (const size of sizes) {
   );
 }
 
-const report = {
-  pyodide_runtime: "0.29.5 (wasm32, python 3.13.2)",
-  init_ms: initMs,
-  install_ms: installMs,
-  wheel_bytes: wheelBytes,
-  node_rss_after_install_mb: Number((heapAfterInstall / 1048576).toFixed(1)),
-  node_rss_final_mb: Number((process.memoryUsage().rss / 1048576).toFixed(1)),
-  rows,
-};
-await writeFile(join(BENCH, "pyodide.json"), `${JSON.stringify(report, null, 2)}\n`);
 console.log(`wrote ${join(BENCH, "pyodide.json")} (init ${initMs}ms, install ${installMs}ms)`);
