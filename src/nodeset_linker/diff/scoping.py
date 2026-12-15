@@ -19,6 +19,7 @@ from nodeset_linker.models.namespace import alias_from_uri
 from nodeset_linker.models.node_class import NodeClass
 from nodeset_linker.repository.model import SemanticModel
 from nodeset_linker.utils.errors import ResolutionError
+from nodeset_linker.utils.logging import LOGGER
 
 
 def scope_model(
@@ -49,6 +50,14 @@ def scope_model(
         for node_id, node in model.nodes.items()
         if node_id.namespace in kept and (classes is None or node.node_class in classes)
     }
+    LOGGER.debug(
+        "scoped model to %d namespaces / %d nodes (include=%s exclude=%s classes=%s)",
+        len(kept),
+        len(nodes),
+        sorted(wanted),
+        sorted(unwanted),
+        sorted(class_.value for class_ in classes) if classes else "all",
+    )
     return SemanticModel(
         nodes=nodes,
         namespaces={uri: info for uri, info in model.namespaces.items() if uri in kept},

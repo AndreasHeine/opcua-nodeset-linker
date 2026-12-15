@@ -60,6 +60,7 @@ from nodeset_linker.models.node_class import ModellingRule, NodeClass
 from nodeset_linker.repository.model import SemanticModel, subset_model
 from nodeset_linker.retention.engine import repair_navigation
 from nodeset_linker.utils.errors import ExportError
+from nodeset_linker.utils.logging import LOGGER
 from nodeset_linker.utils.schema import validate_nodeset_document
 from nodeset_linker.utils.xml import parse_fragment
 from nodeset_linker.validator.semantic import SemanticValidator
@@ -215,10 +216,14 @@ class NodeSetExporter:
         return list(self._omitted)
 
     def _record_drop(self, node: UANode, target: ExpandedNodeId, kind: str) -> None:
-        self._dropped.append(f"{kind} of {node.browse_name.name} -> {target.as_xml()}")
+        record = f"{kind} of {node.browse_name.name} -> {target.as_xml()}"
+        LOGGER.warning("export would drop: %s", record)
+        self._dropped.append(record)
 
     def _record_omitted(self, node: UANode, kind: str) -> None:
-        self._omitted.append(f"{kind} of {node.browse_name.name} ({node.node_class.value})")
+        record = f"{kind} of {node.browse_name.name} ({node.node_class.value})"
+        LOGGER.warning("export omits class-illegal attribute: %s", record)
+        self._omitted.append(record)
 
     def _is_external(self, node_id: ExpandedNodeId) -> bool:
         return node_id.namespace in self._external

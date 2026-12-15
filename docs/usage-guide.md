@@ -396,6 +396,29 @@ against its published version is **not reusable — publish `V2/`** (OPC 11030 �
 command exits 1. Acknowledging a break with `--accept-breaking` does not change that answer: the
 remedy is a new namespace, not a waiver.
 
+### What a failing run reports
+
+A human gets prose; a CI job gets a record. With `--json`, every failure writes one JSON object to
+**stderr** — stdout stays exactly the report payload, so a consumer parses the report and the
+failure separately:
+
+```json
+{"kind": "gate", "message": "Returning exit code 3: blocking breaking changes found.",
+ "exit_code": 3, "severity": "breaking", "rule_id": "BP-Declaration-Removed", "gate": "breaking"}
+```
+
+`kind` is one of `usage`, `parse`, `validation`, `export`, `waiver`, `gate`. A `gate` record adds
+`gate` (`breaking` / `advisory` / `release`) and the rule id of the first blocking finding, which is
+how a wrapper tells the three gates apart on the legacy exit code. The exit-code contract stays
+stable: 1 for any failure by default, and with `--exit-codes-v2` 2 = input/usage, 3 = breaking,
+4 = advisory, 5 = release verdict — `0` still means nothing gated. `--exit-codes-v2` is opt-in so
+existing pipelines keep seeing 1; switch to it when you want the gates distinguishable.
+
+`--verbose` prints the library's log records (dropped references, class-illegal attributes that are
+omitted, tolerated merge conflicts, scoping) on stderr. The library logger is silent unless a caller
+configures it, so importing `nodeset_linker` never prints anything and report artifacts stay
+byte-identical.
+
 ## Optional: declare an external dependency
 
 If the consuming application already provides a model such as the OPC UA Core model or DI,

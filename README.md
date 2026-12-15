@@ -618,6 +618,12 @@ Changes to how the tool reports, compared with earlier releases — per-release 
 
 - Severity is a three-bucket model (BREAKING / ADVISORY / INFO) with a rule id and a paper-grounded
   rationale on every finding; the old flat "breaking" list is gone.
+- With `--json`, a failure is a JSON record on stderr (`kind`, `exit_code`, `rule_id`, `severity`,
+  `gate`), not prose, so a CI wrapper reads why a run failed instead of parsing a sentence. Exit
+  codes stay stable: 1 by default, and `--exit-codes-v2` distinguishes 2 usage / 3 breaking /
+  4 advisory / 5 release verdict.
+- The library layers log through stdlib `logging` and are silent by default; Rich is used only by
+  the CLI, so importing `nodeset_linker` pulls in no terminal rendering. `--verbose` opts in.
 - `--fail-on-breaking` gates on BREAKING only; ADVISORY and INFO never gate unless
   `--fail-on-advisory` is passed. Lint findings from `--best-practices` are ADVISORY/INFO and never
   change an exit code.

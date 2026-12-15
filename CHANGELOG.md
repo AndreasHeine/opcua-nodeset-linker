@@ -7,6 +7,28 @@ Rule ids are `BP-*` slugs that never encode a clause number of one paper revisio
 `§` numbers refer to OPC 11030 *Best Practices for Companion Models* v1.03.03, whose source
 text ships in `docs/OPC-11030-v1.03.03.md`.
 
+## Unreleased
+
+### Added
+
+- **Machine-readable failure records** — with `diff --json`, a failure writes one JSON object to
+  stderr (`kind`, `message`, `exit_code`, plus `rule_id`, `severity` and `gate` when they apply)
+  instead of prose; stdout stays the report payload. Failure kinds are `usage`, `parse`,
+  `validation`, `export`, `waiver` and `gate`.
+- **`--verbose`** — prints the library's stdlib `logging` records (dropped references, omitted
+  class-illegal attributes, tolerated merge conflicts, scoping) on stderr.
+- **`nodeset_linker.utils.logging`** — the package logger with a `NullHandler` (silent by default),
+  `configure()` / `reset_logging()`, and `FailureRecord` for consumers that call the library
+  in-process.
+
+### Changed
+
+- Exit codes stay stable (any failure is 1); `--exit-codes-v2` distinguishes 2 usage, 3 breaking,
+  4 advisory and 5 release verdict, and the gate's stderr line now states the code it returns.
+- Rich is a CLI-only dependency: `nodeset_linker.diff.render` emits plain text, Markdown and HTML,
+  and the coloured console markup moved to `nodeset_linker.cli.render` (`console_markup` is no
+  longer exported from `nodeset_linker.diff`; `report_sections()` is).
+
 ## 0.5.0-alpha — 2026-11-26
 
 This release makes NodeSet exports safer to reduce and more faithful to their source documents.

@@ -42,7 +42,13 @@ from nodeset_linker.diff.release import (
     release_text,
     release_verdict,
 )
-from nodeset_linker.diff.render import console_markup, console_text, html_text, markdown_text
+from nodeset_linker.diff.render import (
+    Section,
+    console_text,
+    html_text,
+    markdown_text,
+    report_sections,
+)
 from nodeset_linker.diff.rules import PAPER, RuleContext, RuleVerdict, Severity, verdict
 from nodeset_linker.diff.scoping import node_class_filter, scope_model, validate_namespace_filters
 from nodeset_linker.diff.waivers import (
@@ -73,6 +79,7 @@ __all__ = [
     "RenumberedNode",
     "RuleContext",
     "RuleVerdict",
+    "Section",
     "SemanticDiff",
     "Severity",
     "Waiver",
@@ -82,7 +89,6 @@ __all__ = [
     "apply_impact",
     "apply_waivers",
     "compare",
-    "console_markup",
     "console_text",
     "dependents",
     "diff_bundles",
@@ -98,6 +104,7 @@ __all__ = [
     "node_label",
     "release_text",
     "release_verdict",
+    "report_sections",
     "scope_model",
     "total_impact",
     "validate_namespace_filters",

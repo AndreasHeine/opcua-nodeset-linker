@@ -19,6 +19,7 @@ name neither side declares is an error rather than an empty report.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import NoReturn
@@ -37,6 +38,7 @@ from nodeset_linker.cli.render import (
     INFO,
     card,
     console,
+    console_markup,
     fail,
     findings,
     section,
@@ -46,12 +48,15 @@ from nodeset_linker.cli.render import (
 from nodeset_linker.config.schema import load_config
 from nodeset_linker.diff import (
     DEFAULT_IMPACT_LIMIT,
+    BreakingChange,
+    GateOutcome,
+    NamespaceChange,
+    SemanticDiff,
     Severity,
     WaiverFileError,
     WaiverSet,
     apply_impact,
     apply_waivers,
-    console_markup,
     console_text,
     diff_models,
     gate,
@@ -71,6 +76,15 @@ from nodeset_linker.reports.data import DependencyReportData, Statistics
 from nodeset_linker.repository.bundle import bundle_files
 from nodeset_linker.repository.model import SemanticModel, load_nodesets
 from nodeset_linker.utils.errors import LinkerError, ParseError, ResolutionError
+from nodeset_linker.utils.logging import (
+    EXIT_FAILURE,
+    EXIT_USAGE_V2,
+    FailureRecord,
+    configure,
+    failure_json,
+    failure_record,
+    reset_logging,
+)
 from nodeset_linker.utils.xml import parse_xml
 from nodeset_linker.validator.semantic import (
     ValidationReport,
@@ -87,13 +101,26 @@ from nodeset_linker.validator.semantic import (
     "  nodeset-linker diff old.xml new.xml --impact --fail-on-breaking"
 )
 @click.version_option(version=__version__, prog_name="nodeset-linker")
-def main() -> None:
+@click.option(
+    "--verbose",
+    is_flag=True,
+    help="Show library log records on stderr: drops, omissions, merge conflicts, scoping.",
+)
+@click.pass_context
+def main(ctx: click.Context, verbose: bool) -> None:
     """OPC UA NodeSet Linker - semantic dependency linker and tree shaker.
 
     ``--version`` prints the build that is actually running: a plain ``python`` on Windows can
     resolve the stale installed ``nodeset_linker`` copy instead of ``src/``, and this line makes
     which build ran visible instead of leaving a green-looking run testing the wrong code.
+
+    The library is silent by default (``utils.logging`` carries a ``NullHandler``); ``--verbose``
+    opts the CLI into stderr records, which stay out of the report text so a JSON or Markdown
+    artifact stays byte-identical.
     """
+    if verbose:
+        configure(verbose=True)
+        ctx.call_on_close(reset_logging)
 
 
 def _working(message: str) -> AbstractContextManager[object]:
@@ -580,21 +607,19 @@ def diff(
                 "  Problem: the NodeSet file or split bundle path does not exist.\n"
                 "  Fix: check the path; for a split export, pass its directory or manifest.json."
             )
-            if exit_codes_v2:
-                console.print(f"[bold red]error:[/] {message}", soft_wrap=True)
-                raise SystemExit(2)
             _fail(
-                f"input not found: {path}\n"
-                "  Problem: the NodeSet file or split bundle path does not exist.\n"
-                "  Fix: check the path; for a split export, pass its directory or manifest.json."
+                message,
+                kind="usage",
+                exit_code=EXIT_USAGE_V2 if exit_codes_v2 else EXIT_FAILURE,
+                json_mode=as_json,
             )
     try:
         old_source = model_source(old, old.as_posix())
         new_source = model_source(new, new.as_posix())
     except LinkerError as exc:
-        _fail(str(exc))
-    old_model = _load_model(old_source, "old")
-    new_model = _load_model(new_source, "new")
+        _fail(str(exc), kind="usage", json_mode=as_json)
+    old_model = _load_model(old_source, "old", json_mode=as_json)
+    new_model = _load_model(new_source, "new", json_mode=as_json)
     if validate_inputs:
         for label, model in (("old", old_model), ("new", new_model)):
             validation = validate_model(
@@ -602,7 +627,11 @@ def diff(
             )
             _render_validation(validation)
             if not validation.ok:
-                _fail(f"{label} input failed semantic validation")
+                _fail(
+                    f"{label} input failed semantic validation",
+                    kind="validation",
+                    json_mode=as_json,
+                )
     try:
         stray = validate_namespace_filters(
             [old_model, new_model],
@@ -610,14 +639,18 @@ def diff(
             exclude_namespaces=exclude_namespaces,
         )
     except ResolutionError as exc:
-        _fail(str(exc))
+        _fail(str(exc), kind="usage", json_mode=as_json)
     if stray:
         click.echo(
             f"--exclude-namespace matches no namespace in either side: {', '.join(stray)}",
             err=True,
         )
-    old_model = _scoped(old_model, include_namespaces, exclude_namespaces, node_classes)
-    new_model = _scoped(new_model, include_namespaces, exclude_namespaces, node_classes)
+    old_model = _scoped(
+        old_model, include_namespaces, exclude_namespaces, node_classes, json_mode=as_json
+    )
+    new_model = _scoped(
+        new_model, include_namespaces, exclude_namespaces, node_classes, json_mode=as_json
+    )
 
     result = diff_models(
         old_model,
@@ -630,12 +663,14 @@ def diff(
     if context_paths:
         for path in context_paths:
             if not path.exists():
-                _fail(f"no nodeset file at {path}")
+                _fail(f"no nodeset file at {path}", kind="usage", json_mode=as_json)
         try:
             sources = [model_source(path, "context") for path in context_paths]
         except LinkerError as exc:
-            _fail(str(exc))
-        context = [_load_model(source, "context") for source in sources]
+            _fail(str(exc), kind="usage", json_mode=as_json)
+        context = [
+            _load_model(source, "context", json_mode=as_json) for source in sources
+        ]
     else:
         context = []
     if impact or breaking_only or fail_on_breaking or context:
@@ -646,7 +681,7 @@ def diff(
         try:
             waiver_set = WaiverSet.from_cli(waive_rules, waiver_file)
         except WaiverFileError as exc:
-            _fail(str(exc))
+            _fail(str(exc), kind="waiver", json_mode=as_json)
         outcome = apply_waivers(result, waiver_set, accept_breaking=accept_breaking)
 
     release = None
@@ -654,7 +689,7 @@ def diff(
         try:
             registry = None if baseline is None else load_baseline(baseline)
         except ValueError as exc:
-            _fail(str(exc))
+            _fail(str(exc), kind="usage", json_mode=as_json)
         release = release_verdict(result, registry)
 
     if as_json:
@@ -738,12 +773,54 @@ def diff(
         # Only the human console report gets a status line; machine formats stay clean.
         _render_status(gate_outcome.status)
     if gate_outcome.reason is not None:
-        click.echo(gate_outcome.reason, err=True)
+        # A machine-readable run gets the gate as a record instead of prose: which gate fired,
+        # the rule behind it, and the exit code the process returns.
+        if as_json:
+            click.echo(failure_json(_gate_record(gate_outcome, result)), err=True)
+        else:
+            click.echo(gate_outcome.reason, err=True)
     if gate_outcome.exit_code:
         raise SystemExit(gate_outcome.exit_code)
 
 
-def _load_model(source: ModelSource, label: str) -> SemanticModel:
+def _gate_record(outcome: GateOutcome, result: SemanticDiff) -> FailureRecord:
+    """The gate as a machine-readable failure record.
+
+    ``gate`` names which policy fired (breaking / advisory / release), so a CI wrapper can tell
+    the three apart even on the legacy exit code 1.  The rule id of the first blocking finding is
+    included when the gate is a finding gate; a release verdict carries no single rule.
+    """
+    severity: str | None = None
+    rule_id: str | None = None
+    if outcome.gate == "breaking":
+        severity = Severity.BREAKING.value
+        rule_id = _blocking_rule(
+            [*result.blocking_breaking(), *result.blocking_namespaces()]
+        )
+    elif outcome.gate == "advisory":
+        severity = Severity.ADVISORY.value
+        rule_id = _blocking_rule(
+            [*result.blocking_advisory(), *result.blocking_advisory_namespaces()]
+        )
+    return failure_record(
+        "gate",
+        outcome.reason or "the release gate fired",
+        exit_code=outcome.exit_code,
+        rule_id=rule_id,
+        severity=severity,
+        gate=outcome.gate,
+    )
+
+
+def _blocking_rule(entries: Sequence[BreakingChange | NamespaceChange]) -> str | None:
+    """The rule id a gate counted: the finding first, else the namespace entry."""
+    for entry in entries:
+        if entry.rule_id:
+            return entry.rule_id
+    return None
+
+
+def _load_model(source: ModelSource, label: str, *, json_mode: bool = False) -> SemanticModel:
     """Load one diff side, tolerating an inconsistent re-declaration.
 
     A duplicate identifier with different semantics would otherwise abort the whole diff
@@ -753,7 +830,7 @@ def _load_model(source: ModelSource, label: str) -> SemanticModel:
     try:
         return source.load(tolerate_duplicates=True)
     except LinkerError as exc:
-        _fail(f"{label}: {exc}")
+        _fail(f"{label}: {exc}", kind="parse", json_mode=json_mode)
 
 
 def _scoped(
@@ -761,6 +838,8 @@ def _scoped(
     include_namespaces: tuple[str, ...],
     exclude_namespaces: tuple[str, ...],
     node_classes: tuple[str, ...],
+    *,
+    json_mode: bool = False,
 ) -> SemanticModel:
     """The library scoping, with the CLI's error rendering on top of it."""
     try:
@@ -771,7 +850,7 @@ def _scoped(
             node_classes=node_classes,
         )
     except ResolutionError as exc:
-        _fail(str(exc))
+        _fail(str(exc), kind="usage", json_mode=json_mode)
 
 
 def _validate_schema(output: Path, schema: Path) -> int:
@@ -971,7 +1050,24 @@ def _validation_status(report: ValidationReport) -> str:
     return "PASSED WITH WARNINGS" if report.warnings else "PASSED"
 
 
-def _fail(message: str) -> NoReturn:
-    """Report a failure and exit with code 1."""
-    fail(message)
-    raise SystemExit(1)
+def _fail(
+    message: str,
+    *,
+    kind: str = "usage",
+    exit_code: int = EXIT_FAILURE,
+    json_mode: bool = False,
+    rule_id: str | None = None,
+    severity: str | None = None,
+) -> NoReturn:
+    """Report a failure and exit.
+
+    A human gets the prose card; a machine gets one JSON record on stderr (kind, rule id,
+    severity, exit code), so a CI wrapper does not parse the sentence to learn what failed.
+    The exit code stays whatever the contract says — 1 in the legacy spelling.
+    """
+    record = failure_record(kind, message, exit_code=exit_code, rule_id=rule_id, severity=severity)
+    if json_mode:
+        click.echo(failure_json(record), err=True)
+    else:
+        fail(message)
+    raise SystemExit(exit_code)

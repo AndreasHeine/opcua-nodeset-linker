@@ -345,6 +345,9 @@ class GateOutcome:
     exit_code: int
     #: Which gate fired, as the line the CLI prints to stderr; ``None`` when nothing gates.
     reason: str | None = None
+    #: Which gate fired, as a machine-readable name: ``breaking`` / ``advisory`` / ``release``.
+    #: The exit code alone cannot tell the three apart on the legacy ``--exit-codes-v2``-free 1.
+    gate: str | None = None
 
     @property
     def blocked(self) -> bool:
@@ -378,19 +381,25 @@ def gate(
         return GateOutcome(
             status=BLOCKED,
             exit_code=_EXIT_BREAKING_V2 if exit_codes_v2 else _EXIT_V1,
-            reason="Returning exit code 1: blocking breaking changes found.",
+            reason=f"Returning exit code {_EXIT_BREAKING_V2 if exit_codes_v2 else _EXIT_V1}: "
+            "blocking breaking changes found.",
+            gate="breaking",
         )
     if advisory_gate:
         return GateOutcome(
             status=BLOCKED,
             exit_code=_EXIT_ADVISORY_V2 if exit_codes_v2 else _EXIT_V1,
-            reason="Returning exit code 1: blocking advisory findings found.",
+            reason=f"Returning exit code {_EXIT_ADVISORY_V2 if exit_codes_v2 else _EXIT_V1}: "
+            "blocking advisory findings found.",
+            gate="advisory",
         )
     if release_gate:
         return GateOutcome(
             status=BLOCKED,
             exit_code=_EXIT_RELEASE_V2 if exit_codes_v2 else _EXIT_V1,
-            reason="Returning exit code 1: the release verdict is not reusable.",
+            reason=f"Returning exit code {_EXIT_RELEASE_V2 if exit_codes_v2 else _EXIT_V1}: "
+            "the release verdict is not reusable.",
+            gate="release",
         )
     if diff.breaking or diff.breaking_namespaces:
         return GateOutcome(status=REVIEW_REQUIRED, exit_code=0)

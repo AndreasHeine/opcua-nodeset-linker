@@ -14,8 +14,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TypeVar
 
-from rich.markup import escape
-
 from nodeset_linker.diff.impact import total_impact
 from nodeset_linker.diff.model import (
     BreakingChange,
@@ -69,7 +67,7 @@ def console_text(
     summary_only: bool = False,
 ) -> str:
     """Plain-text report for a terminal."""
-    sections = _sections(
+    sections = report_sections(
         diff,
         impact=impact,
         breaking_only=breaking_only,
@@ -92,61 +90,6 @@ def console_text(
     return "\n".join(lines).rstrip("\n")
 
 
-#: The colour a console report gives a section's entries: breaking red, advisory amber.
-#: Only the terminal view is coloured; ``console_text`` stays plain, so a written report and
-#: a Markdown/HTML artifact keep the byte-identical text.
-CONSOLE_COLOURS = {"Breaking changes": "red", "Advisory": "yellow"}
-
-
-def console_markup(
-    diff: SemanticDiff,
-    *,
-    impact: bool = False,
-    breaking_only: bool = False,
-    include_advisory: bool = True,
-    release: ReleaseVerdict | None = None,
-    waivers: WaiverOutcome | None = None,
-    show_values: bool = False,
-    summary_only: bool = False,
-) -> str:
-    """The console report with severity colour, as Rich markup.
-
-    Same lines as :func:`console_text` — titles, indentation and wording — so the terminal
-    view and the report written with ``--output`` never disagree about content.  Report text
-    carries NodeIds and URIs, so every line is escaped before it becomes markup.
-    """
-    sections = _sections(
-        diff,
-        impact=impact,
-        breaking_only=breaking_only,
-        include_advisory=include_advisory,
-        release=release,
-        waivers=waivers,
-        show_values=show_values,
-        summary_only=summary_only,
-    )
-    if not sections:
-        return "No semantic differences found."
-    lines: list[str] = []
-    for section in sections:
-        lines.append(f"[bold]{escape(section.title)}[/]")
-        colour = CONSOLE_COLOURS.get(section.title)
-        for plain in section.plain:
-            lines.append(f"  {escape(plain)}")
-        for entry in section.entries:
-            lines.append(_styled(f"  {entry.header}", colour))
-            lines.extend(_styled(f"    {detail}", colour) for detail in entry.details)
-        lines.append("")
-    return "\n".join(lines).rstrip("\n")
-
-
-def _styled(line: str, colour: str | None) -> str:
-    """A report line in its severity colour, escaped so identifiers stay verbatim."""
-    if colour is None:
-        return escape(line)
-    return f"[{colour}]{escape(line)}[/]"
-
-
 def markdown_text(
     diff: SemanticDiff,
     *,
@@ -159,7 +102,7 @@ def markdown_text(
     summary_only: bool = False,
 ) -> str:
     """Markdown report, usable as a release note or PR comment."""
-    sections = _sections(
+    sections = report_sections(
         diff,
         impact=impact,
         breaking_only=breaking_only,
@@ -205,7 +148,7 @@ def html_text(
     summary_only: bool = False,
 ) -> str:
     """Self-contained HTML report."""
-    sections = _sections(
+    sections = report_sections(
         diff,
         impact=impact,
         breaking_only=breaking_only,
@@ -319,7 +262,7 @@ def _entry_html(entry: Entry, strong: str) -> Iterator[str]:
     yield "</li>"
 
 
-def _sections(
+def report_sections(
     diff: SemanticDiff,
     *,
     impact: bool,

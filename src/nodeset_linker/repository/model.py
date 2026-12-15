@@ -18,6 +18,7 @@ from nodeset_linker.models.node import Reference, UANode, referenced_identifiers
 from nodeset_linker.models.node_class import NodeClass
 from nodeset_linker.parser.nodeset import parse_nodeset
 from nodeset_linker.utils.errors import ParseError
+from nodeset_linker.utils.logging import LOGGER
 
 
 class DuplicateNodeError(ParseError):
@@ -104,16 +105,21 @@ class SemanticModel:
             )
             paths = tuple(sorted({kept_source, source}))
             if tolerate:
-                self.conflicts.append(
-                    MergeConflict(
-                        node_id=node.node_id,
-                        paths=paths,
-                        kept_source=kept_source,
-                        rejected_source=source,
-                        browse_name=existing.browse_name.name,
-                        node_class=existing.node_class.value,
-                    )
+                conflict = MergeConflict(
+                    node_id=node.node_id,
+                    paths=paths,
+                    kept_source=kept_source,
+                    rejected_source=source,
+                    browse_name=existing.browse_name.name,
+                    node_class=existing.node_class.value,
                 )
+                LOGGER.warning(
+                    "keeping the first declaration of %s; %s is re-declared in %s",
+                    conflict.node_id.as_xml(),
+                    conflict.node_class,
+                    conflict.rejected_source,
+                )
+                self.conflicts.append(conflict)
                 return
             raise DuplicateNodeError(node.node_id, list(paths))
         self.nodes[node.node_id] = node
