@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,7 +25,7 @@ from typing import Any, Literal
 from nodeset_linker.config.schema import LinkerConfig, parse_config_text
 from nodeset_linker.diff.api import compare
 from nodeset_linker.diff.model import SemanticDiff
-from nodeset_linker.exporter import export, export_split
+from nodeset_linker.exporter import export, export_split, validate_export_model
 from nodeset_linker.pipeline import LinkerPipeline, LinkResult
 from nodeset_linker.ports import BundleSource, ModelSource, NodeSetSource
 from nodeset_linker.repository.model import SemanticModel
@@ -174,6 +175,24 @@ def run_operation(request: AppRequest) -> AppResponse:
             summary={"kind": "validation", "errors": len(findings)},
             findings=findings,
             next_actions=("adjust_roots", "adjust_mode"),
+            exit_code=1,
+        )
+    except ExportError as error:
+        findings = (
+            _validation_findings(error.findings)
+            if error.findings is not None
+            else [_finding("error", "export", str(error))]
+        )
+        return AppResponse(
+            operation=request.operation,
+            status="FAILED",
+            summary={
+                "kind": "export",
+                "message": str(error),
+                "errors": len(error.findings.errors) if error.findings else 1,
+            },
+            findings=findings,
+            next_actions=_RECOVERY["export"],
             exit_code=1,
         )
     except LinkerError as error:
@@ -405,9 +424,20 @@ def _roots(request: AppRequest) -> AppResponse:
 
 def _reduce(request: AppRequest) -> AppResponse:
     """The reduction itself: statistics and validation findings, no artifact."""
+    config = _config(request)
     result = _run(request)
     report = result.validation
     assert report is not None
+    if config.validate_before_export:
+        # Pipeline validation intentionally knows about source declarations. Export validation must
+        # validate the exact reduced file with removed declarations absent. Report those same
+        # blockers in Analysis so a user never sees a green analysis followed by an unexplained
+        # export refusal.
+        report = validate_export_model(
+            result.export_model or result.model,
+            result.retained,
+            external=result.external,
+        )
     return AppResponse(
         operation="reduce",
         status=_validation_status(report),
@@ -523,7 +553,7 @@ def _export(request: AppRequest) -> AppResponse:
     result = _run(request)
     destination = _destination(request, config, split=False)
     path = export(
-        result.model,
+        result.export_model or result.model,
         result.retained,
         destination,
         validate=config.validate_before_export,
@@ -545,7 +575,7 @@ def _export_split(request: AppRequest) -> AppResponse:
     result = _run(request)
     destination = _destination(request, config, split=True)
     files = export_split(
-        result.model,
+        result.export_model or result.model,
         result.retained,
         destination,
         validate=config.validate_before_export,
@@ -553,11 +583,22 @@ def _export_split(request: AppRequest) -> AppResponse:
         external=result.external,
     )
     manifest = Path(destination) / "manifest.json"
+    archive = Path(destination).with_name(f"{Path(destination).name}.zip")
+    temporary_archive = archive.with_name(f"{archive.name}.part")
+    try:
+        with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            for path in [*files.values(), manifest]:
+                bundle.write(path, arcname=path.relative_to(destination).as_posix())
+        temporary_archive.replace(archive)
+    except (OSError, RuntimeError, zipfile.BadZipFile) as error:
+        temporary_archive.unlink(missing_ok=True)
+        raise ExportError(f"could not package split export as ZIP: {error}") from error
     return AppResponse(
         operation="export_split",
         status="PASSED",
         summary=_statistics(result),
         artifacts={
+            "archive": _artifact(archive),
             "manifest": _artifact(manifest),
             "files": {name: _artifact(path) for name, path in files.items()},
         },

@@ -132,6 +132,28 @@ web/
   scripts/bench.mjs          Pyodide benchmark (§7)
 ```
 
+The starter policy targets the shipped ShowCaseMachineTool example root
+`nsu=http://umati.org/UA/ShowCaseMachineTool/;i=5003`; the rest of the app uses the picker for other
+models. For the eight-file demo1 input, browser and CLI reduction/export match: 6,655 input, 4,956
+external, 1,110 retained, 589 removed, 34.7% reduction, with byte-identical merged export.
+
+Step 2 includes a BrowseName substring picker. It calls the existing `roots` app operation with a
+`browseName=*query*` preview selector; match data (BrowseName, NodeId and NodeClass) comes from
+`RootResolver.preview()` in Python, not from a TypeScript model index. The UI shows at most 100
+results at a time. A match can replace the policy's root list or be added to the existing roots as
+an exact engine-returned `nodeId=...` selector, then the policy is resolved through the normal roots
+operation. Exact ExpandedNodeIds from validation findings can be pasted into the search field to add
+missing targets as roots. NamespaceMetadataType objects are identified by the Python resolver and shown
+as metadata-only candidates with selection disabled, preventing the showcase namespace metadata object
+from being mistaken for its machine instance. The YAML editor remains available for namespace and
+type-definition selectors. Editing the
+policy invalidates roots and later analysis/export results, but does not mark the already-loaded
+source documents stale. Optional steps 6/7 keep an `optional` badge when untouched; they are not
+reported as stale until a prior result actually becomes stale. Analysis preflights the exact reduced
+model the exporter will write, so it cannot report green and then fail only at download time. Export
+refusals also retain individual semantic findings and suggested recovery steps rather than only an
+aggregate error count.
+
 Memory rules that the implementation must honour, because a 100k-node companion spec is the
 realistic input:
 
@@ -216,7 +238,7 @@ they will be appended here, measured, once that run finishes — no number is es
   as a boot state, not as a hang.
 * MEMFS copies of large documents cost memory in addition to the engine's own structures; the app
   releases documents when replaced and refuses bundles above the parse cap (`utils/xml.py`).
-* Split export uses `TemporaryDirectory` + rename; verified in WASM, but a browser worker cannot
-  write a directory tree to disk — the bundle is delivered as a ZIP/Blob set instead.
+* Split export uses `TemporaryDirectory` + rename; the app API packages every split NodeSet plus
+  `manifest.json` into one ZIP artifact, which the worker transfers as one download.
 * `lxml` is 6.0.2 in WASM vs 6.1.3 native; identical outputs were measured on the fixtures, but the
   parity test records both versions rather than asserting them equal.

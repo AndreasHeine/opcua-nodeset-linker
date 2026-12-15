@@ -140,7 +140,8 @@ h1 {
   border-color: var(--pass);
 }
 
-.badge[data-state="blocked"] {
+.badge[data-state="blocked"],
+.badge[data-state="failed"] {
   color: var(--fail);
   border-color: var(--fail);
 }
@@ -161,6 +162,14 @@ h1 {
   color: var(--text);
   font-size: 0.9rem;
   background: var(--surface-raised);
+}
+
+.operation-error {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border-left: 3px solid var(--fail);
+  background: var(--surface);
+  overflow-wrap: anywhere;
 }
 
 .status-line {
@@ -189,7 +198,8 @@ h1 {
 
 button,
 select,
-input[type="text"] {
+input[type="text"],
+input[type="search"] {
   font: inherit;
   min-height: var(--min-touch);
   padding: 0.4rem 0.6rem;
@@ -208,9 +218,11 @@ summary:focus-visible {
   outline-offset: 2px;
 }
 
-button[aria-disabled="true"] {
+button[aria-disabled="true"],
+button:disabled {
   color: var(--text-muted);
   cursor: not-allowed;
+  opacity: 0.7;
 }
 
 .drop-zone {
@@ -237,6 +249,47 @@ button[aria-disabled="true"] {
   font-family: var(--mono);
   font-size: 0.85rem;
   overflow-wrap: anywhere;
+}
+
+.root-candidates {
+  max-height: 24rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.root-candidates li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.55rem;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.root-candidates li > div {
+  display: grid;
+  min-width: 0;
+  gap: 0.15rem;
+}
+
+.root-candidates code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.root-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .findings {

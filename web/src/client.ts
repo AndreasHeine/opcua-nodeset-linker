@@ -86,7 +86,8 @@ export class EngineClient {
 
   /** Download an engine-written file; the object URL is revoked immediately after use. */
   download(name: string, bytes: Uint8Array): void {
-    const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: "application/xml" }));
+    const type = name.toLowerCase().endsWith(".zip") ? "application/zip" : "application/xml";
+    const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type }));
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = name;

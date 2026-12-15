@@ -24,9 +24,14 @@ function artifactPayload(current: Engine, result: AppResult): { bytes: Record<st
   const bytes: Record<string, Uint8Array> = {};
   const transfer: Uint8Array[] = [];
   const paths: string[] = [];
-  if (result.artifacts.merged) paths.push(result.artifacts.merged.path);
-  for (const entry of Object.values(result.artifacts.files ?? {})) paths.push(entry.path);
-  if (result.artifacts.manifest) paths.push(result.artifacts.manifest.path);
+  if (result.operation === "export_split" && result.artifacts.archive) {
+    // The browser downloads split output as one archive containing every model file and manifest.
+    paths.push(result.artifacts.archive.path);
+  } else {
+    if (result.artifacts.merged) paths.push(result.artifacts.merged.path);
+    for (const entry of Object.values(result.artifacts.files ?? {})) paths.push(entry.path);
+    if (result.artifacts.manifest) paths.push(result.artifacts.manifest.path);
+  }
   for (const path of paths) {
     const data = current.read(path);
     if (data !== null) {
@@ -52,6 +57,16 @@ self.onmessage = async (event: MessageEvent<RequestMessage | CancelMessage>) => 
     if (cancelled === id) return;
     for (const document of message.documents ?? []) {
       current.write(document.name, document.bytes);
+    }
+    if (
+      message.operation === "export_split" &&
+      message.payload.output !== undefined &&
+      message.payload.output !== null
+    ) {
+      // MEMFS persists across runs in this worker, unlike a fresh CLI output directory. Clear the
+      // app-owned bundle and its ZIP before retrying so a previous export cannot make a new run fail.
+      current.removePath(message.payload.output);
+      current.removePath(`${message.payload.output}.zip`);
     }
     send({ type: "progress", id, state: "running", stage: message.operation });
     const result = JSON.parse(current.run(message.payload)) as AppResult;

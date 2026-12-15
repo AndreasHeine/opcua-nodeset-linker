@@ -106,6 +106,8 @@ export interface Engine {
   /** Read a file the engine wrote, or null when it is not in MEMFS. */
   read(path: string): Uint8Array | null;
   drop(name: string): void;
+  /** Remove a prior export file or directory within the worker workspace before retrying. */
+  removePath(path: string): void;
   memoryBytes(): number;
   close(): void;
 }
@@ -145,6 +147,20 @@ export async function boot(vendor = VENDOR): Promise<Engine> {
       } catch {
         // A document that is not in MEMFS is already released; nothing to do.
       }
+    },
+    removePath: (path) => {
+      if (!path.startsWith("/workspace/") || path.includes("..")) {
+        throw new Error(`refusing to remove path outside the worker workspace: ${path}`);
+      }
+      pyodide.runPython(`
+from pathlib import Path
+import shutil
+path = Path(${JSON.stringify(path)})
+if path.is_dir():
+    shutil.rmtree(path)
+else:
+    path.unlink(missing_ok=True)
+`);
     },
     memoryBytes: () =>
       (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0,

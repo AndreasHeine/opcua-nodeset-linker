@@ -70,17 +70,18 @@ export function setConfig(state: WorkspaceState, configText: string): WorkspaceS
   return invalidate({ ...state, configText, configError: null }, "config");
 }
 
-/** Operations a document change invalidates; a config change also invalidates the comparison. */
+/** Operations a document change invalidates; loading itself does not depend on configuration. */
 const DOWNSTREAM: Operation[] = ["load", "roots", "reduce", "validate", "explain", "export", "export_split"];
 
 /**
- * Which results a change invalidates.  Documents and configuration feed every semantic run, so
- * changing either makes the analysis, the explanation and both artifacts stale — a wizard that
- * kept offering a stale export would be the worst possible failure mode.
+ * Which results a change invalidates. Replacing documents invalidates the parse and every later
+ * operation. A policy edit leaves the loaded semantic model intact, but invalidates root resolution,
+ * analysis, explanations and artifacts; comparison results also depend on policy waivers.
  */
 export function invalidate(state: WorkspaceState, change: "documents" | "config"): WorkspaceState {
   const stale = new Set<Operation>(state.stale);
-  for (const operation of DOWNSTREAM) stale.add(operation);
+  const affected = change === "documents" ? DOWNSTREAM : DOWNSTREAM.filter((operation) => operation !== "load");
+  for (const operation of affected) stale.add(operation);
   if (change === "config") stale.add("diff");
   return { ...state, stale: [...stale], exportStatus: null };
 }
