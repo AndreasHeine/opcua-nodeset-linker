@@ -24,7 +24,8 @@ class TestImageBuild:
         text = dockerfile()
         assert 'COPY pyproject.toml README.md LICENSE ./' in text
         assert "COPY src ./src" in text
-        assert "python -m pip install --no-cache-dir --root /install" in text
+        assert "python -m pip install --no-cache-dir --prefix /install" in text
+        assert "--root" not in text, "--root prefixes the tree and hides the console script"
         assert "[dev]" not in text, "the suite must not enter the image"
         assert not any(f"COPY {name}" in text for name in ("tests", "examples", "scratch"))
 

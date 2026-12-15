@@ -17,7 +17,9 @@ COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 
 # Hatchling builds the wheel from the project metadata; the dev extras stay out of the image.
-RUN python -m pip install --no-cache-dir --root /install "."
+# A prefixed install produces a relocatable tree, so the console script lands in /install/bin and
+# the packages in /install/lib — which COPY maps onto /usr/local below.
+RUN python -m pip install --no-cache-dir --prefix /install "."
 
 FROM python:3.13-slim
 
