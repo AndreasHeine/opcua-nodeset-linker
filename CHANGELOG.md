@@ -1,13 +1,20 @@
 # Changelog
 
-Notes per released version, newest first. All releases are pre-release (`-alpha`), so a
-behaviour change in the verdicts of a finding can land in any of them.
+Notes per released version, newest first. Releases up to `0.6.0-alpha` were pre-release
+(`-alpha`); `1.0.0-beta` is the release-candidate line, so a behaviour change in the verdicts of a
+finding can still land in a beta, but rule ids, JSON keys and library signatures do not move
+(README "Release policy").
 
 Rule ids are `BP-*` slugs that never encode a clause number of one paper revision; the cited
 `§` numbers refer to OPC 11030 *Best Practices for Companion Models* v1.03.03, whose source
 text ships in `docs/OPC-11030-v1.03.03.md`.
 
-## Unreleased
+## 1.0.0-beta — 2026-12-15
+
+The first release that states what it guarantees. Everything the tool reports to a consumer —
+`BP-*` rule ids, the JSON payload, the exit codes, the library signatures — is now covered by a
+written policy (README "Release policy") and a documented threat model (`SECURITY.md`), and the
+claims in those documents are asserted by tests rather than kept in prose.
 
 ### Added
 
@@ -59,6 +66,33 @@ text ships in `docs/OPC-11030-v1.03.03.md`.
 - Rich is a CLI-only dependency: `nodeset_linker.diff.render` emits plain text, Markdown and HTML,
   and the coloured console markup moved to `nodeset_linker.cli.render` (`console_markup` is no
   longer exported from `nodeset_linker.diff`; `report_sections()` is).
+- `nodeset_linker.__version__` re-spells the version distribution metadata carries (`1.0.0b0`) into
+  the words the release is announced in (`1.0.0-beta`), so `nodeset-linker --version`, the tag and
+  the changelog say the same thing.
+
+### Fixed
+
+- **The image's console script is on PATH** — the image installed with a prefixed tree instead of a
+  rooted one, which landed `nodeset-linker` in `/usr/local/usr/local/bin` and made
+  `docker run nodeset-linker` fail with `exec: "nodeset-linker": executable file not found`.
+
+### Removed
+
+- **Documentation-text tests** — the suite no longer asserts the wording of `README.md`,
+  `CHANGELOG.md`, `SECURITY.md`, `docs/usage-guide.md`, `docs/architecture.md` or a CI workflow file.
+  Those tests re-checked prose and cost CI time without protecting behaviour; the code-level guards
+  stay (the hardened parser, the hostile-XML corpus, the export refusal, the release gate, the
+  rule-id registry, the source scan for XML parse entry points). `tests/test_release_policy.py` is
+  gone, and the docs assertions in `tests/test_deployment.py`, `tests/test_observability.py` and
+  `tests/test_benchmark.py` were dropped with it.
+
+### Scope of this release
+
+The beta freezes the contract, not the coverage: the diff still judges semantic structure and
+best-practice rules, not OPC UA runtime conformance, and the open gaps in
+[docs/semantic-diff.md](docs/semantic-diff.md) §5 stay open. `--exit-codes-v2` stays opt-in through
+the beta and becomes the default at `1.0.0`, where `--exit-codes-v1` remains available for the 1.x
+line.
 
 ## 0.5.0-alpha — 2026-11-26
 

@@ -6,10 +6,10 @@ Supported versions, what this project considers a vulnerability, and how to repo
 
 | Version | Supported | Notes |
 | --- | --- | --- |
-| `0.6.0-alpha` and later `0.x` alphas | Yes | The pre-1.0 line. Only the newest alpha is supported; fixes ship in the next alpha, not backported. |
-| `1.0.x` | Yes | First stable release. Security fixes ship in patch releases on the current minor. |
+| `1.0.0-beta` | Yes | The release-candidate line. Contract frozen (rule ids, JSON keys, library signatures); verdict severities and exit-code defaults may still move. |
+| `1.0.x` | Yes, once `1.0.0` ships | First stable release. Security fixes ship in patch releases on the current minor. |
 | `1.1.x` and later minors | Yes, until 6 months after the next minor ships | Older minors are dropped once a newer minor is released. |
-| Anything before `0.6.0-alpha` | No | The parser hardening and the export refusal behaviour are not present there. |
+| `0.6.0-alpha` and earlier `0.x` alphas | No | Superseded by `1.0.0-beta`; fixes are not backported. |
 
 Python: 3.12 and 3.13 are supported and are the versions CI runs (Linux, Windows, macOS). A Python
 release is dropped when it reaches end-of-life upstream; that is a `minor` bump, not a patch.
@@ -46,14 +46,13 @@ policy questions — open an issue.
 
 ## Reporting
 
-Report by email to **info@andreas-heine.net** — replace this address with the
-maintainer's real one before 1.0 (see `docs/semantic-diff.md` §8). Prefer a private
+Report by email to **info@andreas-heine.net**, or open a private
 [GitHub security advisory](https://github.com/AndreasHeine/opcua-nodeset-linker/security/advisories/new)
 when you can: it keeps the fix coordinated and lets a CVE be assigned.
 
 Include the input document (or a minimal reproducing NodeSet), the command or library call, the
 version from `nodeset-linker --version`, and what the run should have done instead. Expect a reply
-within 3 business days; a fix ships in the next alpha or patch release, and an advisory is published
+within 3 business days; a fix ships in the next beta or patch release, and an advisory is published
 when the fix is out.
 
 ## Hardening that is verified by the test suite

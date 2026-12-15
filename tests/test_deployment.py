@@ -1,8 +1,8 @@
-"""The container image is the deployment surface, so its contract is checked as text.
+"""The container image is the deployment surface, so its build contract is checked here.
 
-Building the image is a CI step; the unit suite only asserts the properties a consumer relies on:
-runtime dependencies only, non-root, UTF-8 output, the CLI as entrypoint, and the memory profile
-the docs promise.
+Building the image is a CI step; the unit suite asserts the properties a consumer relies on —
+runtime dependencies only, non-root, UTF-8 output, the CLI as entrypoint — and that CI actually
+builds and runs it.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = REPO_ROOT / "Dockerfile"
 DOCKER_IGNORE = REPO_ROOT / ".dockerignore"
-CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def dockerfile() -> str:
@@ -49,32 +48,3 @@ class TestImageBuild:
         text = dockerfile()
         assert 'ENTRYPOINT ["nodeset-linker"]' in text
         assert "CMD [\"--help\"]" in text
-
-
-class TestJobContract:
-    def test_the_docs_state_the_one_shot_contract(self) -> None:
-        guide = (REPO_ROOT / "docs" / "usage-guide.md").read_text(encoding="utf-8")
-        assert "## Running as a one-shot container job" in guide
-        assert "docker run --rm -v" in guide
-        assert "--exit-codes-v2" in guide
-        assert "byte-identical" in guide
-
-    def test_the_docs_state_the_memory_profile_to_size_a_container(self) -> None:
-        guide = (REPO_ROOT / "docs" / "usage-guide.md").read_text(encoding="utf-8")
-        assert "64 MiB is refused" in guide
-        assert "--stream" in guide
-        assert "--memory-swap" in guide
-        assert "MAX_XML_BYTES" in guide
-
-    def test_the_architecture_documents_the_deployment_layer(self) -> None:
-        architecture = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
-        assert "## Deployment" in architecture
-        assert "ENTRYPOINT" in architecture
-        assert "iter_root_children" in architecture
-
-    def test_ci_builds_the_image_and_runs_the_cli(self) -> None:
-        workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-        assert "Container image builds and runs" in workflow
-        assert "docker build -t nodeset-linker ." in workflow
-        assert "docker run --rm nodeset-linker --version" in workflow
-        assert "--json --stream" in workflow

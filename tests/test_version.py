@@ -151,6 +151,18 @@ class TestPackageVersion:
     has to report the release the tag and PyPI are built from.
     """
 
+    def test_metadata_spelling_is_reselled_into_the_words_a_release_uses(self) -> None:
+        """PEP 440 normalizes `1.0.0-beta` to `1.0.0b0`; a banner that prints the core is not the release."""
+        assert nodeset_linker._display_version("1.0.0b0") == "1.0.0-beta"
+        assert nodeset_linker._display_version("1.0.0a1") == "1.0.0-alpha.1"
+        assert nodeset_linker._display_version("1.4.0rc2") == "1.4.0-rc.2"
+        assert nodeset_linker._display_version("1.4.0") == "1.4.0"
+        assert nodeset_linker._display_version("1.0.0-beta") == "1.0.0-beta"
+
+    def test_a_claim_that_is_not_a_version_is_never_repaired_into_one(self) -> None:
+        for value in ("V2", "snapshot-3", "", "1.4.0a", "1.0.0+build2", "1.0.0.dev3", "1.0.0.post1"):
+            assert nodeset_linker._display_version(value) == value
+
     def test_module_version_matches_the_project_version(self) -> None:
         pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
         project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]

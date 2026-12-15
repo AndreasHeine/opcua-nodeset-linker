@@ -20,7 +20,7 @@ diffs two semantic models. `src/nodeset_linker/` is the only package; hatchling 
 ## Commands
 
 ```bash
-.venv\Scripts\python.exe -m pytest --no-cov -q                    # 989 tests, ~93s
+.venv\Scripts\python.exe -m pytest --no-cov -q                    # 971 tests, ~95s
 .venv\Scripts\python.exe -m pytest tests/test_diff.py::TestCli -q # one file/class/test
 .venv\Scripts\python.exe -m ruff check src tests scripts
 .venv\Scripts\python.exe -m mypy src

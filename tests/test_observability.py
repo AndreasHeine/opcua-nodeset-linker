@@ -25,7 +25,6 @@ from nodeset_linker.models.node import UANode
 from nodeset_linker.models.node_class import NodeClass, NodeRole
 from nodeset_linker.repository.model import build_model, load_nodesets
 from nodeset_linker.utils.logging import (
-    FAILURE_KINDS,
     LOGGER,
     configure,
     failure_record,
@@ -271,20 +270,3 @@ class TestVerboseOption:
         assert result.exit_code == 0
         assert stream_handlers() == []
         assert "nodeset_linker:" not in result.stderr
-
-
-class TestDocumentedContract:
-    def test_failure_kinds_and_exit_codes_are_documented(self) -> None:
-        guide = (REPO_ROOT / "docs" / "usage-guide.md").read_text(encoding="utf-8")
-        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        for kind in sorted(FAILURE_KINDS):
-            assert f"`{kind}`" in guide
-        assert "2 = input/usage" in guide
-        assert "3 = breaking" in guide
-        assert "4 = advisory" in guide
-        assert "5 = release verdict" in guide
-        assert "--exit-codes-v2" in readme
-        assert "--verbose" in readme
-
-    def test_the_shipped_paper_is_still_cited(self) -> None:
-        assert (REPO_ROOT / "docs" / "OPC-11030-v1.03.03.md").is_file()

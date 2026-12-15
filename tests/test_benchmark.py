@@ -7,13 +7,10 @@ the same script on the small test fixtures and check the budget and the machine-
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 from scripts.benchmark_diff import main
 from tests.conftest import DATA
-
-CI_WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
 
 
 class TestBudget:
@@ -77,18 +74,3 @@ class TestBudget:
         assert "impact:" in text
         assert "render:" in text
         assert "budget: 30.000s (within)" in text
-
-
-class TestCiWiring:
-    def test_the_workflow_runs_the_fixture_pair_with_a_budget(self) -> None:
-        workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-        assert "Diff benchmark within budget" in workflow
-        assert "examples/demo3/original.xml examples/demo3/modified.xml" in workflow
-        assert "--budget" in workflow
-        assert "--json" in workflow
-        assert "diff-benchmark" in workflow  # the artifact name a reviewer downloads
-
-    def test_the_fixture_pair_ships_in_the_repository(self) -> None:
-        root = CI_WORKFLOW.resolve().parents[2]
-        assert (root / "examples" / "demo3" / "original.xml").is_file()
-        assert (root / "examples" / "demo3" / "modified.xml").is_file()

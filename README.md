@@ -12,6 +12,10 @@ with impact reports and CI-ready release gates. No server or OPC UA stack requir
 
 Reduced exports can leave declared external models to be supplied by the importing application.
 
+**Status: `1.0.0-beta`.** The contract is frozen (rule ids, JSON keys, exit codes, library
+signatures — see [Release policy](#release-policy)); verdict severities and the exit-code default can
+still move until `1.0.0`.
+
 
 For the broader project vision and target users, see the [project exposé](docs/expose.md).
 
@@ -699,16 +703,20 @@ how to report a vulnerability.
   `pyproject.toml`; `constraints.txt` pins what CI resolves, so a dependency upgrade is a deliberate
   change rather than a surprise.
 
-### Plan for 1.0
+### Path from `1.0.0-beta` to `1.0.0`
+
+The beta freezes the contract; these are the remaining steps before the stable release.
 
 1. Close the P0 gap in `docs/semantic-diff.md` §8 — identifier-move classification is already done;
    the bundle-aware diff and graceful merge degradation (§7.3.10) are the remaining blockers.
-2. Make `--exit-codes-v2` the default and keep `--exit-codes-v1` for the 1.x line.
+2. Make `--exit-codes-v2` the default and keep `--exit-codes-v1` for the 1.x line. Through the beta
+   it stays opt-in, so a pipeline written against `1` keeps working while it migrates.
 3. Freeze the rule-id registry: `docs/best-practices-alignment.md` states every OPC 11030 clause as
    `aligned`/`stricter`/`looser`/`not checked`, with no `not checked` left for a clause the diff claims.
-4. Real security contact in `SECURITY.md` and a published support matrix.
-5. Drop `-alpha` from the version, and keep the demo reports (`examples/demo3`, `examples/demo4`)
-   byte-for-byte fresh in CI as the artifact contract.
+4. Confirm the security contact in `SECURITY.md` is monitored (the matrix is published and the
+   address is real; what is missing is a response SLA that is actually kept).
+5. Drop the pre-release marker from the version and keep the demo reports (`examples/demo3`,
+   `examples/demo4`) byte-for-byte fresh in CI as the artifact contract.
 
 ## Architecture
 
