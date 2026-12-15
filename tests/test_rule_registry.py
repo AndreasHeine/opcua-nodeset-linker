@@ -14,13 +14,17 @@ from pathlib import Path
 import pytest
 
 from nodeset_linker.diff import PAPER, Severity, verdict
-from nodeset_linker.diff.engine import _METADATA_RULES
+from nodeset_linker.diff.changes.common import _METADATA_RULES
 from nodeset_linker.diff.rules import KNOWN_KINDS, rule_ids, table_rules
 from nodeset_linker.utils.errors import RuleError
 
 SRC = Path(__file__).parent.parent / "src" / "nodeset_linker" / "diff"
-#: Every module that calls verdict().
-EMITTERS = [SRC / "engine.py", SRC / "release.py"]
+#: Every module that calls verdict(): the dispatcher, the release gate and the change modules.
+EMITTERS = [
+    SRC / "engine.py",
+    SRC / "release.py",
+    *sorted((SRC / "changes").glob("*.py")),
+]
 
 #: Kinds the engine passes as a variable (`verdict(kind)`) or builds from data.  They are
 #: listed explicitly so the AST scan below does not have to infer them.

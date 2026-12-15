@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Self
 
-from nodeset_linker.diff.identity import Identity, _identity_text, _reference_name, identity
+from nodeset_linker.diff.identity import Identity, identity, identity_text, reference_name
 from nodeset_linker.models.identifiers import UA_NAMESPACE_URI, ExpandedNodeId
 from nodeset_linker.models.namespace import alias_from_uri
 from nodeset_linker.models.node import UANode, UAVariable
@@ -39,11 +39,11 @@ class ModelIndex:
         children: dict[str, list[str]] = {}
         arguments: dict[str, list[ExpandedNodeId]] = {}
         for node in nodes.values():
-            own = _identity_text(node.node_id)
+            own = identity_text(node.node_id)
             for reference in node.references:
-                if _reference_name(reference) != "HasSubtype":
+                if reference_name(reference) != "HasSubtype":
                     continue
-                target = _identity_text(reference.target)
+                target = identity_text(reference.target)
                 parent, child = (own, target) if reference.is_forward else (target, own)
                 parents[child] = tuple(sorted({*parents.get(child, ()), parent}))
                 children.setdefault(parent, []).append(child)
@@ -54,11 +54,11 @@ class ModelIndex:
                     *(
                         ref.target
                         for ref in node.references
-                        if _reference_name(ref) == "HasProperty" and not ref.is_forward
+                        if reference_name(ref) == "HasProperty" and not ref.is_forward
                     ),
                 ]
                 for method_id in method_ids:
-                    arguments.setdefault(_identity_text(method_id), []).append(node.node_id)
+                    arguments.setdefault(identity_text(method_id), []).append(node.node_id)
         return cls(
             model=model,
             nodes=nodes,

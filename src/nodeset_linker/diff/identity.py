@@ -17,27 +17,27 @@ def identity(node_id: ExpandedNodeId) -> Identity:
     return (node_id.namespace, node_id.identifier, node_id.server_uri)
 
 
-def _reference_name(ref: Reference) -> str:
+def reference_name(ref: Reference) -> str:
     """The name of a reference's type, as the document spelled it."""
     return ref.type_name or (str(ref.reference_type) if ref.reference_type is not None else "")
 
 
-def _identity_text(node_id: ExpandedNodeId) -> str:
+def identity_text(node_id: ExpandedNodeId) -> str:
     """Internal text key for an ExpandedNodeId; never use this in user-facing output."""
     return _IDENTITY_SEPARATOR.join(
         (node_id.namespace, node_id.identifier.as_xml(), node_id.server_uri or "")
     )
 
 
-def _identity_parts(identity_text: str) -> tuple[str, str, str | None]:
+def identity_parts(key: str) -> tuple[str, str, str | None]:
     """The namespace, identifier and server an identity text encodes."""
-    namespace, local, server = identity_text.split(_IDENTITY_SEPARATOR)
+    namespace, local, server = key.split(_IDENTITY_SEPARATOR)
     return namespace, local, server or None
 
 
-def _identity_node(identity_text: str) -> ExpandedNodeId:
+def identity_node(key: str) -> ExpandedNodeId:
     """The identifier an identity text describes."""
-    namespace, local, server = _identity_parts(identity_text)
+    namespace, local, server = identity_parts(key)
     return ExpandedNodeId(
         identifier=NodeId.parse(local), namespace_uri=namespace, server_uri=server
     )
