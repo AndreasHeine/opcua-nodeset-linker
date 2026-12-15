@@ -82,6 +82,40 @@ jobs:
         if: failure()
         run: echo "Run 'python scripts/regenerate_demo_reports.py' and commit the regenerated examples/demo3 and examples/demo4 reports."
 
+  diff-benchmark:
+    name: Diff benchmark within budget
+    runs-on: ubuntu-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path:
+            pyproject.toml
+            constraints.txt
+      - name: Install project and development dependencies
+        run: python -m pip install -e ".[dev]" -c constraints.txt
+      - name: Benchmark the committed demo fixture pair
+        # examples/demo3 original/modified is ~927 KB per side, the largest pair that ships in the
+        # repository.  The budget is deliberately generous: it guards a regression that makes the
+        # pipeline orders of magnitude slower, not ordinary machine variance.  Timings are uploaded
+        # so a reviewer can compare them across a PR without re-running anything.
+        run: >
+          mkdir -p out &&
+          python scripts/benchmark_diff.py
+          examples/demo3/original.xml examples/demo3/modified.xml
+          --budget 15 --json > out/benchmark.json
+      - name: Upload the timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diff-benchmark
+          path: out/benchmark.json
+          if-no-files-found: ignore
+
   quality:
     name: Ruff and mypy
     runs-on: ubuntu-latest

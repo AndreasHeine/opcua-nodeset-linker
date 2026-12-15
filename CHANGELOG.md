@@ -15,6 +15,10 @@ text ships in `docs/OPC-11030-v1.03.03.md`.
   stderr (`kind`, `message`, `exit_code`, plus `rule_id`, `severity` and `gate` when they apply)
   instead of prose; stdout stays the report payload. Failure kinds are `usage`, `parse`,
   `validation`, `export`, `waiver` and `gate`.
+- **Benchmark budget** — `scripts/benchmark_diff.py` gains `--budget SECONDS` (exit 1 when the
+  pipeline exceeds it) and `--json`; CI runs it on the committed `examples/demo3` fixture pair on
+  the Linux leg and uploads the timings as the `diff-benchmark` artifact. It stays out of the unit
+  suite.
 - **`--verbose`** — prints the library's stdlib `logging` records (dropped references, omitted
   class-illegal attributes, tolerated merge conflicts, scoping) on stderr.
 - **`nodeset_linker.utils.logging`** — the package logger with a `NullHandler` (silent by default),
