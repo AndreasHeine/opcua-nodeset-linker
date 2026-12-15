@@ -30,6 +30,17 @@ text ships in `docs/OPC-11030-v1.03.03.md`.
   released before the next arrives, so peak memory tracks the nodes instead of a DOM tree. The
   hardened parser options and the byte cap are the same ones the document-wide path uses; the cap
   is enforced while reading.
+- **Property-based invariants** — `tests/test_property_invariants.py` (hypothesis) generates NodeSets and
+  asserts the identity claim the diff layer rests on: a namespace re-index, a shuffled node order and an
+  exported copy all diff as identical, a closure export ships exactly the closure and stays
+  self-contained, and re-exporting a reduced document changes nothing it kept. The sample count drops
+  when `CI` is set so the OS/Python matrix stays fast.
+- **Hostile XML corpus** — `tests/test_hostile_xml.py` asserts entity bombs stay unresolved, XXE and
+  external DTD declarations never read a file or reach the network, oversized documents are refused
+  before parsing and while streaming (including a document larger than it claimed), libxml2's nesting
+  depth limit is reported as a `ParseError`, and malformed, wrong-root, empty and missing inputs fail
+  through every entry point — `parse_xml`, `parse_fragment`, `iter_root_children`, `parse_nodeset`,
+  `load_nodesets` and the CLI, with and without `--stream`.
 - **Container image** — `Dockerfile` builds the library plus the CLI with the runtime dependencies
   only (no dev extras, test data or examples) and runs as a non-root user with `/work` mounted;
   `ENTRYPOINT ["nodeset-linker"]` makes the image a one-shot job whose arguments are the CLI's own.
