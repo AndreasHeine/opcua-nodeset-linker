@@ -210,12 +210,23 @@ class TestDefinitionChanges:
 
 class TestReferenceChanges:
     def test_reference_added_and_removed(self, tmp_path) -> None:
-        new = BASE.replace(
+        # Do not keep the reverse spelling of the relationship being removed, or put
+        # the added relationship in the old model through its inverse declaration.
+        old = BASE.replace(
+            '      <Reference ReferenceType="HasModellingRule">i=80</Reference>\n'
+            '      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2200</Reference>',
+            '      <Reference ReferenceType="HasModellingRule">i=80</Reference>',
+        ).replace(
+            '      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2200</Reference>\n',
+            "",
+            1,
+        )
+        new = old.replace(
             '      <Reference ReferenceType="HasInterface">ns=1;i=2100</Reference>\n'
             '      <Reference ReferenceType="HasComponent">ns=1;i=2201</Reference>',
             '      <Reference ReferenceType="HasComponent">ns=1;i=2300</Reference>',
         )
-        _, _, diff = diff_texts(tmp_path, BASE, new)
+        _, _, diff = diff_texts(tmp_path, old, new)
         modified = {entry.label: entry for entry in diff.modified}
         areas = [change.area for change in modified["MSSControllerInstance"].changes]
         # An Interface is judged as a hierarchy change (§3.2.3), components as references.
@@ -326,6 +337,77 @@ class TestReferenceChanges:
         # renamed declaration is the finding (§3.2.17).
         assert labels(diff.modified) == {"HasTagged"}
         assert diff.breaking[0].rule_id == "BP-BrowseName-Immutable"
+
+    @pytest.mark.parametrize("old_side,new_side", [("both", "forward"), ("forward", "both"),
+                                                     ("forward", "inverse"), ("inverse", "forward")])
+    def test_opposite_reference_spelling_is_the_same_edge(self, old_side, new_side) -> None:
+        source = in_namespace(make_object("Transition", 7920), Machinery_NS)
+        target = in_namespace(make_object("Executing", 7921), Machinery_NS)
+        forward = Reference(target=target.node_id, reference_type=node_id(51), type_name="FromState")
+        inverse = Reference(
+            target=source.node_id, reference_type=node_id(51), type_name="FromState", is_forward=False
+        )
+
+        def model(side):
+            return build_model([
+                replace(source, references=(forward,) if side in {"forward", "both"} else ()),
+                replace(target, references=(inverse,) if side in {"inverse", "both"} else ()),
+            ])
+
+        diff = diff_models(model(old_side), model(new_side))
+        assert diff.is_empty
+        assert not diff.breaking
+
+    @pytest.mark.parametrize("old_side,new_side", [("both", "forward"), ("forward", "inverse")])
+    def test_interface_direction_is_normalized_on_implementer(self, old_side, new_side) -> None:
+        implementation = in_namespace(make_object_type("MachineType", 7926), Machinery_NS)
+        interface = in_namespace(make_object_type("IEquipment", 7927), Machinery_NS)
+        forward = Reference(target=interface.node_id, reference_type=node_id(17603), type_name="HasInterface")
+        inverse = Reference(
+            target=implementation.node_id, reference_type=node_id(17603),
+            type_name="HasInterface", is_forward=False,
+        )
+
+        def model(side):
+            return build_model([
+                replace(implementation, references=(forward,) if side in {"forward", "both"} else ()),
+                replace(interface, references=(inverse,) if side in {"inverse", "both"} else ()),
+            ])
+
+        assert diff_models(model(old_side), model(new_side)).is_empty
+        assert diff_models(model(new_side), model(old_side)).is_empty
+        removed = diff_models(model("inverse"), build_model([implementation, interface]))
+        assert [(item.label, item.rule_id) for item in removed.breaking] == [
+            ("MachineType", "BP-Interface-Removed")
+        ]
+
+    def test_removed_relationship_is_not_hidden_by_old_inverse(self) -> None:
+        source = in_namespace(make_object("Transition", 7922), Machinery_NS)
+        target = in_namespace(make_object("Executing", 7923), Machinery_NS)
+        forward = Reference(target=target.node_id, reference_type=node_id(51), type_name="FromState")
+        inverse = Reference(
+            target=source.node_id, reference_type=node_id(51), type_name="FromState", is_forward=False
+        )
+        diff = diff_models(
+            build_model([replace(source, references=(forward,)), replace(target, references=(inverse,))]),
+            build_model([source, target]),
+        )
+        assert diff.breaking
+        assert all(item.rule_id == "BP-Reference-Removed" for item in diff.breaking)
+
+    def test_opposite_reference_does_not_hide_duplicate_removal(self) -> None:
+        source = in_namespace(make_object("Transition", 7924), Machinery_NS)
+        target = in_namespace(make_object("Executing", 7925), Machinery_NS)
+        forward = Reference(target=target.node_id, reference_type=node_id(51), type_name="FromState")
+        inverse = Reference(
+            target=source.node_id, reference_type=node_id(51), type_name="FromState", is_forward=False
+        )
+        diff = diff_models(
+            build_model([replace(source, references=(forward, forward)), target]),
+            build_model([source, replace(target, references=(inverse,))]),
+        )
+        changes = [change for entry in diff.modified for change in entry.changes]
+        assert any(change.subject.endswith("(2 -> 1)") for change in changes)
 
     def test_duplicated_reference_that_disappears_is_reported(self) -> None:
         member = in_namespace(make_object_type("TaggedMember", 7914), Machinery_NS)
@@ -2126,7 +2208,13 @@ class TestBestPracticeRules:
         assert diff.modified[0].rule_id == "BP-Member-Text"
 
     def test_optional_component_detach_is_breaking(self, tmp_path) -> None:
-        new = BASE.replace('      <Reference ReferenceType="HasComponent">ns=1;i=2201</Reference>\n', "")
+        new = BASE.replace(
+            '      <Reference ReferenceType="HasComponent">ns=1;i=2201</Reference>\n', ""
+        ).replace(
+            '      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2200</Reference>\n',
+            "",
+            1,
+        )
         _, _, diff = diff_texts(tmp_path, BASE, new)
         # §3.2.16: detaching an optional declaration still breaks a consumer that browsed it.
         assert diff.breaking

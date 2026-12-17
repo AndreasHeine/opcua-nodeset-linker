@@ -94,8 +94,14 @@ def _hierarchy_changes(
                 verdict=rule,
             )
         )
-    old_interfaces = {_resolve(target, moved) for target in _interface_targets(old_node)}
-    new_interfaces = {_resolve(target, moved) for target in _interface_targets(new_node)}
+    old_interfaces = {
+        _resolve(target, moved)
+        for target in old.interfaces.get(identity_text(old_node.node_id), ())
+    }
+    new_interfaces = {
+        _resolve(target, moved)
+        for target in new.interfaces.get(identity_text(new_node.node_id), ())
+    }
     for target in sorted(old_interfaces - new_interfaces):
         original = back.get(target, target)
         changes.append(
@@ -380,14 +386,6 @@ def _base_type(node: UANode) -> str | None:
         if reference_name(ref) == "HasSubtype" and not ref.is_forward:
             return identity_text(ref.target)
     return None
-
-def _interface_targets(node: UANode) -> set[str]:
-    """Identity texts of the Interfaces a type implements."""
-    return {
-        identity_text(ref.target)
-        for ref in node.references
-        if reference_name(ref) == "HasInterface"
-    }
 
 def _subtype_children(node: UANode) -> set[str]:
     """Identity texts of the subtypes a type declares forward (§3.2.9, §3.2.15)."""

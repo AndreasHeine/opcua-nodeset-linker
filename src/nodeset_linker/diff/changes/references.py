@@ -52,8 +52,9 @@ def _reference_changes(
     The key is the *identifier* of the reference type, never its browse name: `HasEncoding`
     and `i=38` are one reference, and renaming the declaration is a finding on that declaration,
     not a removal plus an addition on every node that points at it.
-    Multiplicity counts: a reference declared twice in the old model and once in the new one is
-    a change, not an unchanged reference — a `set` used to hide that.
+    A reference serialized on the opposite endpoint describes the same relationship. When
+    an explicit spelling disappears, check that endpoint before reporting a change. Explicit
+    duplicates still count: two declarations reduced to one remain a finding.
     A target that only moved identifier is resolved through the paired move: the move is a
     finding on the node itself, and must not read here as a detached child (§3.2.16, §3.2.17).
     """
@@ -71,6 +72,12 @@ def _reference_changes(
             continue
         old_count = old_counts.get(key, 0)
         new_count = new_counts.get(key, 0)
+        # An inverse declaration on the other endpoint is the same logical edge, not a
+        # removal/addition. Only fill an absent spelling; preserve explicit multiplicity.
+        if old_count == 0 and _opposite_declared(old, old_node, key, moved, back):
+            old_count = 1
+        if new_count == 0 and _opposite_declared(new, new_node, key, moved, {}):
+            new_count = 1
         # A move of the target's identifier is reported once, on the node that moved.
         if old_count > new_count:
             original = back.get(target, target)
@@ -121,6 +128,23 @@ def _reference_changes(
                     )
                 )
     return changes
+
+
+def _opposite_declared(
+    index: ModelIndex,
+    owner: UANode,
+    key: tuple[str, str, bool],
+    moved: Mapping[str, str],
+    back: Mapping[str, str],
+) -> bool:
+    """Whether the other endpoint spells this same edge in the opposite direction."""
+    type_identity, target, is_forward = key
+    other = _lookup(index, back.get(target, target))
+    if other is None:
+        return False
+    opposite = (type_identity, _resolve(identity_text(owner.node_id), moved), not is_forward)
+    return any(_resolved_key(ref, moved) == opposite for ref in other.references)
+
 
 def _reference_type_label(index: ModelIndex, type_identity: str, name: str) -> str:
     """The name a report shows for a reference type.
