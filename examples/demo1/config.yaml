@@ -18,7 +18,7 @@ external:
   # - http://opcfoundation.org/UA/Machinery/Jobs/
   # - http://opcfoundation.org/UA/ISA95-JOBCONTROL_V2/
 
-output: examples/demo1/reduced.xml
+output: out/demo1.xml
 
 validate_before_export: true
 mark_namespace_subsets: true

@@ -56,6 +56,31 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
+  companion-models:
+    name: Official companion-model integration
+    runs-on: ubuntu-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path:
+            pyproject.toml
+            constraints.txt
+      - name: Install project, development dependencies and asyncua
+        run: python -m pip install -e ".[dev,asyncua]" -c constraints.txt
+      - name: Report the pinned submodule revision
+        run: git submodule status UA-Nodeset
+      - name: Validate, reduce and reload the official models
+        # Explicit selection keeps large submodule inputs out of the regular coverage matrix.
+        # A missing submodule fails the tests rather than silently skipping the CI gate.
+        run: python -m pytest tests/integration/companion_models.py --no-cov -q -s -rx
+
   demo-reports:
     name: Demo reports are fresh
     runs-on: ubuntu-latest

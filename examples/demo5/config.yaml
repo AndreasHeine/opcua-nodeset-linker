@@ -1,0 +1,17 @@
+# Paths are relative to the repository root; initialize UA-Nodeset first.
+nodesets:
+  - UA-Nodeset/Schema/Opc.Ua.NodeSet2.xml
+  - UA-Nodeset/DI/Opc.Ua.Di.NodeSet2.xml
+  - UA-Nodeset/IA/Opc.Ua.IA.NodeSet2.xml
+  - UA-Nodeset/Machinery/Opc.Ua.Machinery.NodeSet2.xml
+
+mode: STRICT
+roots:
+  - nodeid=nsu=http://opcfoundation.org/UA/Machinery/;i=1007
+
+# The consumer must provide the OPC UA Core model.
+external:
+  - http://opcfoundation.org/UA/
+output: out/demo5.xml
+validate_before_export: true
+mark_namespace_subsets: true

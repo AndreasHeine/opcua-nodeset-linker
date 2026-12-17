@@ -29,8 +29,9 @@ own server produces (`svr=0`), so re-exporting a file never invents a difference
 Consequences of this design (tests in `tests/test_diff.py`, `TestIdentityNotXml`):
 
 * reordered nodes, whitespace, comments: **no change**;
-* a reassigned `NamespaceIndex` (e.g. Machinery moves from index 1 to 2 behind a filler
-  namespace): **no change**;
+* a reassigned `NamespaceIndex` in parsed node identities and datatype attributes (e.g. Machinery
+  moves from index 1 to 2 behind a filler namespace): **no change**. Identifiers inside raw values
+  and method arguments are a known exception (see §5.2);
 * `DataType="String"` vs `DataType="i=12"`: **no change** — datatype attributes are compared
   through resolved identifiers, not raw XML spellings;
 * a node whose identifier changed while namespace, server, BrowseName and NodeClass stayed equal
@@ -38,8 +39,9 @@ Consequences of this design (tests in `tests/test_diff.py`, `TestIdentityNotXml`
 * a node that gains, loses or changes a `ServerUri`: **a removal plus an addition** — it is a
   different node, not the same one spelled differently.
 
-Nothing in `diff/` looks at XML. The module sits above `repository/` and `graph/`; it consumes
-`SemanticModel` and `SemanticGraph` and never re-parses documents.
+The diff sits above `repository/` and `graph/` and consumes `SemanticModel` and `SemanticGraph`
+rather than re-parsing documents. Some value and argument comparisons still use XML fragments
+preserved in that model, with the limitations described in §5.2.
 
 ## 2. How the engine works (`diff/engine.py`)
 
@@ -366,7 +368,10 @@ the `clause` it comes from, so the mapping lives in the report rather than in a 
    identifier, the declaration supplies the name.
 7. **Reference multiplicity is invisible** *(closed)*. Keys go into a `Counter`, so a reference
    declared twice in the old model and once in the new one is reported, with the count in the
-   subject (`HasComponent -> TaggedMember (2 -> 1)`).
+   subject (`HasComponent -> TaggedMember (2 -> 1)`). An omitted forward or inverse spelling is
+   not a removal when the opposite endpoint still declares the same edge; `HasInterface` is
+   indexed by implementer regardless of direction. Genuine removals and duplicate counts remain
+   visible. The pinned Machinery release comparison exercises both reference directions.
 
 ### 5.2 Content-level gaps
 
@@ -379,20 +384,24 @@ the `clause` it comes from, so the mapping lives in the report rather than in a 
 9. **`<Value>` is compared as whitespace-normalized text only** *(partly closed)*. What is
    closed: the identifiers a value points at — `TypeId` / `DataType` with an `<Identifier>`
    inside an ExtensionObject — are extracted while parsing, an unresolvable spelling is a
-   `ParseError` instead of a silently dropped dependency, and they are diffed semantically as
-   `ValueDependencies` (`BP-ValueDependency-Changed`, advisory, §3.2.17, §3.2.12): the value now
-   means another node. Encoding-relevant edits are breaking where they are contract — an enum or
+   `ParseError` instead of a silently dropped dependency, and reported as `ValueDependencies`
+   (`BP-ValueDependency-Changed`, advisory, §3.2.17, §3.2.12). The comparison currently also
+   includes the original spelling, so reindexed values can produce false advisories even when the
+   resolved identifiers are equal. Encoding-relevant edits are breaking where they are contract — an enum or
    OptionSet number, a Structure field type, a Union alternative (§3.2.4 - §3.2.8). What stays:
    the raw text of a `<Value>` is compared whitespace-normalized and reads as instance data
    (`BP-Value-InstanceData`, §3.2.17), which is the paper's stance for instance values; nothing
    yet checks a value against the `DataType` of its node (gap 11).
-10. **Method signatures had no dedicated diff** *(closed)*. `_method_changes` states one
+10. **Method signature comparison** *(partly closed)*. `_method_changes` states one
     `BP-MethodSignature-Immutable` break per method when argument count, order, `DataType`,
     `ValueRank`, `ArrayDimensions`, the spelled argument list or `MethodDeclarationId` move
     (§3.2.11); the argument variable stays silent for those, so the same break is not stated
     twice. Text on an argument and a `HasArgumentDescription` reference that appears or
     disappears are information (§5): they document an argument, they do not change what a
-    caller passes.
+    caller passes. Open: the spelled argument list and `MethodDeclarationId` can contain
+    document-local namespace indexes. A merged-versus-split export of the official Showcase
+    currently reports false `BP-MethodSignature-Immutable` findings when those indexes differ;
+    see `tests/integration/companion_models.py`. Do not use that diff as an equivalence gate.
 11. **No value-vs-datatype consistency check.** A variable whose declared `DataType` changes
     while its `<Value>` still carries the old type (demo3's intentional incompatibility) is
     reported as a datatype change, but nothing flags the value/type mismatch itself.

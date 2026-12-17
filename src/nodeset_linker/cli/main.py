@@ -224,6 +224,16 @@ def examples() -> None:
             "nodeset-linker diff examples/demo4/original.xml examples/demo4/modified.xml "
             "--impact --fail-on-breaking",
         ),
+        (
+            "demo5",
+            "official Machinery type (requires submodule)",
+            "nodeset-linker link examples/demo5/config.yaml --output out/demo5.xml",
+        ),
+        (
+            "companion-showcase",
+            "machine instance with official companions (requires submodule)",
+            "nodeset-linker analyze examples/companion-showcase/config.yaml",
+        ),
     )
     for name, purpose, command in rows:
         console.print(f"[bold]{name}[/] - {purpose}", soft_wrap=True)

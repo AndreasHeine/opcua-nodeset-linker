@@ -133,6 +133,31 @@ def test_bad_ref_is_rejected_before_any_download(script, tmp_path, monkeypatch, 
         assert "invalid ref" in capsys.readouterr().out
 
 
+def test_local_sources_preserve_subdirectories_and_report_missing_files(
+    script, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(script, "OFFICIAL_FILES", ["one/model.xml", "two/model.xml"])
+    with pytest.raises(OSError, match="initialize the submodule"):
+        script.local_sources(tmp_path)
+    for name in script.OFFICIAL_FILES:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("<UANodeSet/>", encoding="utf-8")
+    assert script.local_sources(tmp_path) == [tmp_path / name for name in script.OFFICIAL_FILES]
+
+
+def test_missing_local_source_fails_without_downloading(script, tmp_path, monkeypatch, capsys) -> None:
+    def explode(*args, **kwargs):
+        raise AssertionError("local mode must not download")
+
+    monkeypatch.setattr(script, "fetch", explode)
+    monkeypatch.setattr(
+        sys, "argv", ["check_official_nodesets", "--submodule", str(tmp_path / "missing")]
+    )
+    assert script.main() == 1
+    assert "initialize the submodule" in capsys.readouterr().out
+
+
 def test_interrupted_download_leaves_no_cache_entry(script, tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(script, "urlopen", lambda url, timeout=None: InterruptedResponse())
     with pytest.raises(OSError, match=r"download of .* failed"):

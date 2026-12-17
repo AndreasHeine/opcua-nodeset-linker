@@ -200,6 +200,11 @@ two configurations, then demonstrates semantic diff, impact analysis, and a brea
 [Demo 4](examples/demo4/README.md) changes a standard Machinery Identification
 property's datatype and tightens another property's modelling rule from Optional to
 Mandatory, both naturally retained by the showcase root.
+[Demo 5](examples/demo5/README.md) reduces the official Machinery companion model from the pinned
+`UA-Nodeset` submodule and includes a separately run integration test. The
+[Companion Showcase](examples/companion-showcase/README.md) combines the real machine instance
+with official companion NodeSets, demonstrates a server/client read using the older compatible
+input set, and reviews a real Machinery upgrade with the instance as context.
 
 Keys of a custom rule are `namespace`, `browseName`, `nodeClass` and `modellingRule`; `namespace`
 and `browseName` values may contain globs, `modellingRule` takes the exact rule spellings

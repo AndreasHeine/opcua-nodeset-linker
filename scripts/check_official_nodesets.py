@@ -1,13 +1,14 @@
 """Check the linker against the official OPC UA NodeSet files.
 
-Downloads the standard nodesets into ``scratch/nodesets`` (if they are not there), then runs
-them through the linker and validates both the sources and the produced file against the
-official ``UANodeSet.xsd``.  Nothing here is a unit test: the files are several megabytes and
-come from the network, so this runs by hand.
+Downloads the standard nodesets into ``scratch/nodesets`` (if they are not there), or uses a
+local UA-Nodeset checkout with ``--submodule``. Runs them through the linker and validates the
+sources and produced file against the repository's ``UANodeSet.xsd``. The files are several
+megabytes, so the real-file check runs separately from the ordinary unit tests.
 
     python scripts/check_official_nodesets.py
     python scripts/check_official_nodesets.py --root browseName=IMachineryEquipmentType
     python scripts/check_official_nodesets.py --ref 1.05.05   # pin the nodeset source
+    python scripts/check_official_nodesets.py --submodule UA-Nodeset  # use local files
 
 The exit status is 0 only when *everything* passed: every source against the XSD and
 semantically, the reduction, and the written file against both as well.  A source that does
@@ -95,6 +96,18 @@ def fetch(directory: Path, ref: str) -> list[Path]:
     return paths
 
 
+def local_sources(directory: Path) -> list[Path]:
+    """Use the same official files from a checked-out UA-Nodeset repository."""
+    paths = [directory / name for name in OFFICIAL_FILES]
+    missing = [str(path) for path in paths if not path.is_file()]
+    if missing:
+        raise OSError(
+            f"missing local NodeSets: {', '.join(missing)}; "
+            "initialize the submodule with git submodule update --init"
+        )
+    return paths
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
@@ -141,11 +154,16 @@ def schema_failures(paths: list[Path], xsd: XMLSchema) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dir", default="scratch/nodesets", help="where the official files live")
     parser.add_argument(
+        "--dir", default="scratch/nodesets", help="download cache and reduced output directory"
+    )
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
         "--ref",
-        default="latest",
         help="UA-Nodeset branch, tag or commit to download from (default: latest, which moves)",
+    )
+    source.add_argument(
+        "--submodule", type=Path, help="use local UA-Nodeset files instead of downloading"
     )
     parser.add_argument(
         "--root",
@@ -155,8 +173,9 @@ def main() -> int:
     )
     options = parser.parse_args()
 
-    if not REF_PATTERN.fullmatch(options.ref):
-        print(f"invalid ref: {options.ref!r} (expected a branch, tag or commit name)")
+    ref = options.ref if options.ref is not None else "latest"
+    if not REF_PATTERN.fullmatch(ref):
+        print(f"invalid ref: {ref!r} (expected a branch, tag or commit name)")
         return 1
     if not SCHEMA.exists():
         print(f"missing schema: {SCHEMA}")
@@ -167,13 +186,17 @@ def main() -> int:
         print(f"cannot parse schema: {exc}")
         return 1
     print(f"schema: {SCHEMA} - {schema_version(SCHEMA)}")
-    print(f"source: OPCFoundation/UA-Nodeset ref={options.ref}")
-
     try:
-        sources = fetch(Path(options.dir), options.ref)
+        if options.submodule is not None:
+            print(f"source: local UA-Nodeset at {options.submodule}")
+            sources = local_sources(options.submodule)
+        else:
+            print(f"source: OPCFoundation/UA-Nodeset ref={ref}")
+            sources = fetch(Path(options.dir), ref)
     except OSError as exc:
-        print(f"cannot fetch official nodesets: {exc}")
+        print(f"cannot load official nodesets: {exc}")
         return 1
+    Path(options.dir).mkdir(parents=True, exist_ok=True)
     failures = schema_failures(sources, xsd)
     for source in sources:
         print(

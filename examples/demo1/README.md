@@ -73,8 +73,8 @@ nodeset-linker explain --node "nsu=http://umati.org/UA/ShowCaseMachineTool/;i=50
 nodeset-linker link examples\demo1\config.yaml
 ```
 
-The output is `examples\demo1\reduced.xml`. The output folder is created automatically.
-You can choose another output path:
+The output is `out\demo1.xml`; the committed `examples\demo1\reduced.xml` is not overwritten.
+The output folder is created automatically. You can choose another output path:
 
 ```powershell
 nodeset-linker link examples\demo1\config.yaml --output examples\demo1\out\machine-tool.xml
@@ -87,8 +87,8 @@ warnings do not.
 ## 4. Validate the written file
 
 ```powershell
-nodeset-linker stats examples\demo1\reduced.xml
-nodeset-linker validate examples\demo1\reduced.xml --schema tests\data\schema\UANodeSet.xsd
+nodeset-linker stats out\demo1.xml
+nodeset-linker validate out\demo1.xml --schema tests\data\schema\UANodeSet.xsd
 ```
 
 The current configuration writes 1,110 node declarations. The exported files pass the
@@ -132,8 +132,9 @@ NodeSet.
 
 ## Import into an asyncua server
 
-The demo server imports `reduced.xml`, verifies that the showcase root is present, and
-listens on the local-only endpoint `opc.tcp://127.0.0.1:4840/demo1/`.
+The demo server can import the freshly generated `out/demo1.xml`, verify the showcase root,
+and listen on the local-only endpoint `opc.tcp://127.0.0.1:4840/demo1/`. Without `--nodeset`
+it imports the committed `examples/demo1/reduced.xml` instead.
 
 Install the project's optional asyncua dependency if needed:
 
@@ -147,12 +148,15 @@ Regenerate the reduced file after changing the configuration, then run:
 
 ```powershell
 nodeset-linker link examples\demo1\config.yaml
-python examples\demo1\server.py --check-only
-python examples\demo1\server.py
+python examples\demo1\server.py --nodeset out\demo1.xml --check-only
+python examples\demo1\server.py --nodeset out\demo1.xml --client-check
+python examples\demo1\server.py --nodeset out\demo1.xml
 ```
 
 `--check-only` imports the file and checks the `ShowCaseMachineTool` node without opening a
-network endpoint. Stop the running server with Ctrl+C. The importer helper in `server.py`
+network endpoint. `--client-check` starts a temporary loopback endpoint and checks that an
+asyncua client can browse `Identification` and read `SerialNumber` and `ProductInstanceUri`.
+Stop the persistent server with Ctrl+C. The importer helper in `server.py`
 checks external requirements (Core) and avoids asking asyncua to pre-load requirements that
 are already bundled in this same NodeSet.
 
@@ -176,4 +180,5 @@ custom structured value can be encoded/decoded or that methods have application 
 - **Import failure:** check external model versions, missing dependencies, duplicate nodes,
   and importer support for the exported values and datatype definitions.
 
-See the [general usage guide](../docs/usage-guide.md) for other selectors and retention modes.
+See the [general usage guide](../../docs/usage-guide.md) for other selectors and retention modes,
+and the [Companion Showcase](../companion-showcase/README.md) for the pinned official models.

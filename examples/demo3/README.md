@@ -46,10 +46,11 @@ Both runs load 6,655 nodes and retain 1,110. Core's 4,956 declarations remain ex
 outputs are included in this folder. Unlike split export, these merged files can be
 regenerated in place.
 
-Re-exporting both inputs through the same pipeline normalizes their XML serialization
-and document-local namespace indexes before comparison. This avoids distracting
-source-versus-export spelling differences: the original input is a full source file,
-while the modified input was serialized by demo2's exporter.
+Re-exporting both inputs through the same pipeline compares two similarly reduced models:
+the original input is a full source file, while the modified input came from a split export.
+The diff resolves node identities independently of document-local namespace indexes; matching
+XML serialization is not a prerequisite. Identifiers inside raw values and method arguments
+still have the reindexing limitation described in [semantic diff](../../docs/semantic-diff.md#52-content-level-gaps).
 
 ## 3. Analyze semantic differences and impact
 

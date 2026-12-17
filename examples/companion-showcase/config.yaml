@@ -1,0 +1,19 @@
+# Run from the repository root after initializing UA-Nodeset.
+nodesets:
+  - UA-Nodeset/Schema/Opc.Ua.NodeSet2.xml
+  - UA-Nodeset/DI/Opc.Ua.Di.NodeSet2.xml
+  - UA-Nodeset/IA/Opc.Ua.IA.NodeSet2.xml
+  - UA-Nodeset/Machinery/Opc.Ua.Machinery.NodeSet2.xml
+  - UA-Nodeset/Machinery/Jobs/Opc.Ua.Machinery.Jobs.Nodeset2.xml
+  - UA-Nodeset/ISA95-JOBCONTROL/opc.ua.isa95-jobcontrol.nodeset2.xml
+  - UA-Nodeset/MachineTool/Opc.Ua.MachineTool.NodeSet2.xml
+  - examples/nodesets/ShowCaseMachineTool.xml
+
+mode: STRICT
+roots:
+  - nodeid=nsu=http://umati.org/UA/ShowCaseMachineTool/;i=5003
+external:
+  - http://opcfoundation.org/UA/
+output: out/companion-showcase.xml
+validate_before_export: true
+mark_namespace_subsets: true
