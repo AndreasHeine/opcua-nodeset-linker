@@ -108,7 +108,7 @@
 ## Namespace changes
 - **Machinery (http://opcfoundation.org/UA/Machinery/)**
   - nodes: 134 → 133 (-1)
-  - references: 519 → 516 (-3)
+  - references: 518 → 515 (-3)
   - datatypes: 0 → 0
 
 ## Impact

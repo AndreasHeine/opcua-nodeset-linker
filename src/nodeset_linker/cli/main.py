@@ -70,6 +70,7 @@ from nodeset_linker.diff import (
 )
 from nodeset_linker.explain.explainer import Explainer
 from nodeset_linker.lint import LintReport, lint_model
+from nodeset_linker.models.identifiers import ExpandedNodeId
 from nodeset_linker.pipeline import LinkerPipeline
 from nodeset_linker.ports import ModelSource, model_source
 from nodeset_linker.reports.data import DependencyReportData, Statistics
@@ -86,6 +87,7 @@ from nodeset_linker.utils.logging import (
     reset_logging,
 )
 from nodeset_linker.utils.xml import parse_xml
+from nodeset_linker.validator.instances import InstanceFinding, validate_instances
 from nodeset_linker.validator.semantic import (
     ValidationReport,
     declared_external_namespaces,
@@ -337,7 +339,8 @@ def stats(output: Path, stream: bool) -> None:
     epilog="Validation levels:\n"
     "  default: semantic model checks\n"
     "  --schema: add XML/XSD validation\n"
-    "  --best-practices: add advisory review findings"
+    "  --best-practices: add advisory review findings\n"
+    "  --instance-conformance --instance ID: check selected instance hierarchies"
 )
 @click.argument("output", type=Path)
 @click.option(
@@ -367,6 +370,25 @@ def stats(output: Path, stream: bool) -> None:
     help="Read each document incrementally instead of building a DOM tree. The hardened parser "
     "and the byte cap are unchanged.",
 )
+@click.option("--instance-conformance", is_flag=True, help="Check selected instance hierarchies.")
+@click.option(
+    "--instance", "instance_ids", multiple=True, help="Instance ExpandedNodeId; repeatable."
+)
+@click.option(
+    "--context", "context_paths", multiple=True, type=Path,
+    help="Additional type NodeSet or bundle; repeatable.",
+)
+@click.option(
+    "--assume-complete", is_flag=True,
+    help="Treat the selected instance hierarchies as complete snapshots.",
+)
+@click.option(
+    "--fail-on-indeterminate", is_flag=True, help="Fail when an instance check cannot be decided."
+)
+@click.option(
+    "--include-nested-instances", is_flag=True,
+    help="Also check reachable nested Objects and Variables against their own types.",
+)
 def validate(
     output: Path,
     schema: Path | None,
@@ -374,6 +396,12 @@ def validate(
     fail_on_best_practices: bool,
     strict: bool,
     stream: bool,
+    instance_conformance: bool,
+    instance_ids: tuple[str, ...],
+    context_paths: tuple[Path, ...],
+    assume_complete: bool,
+    fail_on_indeterminate: bool,
+    include_nested_instances: bool,
 ) -> None:
     """Validate a NodeSet file or split bundle: semantics, and XSD when ``--schema`` is given.
 
@@ -389,19 +417,70 @@ def validate(
     findings are advisory and information only, so they do not change the exit code by default.
     ``--fail-on-best-practices`` opts into a draft-authoring gate and runs the same pass even when
     ``--best-practices`` was not separately specified.
+
+    ``--instance-conformance`` checks selected ``--instance`` roots against type declarations.
+    It is a partial hierarchy check, not certification. Missing children are indeterminate unless
+    ``--assume-complete`` asserts a complete snapshot; ``--context`` loads additional models.
+    ``--include-nested-instances`` also checks reachable instances against their own types.
     """
+    if instance_conformance and not instance_ids:
+        raise click.UsageError("--instance-conformance requires at least one --instance")
+    if not instance_conformance and (
+        instance_ids or context_paths or assume_complete or fail_on_indeterminate
+        or include_nested_instances
+    ):
+        raise click.UsageError("instance options require --instance-conformance")
+    roots: list[ExpandedNodeId] = []
+    for value in instance_ids:
+        try:
+            root = ExpandedNodeId.parse(value)
+            if root.namespace.startswith("index:") or root.server_uri is not None:
+                raise ValueError("use a namespace URI and a local server")
+            roots.append(root)
+        except ValueError as exc:
+            raise click.BadParameter(str(exc), param_hint="--instance") from exc
     failures = 0
+    instance_warnings = False
     lint_report: LintReport | None = None
     try:
         files = bundle_files(output, "input")
         model = load_nodesets(files, stream=stream)
+        instance_model = model
+        if context_paths:
+            context_files = [
+                path for context in context_paths for path in bundle_files(context, "context")
+            ]
+            instance_model = load_nodesets([*files, *context_files], stream=stream)
     except LinkerError as exc:
         _fail(str(exc))
     if schema is not None:
         for path in files:
             failures += _validate_schema(path, schema)
-    report = validate_model(model, external=declared_external_namespaces(model))
+    validation_model = instance_model if context_paths else model
+    report = validate_model(
+        validation_model, external=declared_external_namespaces(validation_model)
+    )
     _render_validation(report)
+    if instance_conformance:
+        instance_report = validate_instances(
+            instance_model, roots, assume_complete=assume_complete,
+            include_nested=include_nested_instances,
+        )
+        section("Instance conformance", [
+            f"instances: {instance_report.instances_checked}; checks: {instance_report.checked}; "
+            f"violations: {len(instance_report.errors)}; "
+            f"indeterminate: {len(instance_report.indeterminate)}",
+            "Partial checks only; this is not server certification.",
+        ])
+        findings([_instance_finding_text(item) for item in instance_report.errors], colour=BREAKING)
+        findings(
+            [_instance_finding_text(item) for item in instance_report.indeterminate],
+            colour=ADVISORY,
+        )
+        failures += len(instance_report.errors)
+        instance_warnings = bool(instance_report.indeterminate)
+        if fail_on_indeterminate and instance_warnings:
+            failures += len(instance_report.indeterminate)
     if best_practices or fail_on_best_practices:
         lint_report = lint_model(model)
         _render_lint(lint_report)
@@ -420,7 +499,16 @@ def validate(
     if failures:
         _render_status("FAILED")
         raise SystemExit(1)
-    _render_status(_validation_status(report))
+    _render_status("PASSED WITH WARNINGS" if instance_warnings else _validation_status(report))
+
+
+def _instance_finding_text(item: InstanceFinding) -> str:
+    path = "/".join(item.path) or "/"
+    declaration = f" declaration={item.declaration.as_xml()}" if item.declaration else ""
+    return (
+        f"{item.code}: instance={item.instance.as_xml()} path={path}"
+        f"{declaration}: {item.message}"
+    )
 
 
 @main.command(

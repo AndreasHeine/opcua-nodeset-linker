@@ -426,6 +426,44 @@ are errors. It prints `validation passed - no findings` and exits non-zero on an
 which of the two checks ran; a schema violation exits non-zero too. Without `--schema` the command
 is semantic validation only and says nothing about the schema.
 
+### Instance hierarchy checks
+
+Instance checks are separate and opt-in; NodeSets do not necessarily contain a complete server
+address space. Select one or more Object or Variable roots by ExpandedNodeId (use a namespace URI,
+not a document-local index), and supply any additional type models as context:
+
+```text
+nodeset-linker validate instance.xml --instance-conformance --instance "nsu=urn:plant;s=DeviceA" --context types.xml
+```
+
+`--context` and `--instance` are repeatable; context can also be a split bundle. Context documents
+join the model used for semantic and instance checks. Add `--include-nested-instances` to check
+reachable Objects and Variables separately against **their own** type definitions; by default only
+explicit roots are checked. Traversal follows known hierarchical references, handles shared nodes
+and cycles, and reports unresolved relationships or nodes with modelling rules as indeterminate
+instead of guessing whether those nodes are instances. Such a node can be selected explicitly.
+
+Without `--assume-complete`, a missing mandatory child is indeterminate: it may be omitted from
+the snapshot. Use `--assume-complete` only when the selected instance hierarchies (including nested
+instances when requested) and their required type/reference definitions are complete; then provably
+missing or incompatible children fail validation. Unloaded bases, unknown reference types and
+unsupported modelling rules remain indeterminate. Indeterminate findings are warnings by default;
+`--fail-on-indeterminate` makes them fail the command.
+
+The check covers selected inherited declaration paths, mandatory and optional children, and
+placeholder presence/type/reference constraints. An Object or Variable `OptionalPlaceholder`
+imposes no instance requirement; a `MandatoryPlaceholder` requires a compatible child without a
+specific BrowseName. Neither placeholder imposes its declaration children on the enclosing
+instance. A reachable child of a placeholder can still be checked against its own type when nested
+checking is enabled. Standard placeholder IDs (`i=11508` and `i=11510`) are exported; the old
+linker-specific `i=463` and `i=462` forms remain readable as legacy input in the OPC UA namespace.
+Method placeholders use their declared BrowseName and do not impose an argument signature.
+Ordinary Method argument compatibility is not yet implemented and is reported as
+indeterminate when relevant. Variable datatype, value-rank, array dimensions and other attribute
+constraints are not checked. **This is a partial hierarchy check, not OPC UA certification**; a
+clean result does not imply full instance conformance. The programmatic entry point is
+`nodeset_linker.validator.validate_instances`.
+
 `--best-practices` adds the lint pass over OPC 11030 *Best Practices for Companion Models*: naming
 (§2.1 - §2.6), BrowsePath uniqueness once case is ignored (§2.1.4), the file name and
 `NamespaceUri` conventions (§2.4, §2.5), StatusCode definitions outside the base specification

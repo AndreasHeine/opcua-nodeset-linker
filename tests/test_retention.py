@@ -63,6 +63,20 @@ class TestBuiltInModes:
         )
         assert RuntimePolicy().should_retain(placeholder, context(placeholder)) is False
 
+    def test_engine_can_drop_optional_placeholder_but_not_mandatory(self) -> None:
+        from dataclasses import replace
+
+        optional = UANode(
+            node_id=node_id(4), browse_name=QualifiedName(name="Foo_Placeholder"),
+            node_class=NodeClass.OBJECT, role=NodeRole.PLACEHOLDER,
+            modelling_rule=ModellingRule.OPTIONAL_PLACEHOLDER,
+        )
+        mandatory = replace(optional, modelling_rule=ModellingRule.MANDATORY_PLACEHOLDER)
+        engine = RetentionEngine(policy=RuntimePolicy())
+        assert not engine.decide(optional, retained_by_closure=True, is_root=False)
+        assert engine.decide(mandatory, retained_by_closure=True, is_root=False)
+        assert engine.decide(optional, retained_by_closure=True, is_root=True)
+
     def test_registry_builds_all_modes(self) -> None:
         for mode in MODES:
             assert build_policy(mode).name == mode

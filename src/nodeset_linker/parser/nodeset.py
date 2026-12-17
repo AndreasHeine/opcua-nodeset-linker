@@ -70,11 +70,17 @@ UA_NAMESPACE = "http://opcfoundation.org/UA/"
 
 REFERENCE_TYPE_NODE_ID = 37
 
-# Modelling rule *nodes* of the OPC UA namespace (OPC 10000-8 Annex B).  290/387 were the
-# ids this project used before; they stay accepted as a legacy spelling of the same rules.
-MANDATORY_RULE_IDS = {"78": ModellingRule.MANDATORY, "462": ModellingRule.MANDATORY_PLACEHOLDER}
-OPTIONAL_RULE_IDS = {"80": ModellingRule.OPTIONAL, "463": ModellingRule.OPTIONAL_PLACEHOLDER}
-LEGACY_RULE_IDS = {"290": ModellingRule.MANDATORY, "387": ModellingRule.OPTIONAL}
+# Modelling rule *nodes* of the OPC UA namespace (OPC 10000-5). Older linker releases
+# emitted 462/463 for placeholders and accepted 290/387 for ordinary rules; keep those
+# spellings readable as legacy input, but always export the standard identifiers.
+MANDATORY_RULE_IDS = {"78": ModellingRule.MANDATORY, "11510": ModellingRule.MANDATORY_PLACEHOLDER}
+OPTIONAL_RULE_IDS = {"80": ModellingRule.OPTIONAL, "11508": ModellingRule.OPTIONAL_PLACEHOLDER}
+LEGACY_RULE_IDS = {
+    "290": ModellingRule.MANDATORY,
+    "387": ModellingRule.OPTIONAL,
+    "462": ModellingRule.MANDATORY_PLACEHOLDER,
+    "463": ModellingRule.OPTIONAL_PLACEHOLDER,
+}
 RULE_IDS: Mapping[str, ModellingRule] = {
     **MANDATORY_RULE_IDS,
     **OPTIONAL_RULE_IDS,
@@ -647,8 +653,8 @@ class NodeSetParser:
                 )
         legacy_rule_el = _child(element, "ModellingRule")
         if legacy_rule_el is not None:
-            rule_id = resolver.resolve(legacy_rule_el.get("Id") or "").identifier.value
-            rule = RULE_IDS.get(rule_id, ModellingRule.NO_RULE)
+            target = resolver.resolve(legacy_rule_el.get("Id") or "")
+            rule = self._standard_rule(target) or ModellingRule.NO_RULE
         return tuple(refs), rule
 
     def _legacy_reference(self, element: _Element, resolver: NamespaceResolver) -> Reference:
@@ -714,9 +720,23 @@ class NodeSetParser:
         target: ExpandedNodeId,
     ) -> ModellingRule | None:
         """A ``HasModellingRule`` reference is a node attribute, never a graph edge."""
-        if type_name != "HasModellingRule" and not (
-            reference_type is not None
-            and reference_type.identifier.numeric == REFERENCE_TYPE_NODE_ID
+        if reference_type is None:
+            if type_name != "HasModellingRule":
+                return None
+        elif (
+            reference_type.namespace != UA_NAMESPACE_URI
+            or reference_type.server_uri is not None
+            or reference_type.identifier.numeric != REFERENCE_TYPE_NODE_ID
+        ):
+            return None
+        return self._standard_rule(target)
+
+    @staticmethod
+    def _standard_rule(target: ExpandedNodeId) -> ModellingRule | None:
+        if (
+            target.namespace != UA_NAMESPACE_URI
+            or target.server_uri is not None
+            or target.identifier.kind is not IdentifierKind.NUMERIC
         ):
             return None
         return RULE_IDS.get(target.identifier.value)

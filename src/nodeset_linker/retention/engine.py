@@ -243,8 +243,8 @@ class RetentionEngine:
         modelling rule, or one declared ``Optional`` — is droppable; that is what RUNTIME
         drops and what CUSTOM rules exclude.
         """
-        if node.role.is_hard_dependency:
-            return True
         if node.role is NodeRole.PLACEHOLDER:
             return node.modelling_rule is not ModellingRule.OPTIONAL_PLACEHOLDER
+        if node.role.is_hard_dependency:
+            return True
         return node.modelling_rule in {ModellingRule.MANDATORY, ModellingRule.MANDATORY_PLACEHOLDER}
