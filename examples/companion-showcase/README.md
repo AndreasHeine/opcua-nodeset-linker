@@ -65,6 +65,37 @@ The Machinery submodule README also documents a known issue in Machinery Jobs. T
 combination above passed the linker's current schema and semantic checks; that does not prove
 that the upstream issue is resolved or that all specification rules are checked.
 
+### Check instance hierarchies against companion types
+
+Reduction and semantic validation do not prove that a server instance satisfies its loaded type
+declarations. For a separate opt-in check, select the instance and load the companion context:
+
+```powershell
+nodeset-linker validate out/companion-showcase.xml `
+  --instance-conformance `
+  --instance "nsu=http://umati.org/UA/ShowCaseMachineTool/;i=5003" `
+  --include-nested-instances `
+  --context UA-Nodeset/Schema/Opc.Ua.NodeSet2.xml
+```
+
+Add other companion files with repeatable `--context` options when the instance hierarchy depends
+on declarations not carried in the reduced output. `--include-nested-instances` also checks
+reachable Objects and Variables against their own type definitions. In this showcase, the
+`Equipment/Tools` object uses `ToolListType`, which declares `<Tool>` with
+`OptionalPlaceholder` (`i=11508`): an optional placeholder does not require a `Tool12` child.
+A matching child can still be checked against `ToolType` and its nested declarations.
+
+A missing NodeSet or model dependency makes a result indeterminate rather than guessing that it
+is wrong. Use `--assume-complete` only when the selected instance hierarchy and required
+declarations are complete; it permits missing mandatory children to become violations. By default,
+missing children are indeterminate findings. `--fail-on-indeterminate` makes such uncertainty fail
+the command. Ordinary Variable attribute constraints and Method argument compatibility are outside
+the current partial check.
+
+In the pinned real showcase snapshot, nested checking is expected to reach 78 instances and 208
+declaration checks with no violations or indeterminate findings. Counts are observations for this
+pinned submodule snapshot, not stable performance or conformance guarantees.
+
 ### Split instead of merged
 
 [config_split.yaml](config_split.yaml) uses the same sources and root, but writes namespace-owned

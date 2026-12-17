@@ -9,6 +9,27 @@ Rule ids are `BP-*` slugs that never encode a clause number of one paper revisio
 `§` numbers refer to OPC 11030 *Best Practices for Companion Models* v1.03.03, whose source
 text ships in `docs/OPC-11030-v1.03.03.md`.
 
+## Unreleased
+
+### Added
+
+- **Opt-in instance hierarchy validation** — `validate --instance-conformance --instance ID`
+  checks selected Objects and Variables against loaded type declarations. Repeatable `--context`
+  inputs supply companion models, `--include-nested-instances` checks reachable instances against
+  their own types, and `--assume-complete` makes missing required children definite violations.
+  Unknown bases, reference types and unsupported rules remain indeterminate instead of becoming
+  guessed conformance results. This is a partial hierarchy check, not server or Companion
+  Specification certification.
+
+### Fixed
+
+- **Standard placeholder modelling-rule IDs** — parsing and export now use OPC UA Core IDs
+  `i=11508` (`OptionalPlaceholder`) and `i=11510` (`MandatoryPlaceholder`). The earlier
+  linker-specific `i=463` and `i=462` spellings remain accepted only as legacy OPC UA namespace
+  input. Vendor namespaces cannot be mistaken for standard modelling rules by numeric look-alikes.
+- **OptionalPlaceholder retention** — runtime retention continues to permit optional placeholders
+  to be omitted, while mandatory placeholders remain hard declarations.
+
 ## 1.0.0-beta — 2026-12-15
 
 The first release that states what it guarantees. Everything the tool reports to a consumer —

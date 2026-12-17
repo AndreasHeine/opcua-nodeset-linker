@@ -15,10 +15,12 @@ from lxml.etree import XMLSchema
 from nodeset_linker.config.schema import load_config
 from nodeset_linker.diff.engine import diff_models
 from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId
+from nodeset_linker.models.node_class import ModellingRule
 from nodeset_linker.pipeline import LinkerPipeline
 from nodeset_linker.repository.bundle import bundle_files
 from nodeset_linker.repository.model import load_nodesets
 from nodeset_linker.utils.xml import parse_xml
+from nodeset_linker.validator.instances import validate_instances
 from nodeset_linker.validator.semantic import SemanticValidator
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -103,6 +105,21 @@ def test_showcase_with_official_companion_models(tmp_path: Path) -> None:
     assert reloaded.nodes[root_id].type_definition == machine_type
     assert machine_type in reloaded.nodes
     assert not load_nodesets([paths[0], output]).unresolved_targets()
+
+    # Companion declarations use the standard OptionalPlaceholder identifier. Check
+    # the real type/instance hierarchy without turning that placeholder into a requirement.
+    machine_tool_uri = "http://opcfoundation.org/UA/MachineTool/"
+    placeholder_id = ExpandedNodeId(NodeId.numeric_id(98), machine_tool_uri)
+    placeholder = source.get(placeholder_id)
+    assert placeholder is not None
+    assert placeholder.modelling_rule is ModellingRule.OPTIONAL_PLACEHOLDER
+    tool_list_type = ExpandedNodeId(NodeId.numeric_id(44), machine_tool_uri)
+    assert source.get(tool_list_type) is not None
+    instance_report = validate_instances(source, [root_id], assume_complete=True, include_nested=True)
+    assert instance_report.instances_checked == 78
+    assert instance_report.checked == 208
+    assert instance_report.ok
+    assert instance_report.complete
 
     # The pinned asyncua Core is older than this snapshot's 1.05.07 requirement.
     # The demo importer must reject it rather than silently bypassing the version check.
