@@ -7,9 +7,13 @@ finding can still land in a beta, but rule ids, JSON keys and library signatures
 
 Rule ids are `BP-*` slugs that never encode a clause number of one paper revision; the cited
 `§` numbers refer to OPC 11030 *Best Practices for Companion Models* v1.03.03, whose source
-text ships in `docs/OPC-11030-v1.03.03.md`.
+text ships in `docs/spec/OPC-11030-v1.03.03.md`.
 
-## Unreleased
+## 1.0.0-beta.1 — 2026-12-18
+
+The beta line's second release turns the diff from documents the tool itself produces toward
+the official models real servers publish — and adds the first opt-in check against *declared
+instance types*.
 
 ### Added
 
@@ -18,17 +22,49 @@ text ships in `docs/OPC-11030-v1.03.03.md`.
   inputs supply companion models, `--include-nested-instances` checks reachable instances against
   their own types, and `--assume-complete` makes missing required children definite violations.
   Unknown bases, reference types and unsupported rules remain indeterminate instead of becoming
-  guessed conformance results. This is a partial hierarchy check, not server or Companion
-  Specification certification.
+  guessed conformance results. A partial hierarchy check, not server or Companion Specification
+  certification.
+- **Official companion-model showcase** — `examples/demo5` reduces the official Machinery companion
+  model from the pinned `UA-Nodeset` submodule; `examples/companion-showcase` combines a real machine
+  instance with official companion NodeSets and demonstrates a server/client read over `asyncua`.
+  A dedicated CI job (`companion-models`) validates, reduces and reloads the official models against
+  the pinned revision; `nodeset-linker examples` lists both; `scripts/check_official_nodesets.py
+  --submodule` runs the manual check against local files instead of downloading.
 
 ### Fixed
 
-- **Standard placeholder modelling-rule IDs** — parsing and export now use OPC UA Core IDs
-  `i=11508` (`OptionalPlaceholder`) and `i=11510` (`MandatoryPlaceholder`). The earlier
-  linker-specific `i=463` and `i=462` spellings remain accepted only as legacy OPC UA namespace
-  input. Vendor namespaces cannot be mistaken for standard modelling rules by numeric look-alikes.
-- **OptionalPlaceholder retention** — runtime retention continues to permit optional placeholders
-  to be omitted, while mandatory placeholders remain hard declarations.
+- **Inverse reference declarations are not removals** — when a reference is spelled on one endpoint
+  in the old document and on the *opposite* endpoint in the new one, the diff no longer reports a
+  removal plus an addition of the same logical edge (`HasInterface` is indexed by implementer
+  regardless of direction). Explicit duplicates still count: two declarations reduced to one remain
+  a finding.
+- **Standard placeholder modelling-rule IDs** — parsing and export use the OPC UA Core IDs
+  `i=11508` (`OptionalPlaceholder`) and `i=11510` (`MandatoryPlaceholder`); the linker-specific
+  `i=463`/`i=462` spellings remain accepted only as legacy input. Vendor namespaces cannot be
+  confused with standard rules by numeric look-alikes.
+- **OptionalPlaceholder retention** — optional placeholders may still be omitted; mandatory
+  placeholders remain hard declarations.
+- **Percent signs survive `ExpandedNodeId` round-trips** — `%` is the escape character of the
+  `nsu=`/`svu=` encoding and is now written `%25`; a literal percent in a namespace or server URI
+  used to come back decoded as a different character (hypothesis found `%00` read back as
+  `\x00`), silently corrupting the node's identity.
+
+### Changed
+
+- **Documented diff limitations** — `docs/semantic-diff.md` closes the reference-multiplicity gap
+  and states two open ones: re-spelled identifiers inside raw `<Value>` text can raise false
+  advisories (gap 9), and document-local namespace indexes in spelled argument lists /
+  `MethodDeclarationId` can produce false `BP-MethodSignature-Immutable` findings on
+  merged-vs-split exports (gap 10) — such a diff is not an equivalence gate.
+- Repository hygiene: `UA-Nodeset` ships as a pinned submodule; docs cleaned up (OPC 11030 paper
+  moved to `docs/spec/`, UI mockups removed).
+
+### Scope of this release
+
+Verdict *behaviour* may still move on the beta line — the inverse-reference fix is exactly that;
+rule ids, JSON keys and library signatures stay frozen per the release policy. `--exit-codes-v2`
+remains opt-in and becomes the default at `1.0.0`. The open gaps in `docs/semantic-diff.md` §5
+stay open.
 
 ## 1.0.0-beta — 2026-12-15
 

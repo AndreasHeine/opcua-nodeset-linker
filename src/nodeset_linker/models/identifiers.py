@@ -15,11 +15,15 @@ from typing import Self
 from urllib.parse import quote, unquote
 
 UA_NAMESPACE_URI = "http://opcfoundation.org/UA/"
-_URI_SAFE = ":/?#[]@!$&'()*+,=%"
+_URI_SAFE = ":/?#[]@!$&'()*+,="
 
 
 def encode_uri(uri: str) -> str:
-    """Encode a URI for a NodeId string, escaping the semicolon delimiter."""
+    """Encode a URI for a NodeId string, escaping the semicolon delimiter.
+
+    ``%`` is never safe: it is the escape character, so a literal percent sign has to be
+    written ``%25`` — ``decode_uri`` would otherwise read ``%00`` back as ``\\x00``.
+    """
     return quote(uri, safe=_URI_SAFE)
 
 

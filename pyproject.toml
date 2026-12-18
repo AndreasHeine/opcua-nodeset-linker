@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "opcua-nodeset-linker"
-version = "1.0.0-beta"
+version = "1.0.0-beta.1"
 description = "Semantic dependency linker and tree shaker for OPC UA Information Models."
 readme = "README.md"
 requires-python = ">=3.12"

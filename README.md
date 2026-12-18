@@ -12,7 +12,7 @@ with impact reports and CI-ready release gates. No server or OPC UA stack requir
 
 Reduced exports can leave declared external models to be supplied by the importing application.
 
-**Status: `1.0.0-beta`.** The contract is frozen (rule ids, JSON keys, exit codes, library
+**Status: `1.0.0-beta.1`.** The contract is frozen (rule ids, JSON keys, exit codes, library
 signatures — see [Release policy](#release-policy)); verdict severities and the exit-code default can
 still move until `1.0.0`.
 

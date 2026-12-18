@@ -75,6 +75,14 @@ class TestExpandedNodeId:
         assert parsed.as_xml() == "svu=urn:server%3Bwest;nsu=urn:vendor%3Bmodel;s=Part"
         assert ExpandedNodeId.parse("i=9").as_xml() == "i=9"
 
+    def test_a_percent_in_a_uri_survives_the_round_trip(self) -> None:
+        """`%` is the escape character, so a literal one must be written %25 (hypothesis found %00 → \\x00)."""
+        parsed = ExpandedNodeId.parse("nsu=urn:vendor%25model;svu=urn:srv%25west;s=Part")
+        assert parsed.namespace_uri == "urn:vendor%model"
+        assert parsed.server_uri == "urn:srv%west"
+        assert parsed.as_xml() == "svu=urn:srv%25west;nsu=urn:vendor%25model;s=Part"
+        assert ExpandedNodeId.parse(parsed.as_xml()) == parsed
+
     def test_is_hashable_and_immutable(self) -> None:
         ids = {ExpandedNodeId.parse("nsu=http://x/;i=1"), ExpandedNodeId.parse("nsu=http://x/;i=1")}
         assert len(ids) == 1

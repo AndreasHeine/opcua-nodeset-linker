@@ -4,7 +4,7 @@
 release management without a server, for machine builders and standardization consortia.**
 
 **License:** Apache 2.0 (Open Source)  
-**Status:** Project version `1.0.0-beta` (see `pyproject.toml`)
+**Status:** Project version `1.0.0-beta.1` (see `pyproject.toml`)
 
 ---
 
