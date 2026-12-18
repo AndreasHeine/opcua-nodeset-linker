@@ -63,7 +63,7 @@ from nodeset_linker.utils.errors import ExportError
 from nodeset_linker.utils.logging import LOGGER
 from nodeset_linker.utils.schema import validate_nodeset_document
 from nodeset_linker.utils.xml import parse_fragment
-from nodeset_linker.validator.semantic import SemanticValidator
+from nodeset_linker.validator.semantic import SemanticValidator, ValidationReport
 
 if TYPE_CHECKING:  # pragma: no cover
     from nodeset_linker.resolver.closure import Closure
@@ -952,6 +952,24 @@ def _id_xml(index: int, local: str, server_index: int | None = None) -> str:
     return prefix + local if index == 0 else f"{prefix}ns={index};{local}"
 
 
+def validate_export_model(
+    model: SemanticModel,
+    keep: set[ExpandedNodeId],
+    *,
+    external: frozenset[str] = frozenset(),
+) -> ValidationReport:
+    """Validate the exact reduced model an export would ship.
+
+    This is shared by the exporter and app-facing analysis so the UI can report export
+    blockers before the user attempts to download the file. The CLI continues to use the
+    same check at write time.
+    """
+    declared = frozenset(external)
+    shipped = {node_id for node_id in keep if node_id.namespace not in declared}
+    subset = subset_model(model, shipped, declared)
+    return SemanticValidator(subset, source=model, external=declared).validate()
+
+
 def export(
     model: SemanticModel,
     keep: set[ExpandedNodeId],
@@ -973,11 +991,10 @@ def export(
     """
     declared = frozenset(external)
     shipped = {node_id for node_id in keep if node_id.namespace not in declared}
-    subset = subset_model(model, shipped, declared)
     if validate:
-        report = SemanticValidator(subset, source=model, external=declared).validate()
+        report = validate_export_model(model, keep, external=declared)
         if not report.ok:
-            raise ExportError(f"export blocked: {report.summary()}")
+            raise ExportError(f"export blocked: {report.summary()}", findings=report)
     exporter = NodeSetExporter(
         model, shipped, mark_namespace_subsets=mark_namespace_subsets, external=declared
     )

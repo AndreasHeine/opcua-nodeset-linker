@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -129,6 +129,21 @@ class LinkerConfig(BaseModel):
         return rules
 
 
+def parse_config_text(text: str, *, origin: str = "config") -> LinkerConfig:
+    """Schema-validate configuration text (YAML) — what an embedder with a form, not a file, needs.
+
+    The error shaping is shared with :func:`load_config`, so a UI that sends the same text a YAML
+    file would carry gets the same refusal and the same key names.
+    """
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ParseError(f"{origin}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ParseError(f"{origin}: expected a YAML mapping")
+    return _validate_config(raw, origin)
+
+
 def load_config(path: Path | str) -> LinkerConfig:
     """Read and schema-validate a YAML configuration file."""
     try:
@@ -137,10 +152,15 @@ def load_config(path: Path | str) -> LinkerConfig:
         raise ParseError(f"{path}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ParseError(f"{path}: expected a YAML mapping")
+    return _validate_config(raw, str(path))
+
+
+def _validate_config(raw: dict[str, Any], origin: str) -> LinkerConfig:
+    """Turn a mapping into a :class:`LinkerConfig`, naming the spellings a user typed."""
     try:
         return LinkerConfig.model_validate(raw)
     except PydanticValidationError as exc:
-        lines = [f"{path}: invalid configuration"]
+        lines = [f"{origin}: invalid configuration"]
         for error in exc.errors(include_url=False):
             location = ".".join(str(part) for part in error["loc"])
             message = str(error["msg"])

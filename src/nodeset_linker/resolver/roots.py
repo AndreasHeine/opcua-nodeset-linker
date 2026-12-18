@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from nodeset_linker.models.identifiers import ExpandedNodeId
+from nodeset_linker.models.namespace_metadata import is_namespace_metadata
 from nodeset_linker.models.node import UANode
 from nodeset_linker.repository.model import SemanticModel
 from nodeset_linker.utils.errors import ResolutionError
@@ -65,9 +66,9 @@ class RootResolver:
     def __init__(self, model: SemanticModel) -> None:
         self._model = model
 
-    def preview(self, selectors: list[RootSelector]) -> list[dict[str, str]]:
+    def preview(self, selectors: list[RootSelector]) -> list[dict[str, str | bool]]:
         """A UI/CLI-friendly preview of every node a root selector would match."""
-        preview: list[dict[str, str]] = []
+        preview: list[dict[str, str | bool]] = []
         for selector in selectors:
             browse_matches = (
                 self._match_browse(selector.value) if selector.kind == "browseName" else []
@@ -95,6 +96,7 @@ class RootResolver:
                         "browse_name": node.browse_name.name,
                         "node_id": node.node_id.as_xml(),
                         "node_class": node.node_class.value,
+                        "is_namespace_metadata": is_namespace_metadata(node),
                     })
         return preview
 

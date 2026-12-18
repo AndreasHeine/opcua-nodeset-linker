@@ -5,6 +5,7 @@ from nodeset_linker.exporter.nodeset import (
     NodeSetExporter,
     export,
     export_closure,
+    validate_export_model,
 )
 from nodeset_linker.exporter.split import (
     MANIFEST_SCHEMA_VERSION,
@@ -20,4 +21,5 @@ __all__ = [
     "export_closure",
     "export_split",
     "split_output_files",
+    "validate_export_model",
 ]

@@ -41,6 +41,7 @@ class TestRootSelectors:
         preview = resolver.preview([RootSelector.parse("browseName=*Type")])
         assert preview
         assert all("node_id" in item and "browse_name" in item for item in preview)
+        assert all(isinstance(item["is_namespace_metadata"], bool) for item in preview)
 
     def test_browse_name_and_wildcard(self, merged_model) -> None:
         roots = RootResolver(merged_model).resolve([RootSelector.parse("browseName=*Type")])

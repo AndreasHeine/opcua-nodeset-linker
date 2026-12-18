@@ -29,7 +29,15 @@ class ValidationError(LinkerError):
 
 
 class ExportError(LinkerError):
-    """Export was refused (typically because validation failed)."""
+    """Export was refused (typically because validation failed).
+
+    ``findings`` carries the validation report when refusal came from semantic validation,
+    allowing API clients to explain all blocking findings instead of only the count.
+    """
+
+    def __init__(self, message: str, findings: ValidationReport | None = None) -> None:
+        super().__init__(message)
+        self.findings = findings
 
 
 class RuleError(LinkerError):

@@ -3,6 +3,15 @@
 build/
 dist/
 *.egg-info/
+*node_modules
+
+# Pyodide runtime and wheels, fetched and SHA-256 verified by web/scripts/vendor.mjs against the
+# checked-in web/vendor-manifest.json; not source, and too large to commit.
+web/public/vendor/
+
+# Playwright run state and failure artifacts.
+web/test-results/
+web/playwright-report/
 
 # Tool caches
 .coverage

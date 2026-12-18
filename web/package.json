@@ -1,0 +1,30 @@
+{
+  "name": "nodeset-linker-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser-only Web UI for the OPC UA NodeSet Linker: the Python engine runs in a Pyodide worker.",
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "schema": "python ../scripts/emit_config_schema.py",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:browser": "playwright test",
+    "bench": "node scripts/bench.mjs"
+  },
+  "dependencies": {
+    "pyodide": "^0.29.5",
+    "svelte": "^5.61.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
