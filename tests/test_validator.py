@@ -4273,3 +4273,355 @@ class TestSubtypeConstraintInheritance:
         assert not any(
             f.code == "HASPROPERTY_TARGET_CLASS_MISMATCH" for f in report.errors
         )
+
+
+class TestIndeterminateValueEvidence:
+    """Unsupported Value/argument evidence stays visible as INDETERMINATE.
+
+    One test per todo.md line-107 category: each unsupported shape must
+    produce its named indeterminate finding instead of a silent pass.
+    """
+
+    def test_extension_object_without_encoding_relation_is_indeterminate(self) -> None:
+        structure = make_data_type(
+            "NoEncoding",
+            20_020,
+            refs=(
+                Reference(
+                    target=node_id(22), type_name="HasSubtype", is_forward=False
+                ),
+            ),
+            definition=Definition(
+                kind="Structure",
+                name="NoEncoding",
+                fields=(StructureField("X", node_id(6)),),
+            ),
+        )
+        variable = replace(
+            make_variable("Position", 1, data_type=node_id(20_020)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20021</Identifier></TypeId>"
+                "<Body><NoEncoding><X>42</X></NoEncoding></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20021", node_id(20_021)),),
+        )
+        report = validate_model(
+            build_model(
+                [structure, make_data_type("Structure", 22), variable, make_data_type("Int32", 6)]
+            )
+        )
+        assert any(
+            f.code == "VALUE_EXTENSIONOBJECT_TYPEID_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+    def test_binary_and_missing_extension_object_bodies_are_indeterminate(self) -> None:
+        structure = make_data_type(
+            "Point",
+            20_020,
+            refs=(
+                Reference(
+                    target=node_id(22), type_name="HasSubtype", is_forward=False
+                ),
+                Reference(target=node_id(20_021), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="Structure",
+                name="Point",
+                fields=(StructureField("X", node_id(6)),),
+            ),
+        )
+        encoding = replace(make_data_type("Point_DefaultXml", 20_021), is_encoding=True)
+        base_nodes = [structure, make_data_type("Structure", 22), encoding, make_data_type("Int32", 6)]
+
+        # A binary body is not decoded — the finding says so instead of passing.
+        binary = replace(
+            make_variable("Position", 1, data_type=node_id(20_020)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20021</Identifier></TypeId>"
+                "<Body><ByteString>YWJj</ByteString></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20021", node_id(20_021)),),
+        )
+        report = validate_model(build_model([*base_nodes, binary]))
+        assert any(
+            f.code == "VALUE_STRUCTURE_ENCODING_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+        # An absent Body is undecidable for the same reason.
+        missing = replace(
+            make_variable("Position", 1, data_type=node_id(20_020)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20021</Identifier></TypeId>"
+                "</ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20021", node_id(20_021)),),
+        )
+        report = validate_model(build_model([*base_nodes, missing]))
+        assert any(
+            f.code == "VALUE_STRUCTURE_ENCODING_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+    def test_unsupported_union_alternative_is_indeterminate(self) -> None:
+        # The selected alternative uses an opaque (locally declared but
+        # definition-less) DataType: neither scalar-encodable nor a Structure.
+        opaque = make_data_type("Opaque", 20_050)
+        union = make_data_type(
+            "ValueUnion",
+            20_040,
+            refs=(
+                Reference(
+                    target=node_id(22), type_name="HasSubtype", is_forward=False
+                ),
+                Reference(target=node_id(20_041), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="Union",
+                name="ValueUnion",
+                union_alternatives=(UnionAlternative("Complex", node_id(20_050)),),
+            ),
+        )
+        encoding = replace(make_data_type("ValueUnion_DefaultXml", 20_041), is_encoding=True)
+        value = replace(
+            make_variable("UnionValue", 1, data_type=node_id(20_040)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20041</Identifier></TypeId>"
+                "<Body><ValueUnion><SwitchField>1</SwitchField><Complex/></ValueUnion>"
+                "</Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20041", node_id(20_041)),),
+        )
+        report = validate_model(
+            build_model(
+                [union, make_data_type("Structure", 22), encoding, opaque, value]
+            )
+        )
+        assert any(
+            f.code == "VALUE_UNION_FIELD_INDETERMINATE" for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+    def test_unsupported_structure_field_is_indeterminate(self) -> None:
+        opaque = make_data_type("Opaque", 20_060)
+        structure = make_data_type(
+            "Holder",
+            20_070,
+            refs=(
+                Reference(
+                    target=node_id(22), type_name="HasSubtype", is_forward=False
+                ),
+                Reference(target=node_id(20_071), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="Structure",
+                name="Holder",
+                fields=(StructureField("Odd", node_id(20_060)),),
+            ),
+        )
+        encoding = replace(make_data_type("Holder_DefaultXml", 20_071), is_encoding=True)
+        variable = replace(
+            make_variable("Held", 1, data_type=node_id(20_070)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20071</Identifier></TypeId>"
+                "<Body><Holder><Odd/></Holder></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20071", node_id(20_071)),),
+        )
+        report = validate_model(
+            build_model(
+                [structure, make_data_type("Structure", 22), encoding, opaque, variable]
+            )
+        )
+        assert any(
+            f.code == "VALUE_STRUCTURE_FIELD_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+    def test_enumeration_membership_without_values_is_indeterminate(self) -> None:
+        # i=29 is the abstract Enumeration supertype: an Enumeration DataType
+        # encoded as Int32 whose member values are not loaded cannot be checked
+        # for membership — INDETERMINATE instead of a silent pass.
+        enumeration = replace(
+            make_data_type("Enumeration", 29),
+            definition=Definition(
+                kind="Enum",
+                name="Enumeration",
+                enum_values=(EnumValue("A", 0),),
+            ),
+        )
+        variable = replace(
+            make_variable("EnumValue", 1, data_type=node_id(29)),
+            value_xml='<Value><Int32 xmlns="urn:test">1</Int32></Value>',
+        )
+        report = validate_model(build_model([enumeration, variable]))
+        assert any(
+            f.code == "VALUE_ENUMERATION_MEMBERSHIP_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+    def test_unsupported_value_shapes_are_indeterminate(self) -> None:
+        # An opaque (definition-less) DataType has no wire encoding the
+        # validator knows: the Value stays unchecked — visibly.
+        opaque = make_data_type("Opaque", 20_060)
+        variable = replace(
+            make_variable("Held", 1, data_type=node_id(20_060)),
+            value_xml='<Value><UInt32 xmlns="urn:test">1</UInt32></Value>',
+        )
+        report = validate_model(build_model([opaque, variable]))
+        assert any(
+            f.code == "VALUE_CHECK_INDETERMINATE" for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+        # Structured Values are checked only as scalar or one-dimensional
+        # ExtensionObjects; a higher ValueRank is undecidable, not passed.
+        structure = make_data_type(
+            "Point",
+            20_020,
+            refs=(
+                Reference(
+                    target=node_id(22), type_name="HasSubtype", is_forward=False
+                ),
+                Reference(target=node_id(20_021), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="Structure",
+                name="Point",
+                fields=(StructureField("X", node_id(6)),),
+            ),
+        )
+        encoding = replace(make_data_type("Point_DefaultXml", 20_021), is_encoding=True)
+        array_variable = replace(
+            make_variable("Points", 2, data_type=node_id(20_020), rule=ModellingRule.EXPOSES_ITS_ARRAY),
+            value_rank=2,
+            value_xml='<Value><UInt32 xmlns="urn:test">1</UInt32></Value>',
+        )
+        report = validate_model(
+            build_model(
+                [structure, make_data_type("Structure", 22), encoding, array_variable, make_data_type("Int32", 6)]
+            )
+        )
+        assert any(
+            f.code == "VALUE_CHECK_INDETERMINATE" for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+    def test_structured_optionset_bit_semantics_is_indeterminate(self) -> None:
+        # A structured OptionSet Value is lexically and length-checked, but
+        # which declared OptionSet values the bits select is not decoded —
+        # the finding says so instead of passing silently.
+        structure_base = make_data_type("Structure", 22)
+        option_set_base = make_data_type(
+            "OptionSet",
+            12755,
+            refs=ref("HasSubtype", 22),
+            definition=Definition(
+                kind="Structure",
+                name="OptionSet",
+                fields=(
+                    StructureField("Value", node_id(15)),
+                    StructureField("ValidBits", node_id(15)),
+                ),
+            ),
+        )
+        option_set = make_data_type(
+            "LargeFlags",
+            40,
+            refs=(
+                *ref("HasSubtype", 12755),
+                Reference(target=node_id(41), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="OptionSet",
+                name="LargeFlags",
+                option_set_values=(OptionSetValue("HighBit", 64),),
+            ),
+        )
+        encoding = replace(
+            make_data_type("LargeFlags_DefaultXml", 41),
+            role=NodeRole.ENCODING,
+            is_encoding=True,
+        )
+        value = replace(
+            make_variable("Flags", 1, data_type=node_id(40)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=41</Identifier></TypeId>"
+                "<Body><LargeFlags><Value>AQ==</Value><ValidBits>/w==</ValidBits>"
+                "</LargeFlags></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=41", node_id(41)),),
+        )
+        report = validate_model(
+            build_model(
+                [structure_base, option_set_base, option_set, encoding, value, make_data_type("ByteString", 15)]
+            )
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+        assert any(
+            f.code == "VALUE_OPTIONSET_SEMANTICS_INDETERMINATE"
+            for f in report.indeterminate
+        )
+
+        # Boundary: without decodable bits there is no skipped semantics to
+        # report — the missing-ValidBits length error stands alone.
+        no_valid_bits = replace(
+            value,
+            value_xml=value.value_xml.replace("<ValidBits>/w==</ValidBits>", ""),
+        )
+        report = validate_model(
+            build_model(
+                [structure_base, option_set_base, option_set, encoding, no_valid_bits, make_data_type("ByteString", 15)]
+            )
+        )
+        assert any(
+            f.code == "VALUE_OPTIONSET_VALIDBITS_LENGTH_MISMATCH" for f in report.errors
+        )
+        assert not any(
+            f.code == "VALUE_OPTIONSET_SEMANTICS_INDETERMINATE"
+            for f in report.indeterminate
+        )
+
+    def test_custom_argument_datatype_is_indeterminate(self) -> None:
+        # An argument whose DataType identifier is not resolved (unloaded
+        # value_identifiers) or points at an external namespace stays
+        # undecidable instead of passing or erroring as missing.
+        value = (
+            "<Value><ListOfExtensionObject>"
+            "<ExtensionObject><Body><Argument><Name>item</Name>"
+            "<DataType><Identifier>i=777</Identifier></DataType></Argument></Body></ExtensionObject>"
+            "</ListOfExtensionObject></Value>"
+        )
+        arguments = replace(
+            make_variable("InputArguments", 1, data_type=node_id(296)),
+            role=NodeRole.ARGUMENT,
+            value_xml=value,
+            value_identifiers=(("i=777", node_id(777, "http://example.org/custom/")),),
+        )
+        report = validate_model(
+            build_model([arguments, make_data_type("Argument", 296)]),
+            external=frozenset({"http://example.org/custom/"}),
+        )
+        assert any(
+            f.code == "METHOD_ARGUMENT_DATATYPE_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("METHOD_ARGUMENT") for f in report.errors)
+
+        # The identifier is written but its encoding NodeId never loaded:
+        # undecidable, not "missing".
+        unresolved = replace(arguments, value_identifiers=())
+        report = validate_model(
+            build_model([unresolved, make_data_type("Argument", 296)])
+        )
+        assert any(
+            f.code == "METHOD_ARGUMENT_DATATYPE_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        assert not any(f.code.startswith("METHOD_ARGUMENT") for f in report.errors)
