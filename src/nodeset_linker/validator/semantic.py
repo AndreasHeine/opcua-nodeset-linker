@@ -3841,6 +3841,19 @@ class SemanticValidator:
                         variable.node_id,
                     )
                 )
+            if value_bytes and valid_bits_bytes:
+                # Length and lexical form are checked above; which declared
+                # OptionSet values the bits select is not decoded.  Say so
+                # instead of passing silently (todo.md line 107).
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_OPTIONSET_SEMANTICS_INDETERMINATE",
+                        "OptionSet bit semantics (which declared OptionSet values the "
+                        "Value/ValidBits bits select) are not decoded by the semantic "
+                        "validator",
+                        variable.node_id,
+                    )
+                )
 
     def _structure_fields(
         self, data_type: UADataType, seen: set[ExpandedNodeId]
