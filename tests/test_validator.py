@@ -76,6 +76,13 @@ def make_view(browse: str, number: int, refs: tuple[Reference, ...] = ()) -> UAN
     return replace(make_object(browse, number, refs), node_class=NodeClass.VIEW)
 
 
+def typedef_ref(target: ExpandedNodeId) -> Reference:
+    """A named HasTypeDefinition reference; ``UANode.type_definition`` is name-based."""
+    return Reference(
+        target=target, reference_type=node_id(40), type_name="HasTypeDefinition"
+    )
+
+
 def test_validation_report_exposes_four_outcomes() -> None:
     report = ValidationReport()
     assert report.state is ValidationState.PASS
@@ -3132,3 +3139,449 @@ class TestReferenceClassConstraints:
             build_model([declared_rule, type_source, make_object("Rule", 80)])
         )
         assert "MODELLING_RULE_SOURCE_CLASS_MISMATCH" not in {f.code for f in report.errors}
+
+
+class TestRefinementConstraints:
+    """DataTypeRefinement / HasStructuredComponent constraints (Part 3 §7.22, §7.24-§7.30).
+
+    The checks key on resolved namespace-zero identifiers like
+    :class:`TestReferenceClassConstraints`; the official 1.05 corpus writes the
+    HasFieldDescription/AllowedSubtype declaration edges from the type node
+    itself, which the source rule accepts.
+    """
+
+    def test_uses_data_type_refinement_source_and_target(self) -> None:
+        # §7.24: a Variable sources the refinement, an Object of
+        # DataTypeRefinementType (or subtype) receives it.
+        refinement = replace(
+            make_object("MyRefinement", 2),
+            references=(typedef_ref(node_id(19820)),),
+        )
+        good = make_variable("Setting", 1, refs=(std_ref(19814, node_id(2)),))
+        report = validate_model(build_model([good, refinement]))
+        assert not any(
+            f.code.startswith("REFINEMENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # A vendor refinement type derived from i=19820 satisfies the target rule too.
+        vendor_type = make_object_type("VendorRefinement", 3, refs=ref("HasSubtype", 19820))
+        vendor_refinement = replace(
+            make_object("VendorRefinementInstance", 4),
+            references=(typedef_ref(node_id(3)),),
+        )
+        good_vendor = make_variable("Setting", 5, refs=(std_ref(19814, node_id(4)),))
+        report = validate_model(
+            build_model([good_vendor, vendor_type, vendor_refinement])
+        )
+        assert not any(
+            f.code.startswith("REFINEMENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+    def test_uses_data_type_refinement_source_rules(self) -> None:
+        # §7.24: only Variables source a refinement, and never an
+        # InstanceDeclaration — with or without a ModellingRule.
+        bad_class = replace(
+            make_object("Owner", 1),
+            references=(std_ref(19814, node_id(2)),),
+        )
+        report = validate_model(build_model([bad_class, make_object("Target", 2)]))
+        assert any(f.code == "REFINEMENT_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        ruled = replace(
+            make_variable("Decl", 3),
+            modelling_rule=ModellingRule.MANDATORY,
+            references=(std_ref(19814, node_id(4)),),
+        )
+        report = validate_model(build_model([ruled, make_object("Target", 4)]))
+        assert any(f.code == "REFINEMENT_SOURCE_INSTANCE_DECLARATION" for f in report.errors)
+
+        # A declaration written as a reversed reference under a type node.
+        some_type = make_object_type("SomeType", 6)
+        declared = replace(
+            make_variable("<X>", 7),
+            references=(
+                Reference(
+                    target=node_id(6),
+                    reference_type=node_id(47),
+                    type_name="HasComponent",
+                    is_forward=False,
+                ),
+                std_ref(19814, node_id(8)),
+            ),
+        )
+        report = validate_model(
+            build_model([some_type, declared, make_object("Target", 8)])
+        )
+        assert any(f.code == "REFINEMENT_SOURCE_INSTANCE_DECLARATION" for f in report.errors)
+
+        # The same declaration seen from the type side (forward HasComponent).
+        forward_type = replace(
+            make_object_type("OtherType", 9),
+            references=(
+                Reference(
+                    target=node_id(10),
+                    reference_type=node_id(47),
+                    type_name="HasComponent",
+                ),
+            ),
+        )
+        declared2 = replace(
+            make_variable("<Y>", 10),
+            references=(std_ref(19814, node_id(11)),),
+        )
+        report = validate_model(
+            build_model([forward_type, declared2, make_object("Target", 11)])
+        )
+        assert any(f.code == "REFINEMENT_SOURCE_INSTANCE_DECLARATION" for f in report.errors)
+
+    def test_uses_data_type_refinement_target_rules(self) -> None:
+        # The target is an Object of DataTypeRefinementType; a missing type
+        # definition or an unfinished lineage walk stays INDETERMINATE.
+        bad_class = make_variable("Setting", 1, refs=(std_ref(19814, node_id(2)),))
+        report = validate_model(build_model([bad_class, make_variable("NotObject", 2)]))
+        assert any(f.code == "REFINEMENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        untyped = make_object("Refinement", 3)
+        open_source = make_variable("Setting", 4, refs=(std_ref(19814, node_id(3)),))
+        report = validate_model(build_model([open_source, untyped]))
+        assert any(f.code == "REFINEMENT_TARGET_INDETERMINATE" for f in report.indeterminate)
+
+        plain = replace(
+            make_object("PlainRefinement", 6),
+            references=(typedef_ref(node_id(7)),),
+        )
+        plain_type = make_object_type("PlainType", 7)
+        bad_lineage = make_variable("Setting", 8, refs=(std_ref(19814, node_id(6)),))
+        report = validate_model(build_model([bad_lineage, plain, plain_type]))
+        assert any(f.code == "REFINEMENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+    def test_uses_subtype_restriction_target_lineage(self) -> None:
+        # §7.28: the target is an Object of SubtypeRestrictionType or subtype.
+        wrong_base = replace(
+            make_object("Wrong", 2),
+            references=(typedef_ref(node_id(3)),),
+        )
+        wrong_type = make_object_type("WrongType", 3)
+        source = make_variable("Setting", 1, refs=(std_ref(19818, node_id(2)),))
+        report = validate_model(build_model([source, wrong_base, wrong_type]))
+        assert any(f.code == "REFINEMENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        right = replace(
+            make_object("Right", 5),
+            references=(typedef_ref(node_id(19822)),),
+        )
+        good_source = make_variable("Setting", 6, refs=(std_ref(19818, node_id(5)),))
+        report = validate_model(build_model([good_source, right]))
+        assert not any(
+            f.code.startswith("REFINEMENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+    def test_has_field_description_source_and_target(self) -> None:
+        # §7.25: the source is an Object of DataTypeRefinementType — the official
+        # corpus writes the declaration edge from the type node itself — and the
+        # target is a Variable of BaseDataVariableType.
+        refinement_type = make_object_type("DataTypeRefinementType", 19820)
+        field = replace(
+            make_variable("<Field>", 2),
+            references=(typedef_ref(node_id(63)),),
+        )
+        declaration = replace(refinement_type, references=(std_ref(19815, node_id(2)),))
+        report = validate_model(build_model([declaration, field]))
+        assert not any(
+            f.code.startswith("REFINEMENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # A Variable source violates the source class.
+        bad_source = replace(
+            make_variable("Var", 3),
+            references=(std_ref(19815, node_id(4)),),
+        )
+        report = validate_model(build_model([bad_source, make_variable("Field", 4)]))
+        assert any(f.code == "REFINEMENT_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        # A vendor refinement ObjectType derived from i=19820 satisfies the rule.
+        vendor = replace(
+            make_object_type("VendorRefinement", 5),
+            references=(*ref("HasSubtype", 19820), std_ref(19815, node_id(6))),
+        )
+        field2 = replace(
+            make_variable("<Field2>", 6),
+            references=(typedef_ref(node_id(63)),),
+        )
+        report = validate_model(build_model([vendor, field2]))
+        assert not any(
+            f.code.startswith("REFINEMENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # An instance source without a type definition stays indeterminate.
+        untyped_source = replace(
+            make_object("Untyped", 7),
+            references=(std_ref(19815, node_id(8)),),
+        )
+        field3 = replace(
+            make_variable("<Field3>", 8),
+            references=(typedef_ref(node_id(63)),),
+        )
+        report = validate_model(build_model([untyped_source, field3]))
+        assert any(f.code == "REFINEMENT_SOURCE_INDETERMINATE" for f in report.indeterminate)
+
+        # Target rules: non-Variable target, typeless target, wrong lineage.
+        base_ref = ref("HasSubtype", 19820)
+        bad_target = replace(
+            make_object_type("Source", 9),
+            references=(*base_ref, std_ref(19815, node_id(10))),
+        )
+        report = validate_model(build_model([bad_target, make_object("NotVariable", 10)]))
+        assert any(f.code == "REFINEMENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        typeless_target = replace(
+            make_object_type("Source2", 11),
+            references=(*base_ref, std_ref(19815, node_id(12))),
+        )
+        report = validate_model(
+            build_model([typeless_target, make_variable("NoTypeDef", 12)])
+        )
+        assert any(f.code == "REFINEMENT_TARGET_INDETERMINATE" for f in report.indeterminate)
+
+        wrong_lineage = replace(
+            make_object_type("Source3", 13),
+            references=(*base_ref, std_ref(19815, node_id(14))),
+        )
+        wrong_field = replace(
+            make_variable("<Wrong>", 14),
+            references=(typedef_ref(node_id(15)),),
+        )
+        wrong_field_type = make_object_type("WrongFieldType", 15)
+        report = validate_model(
+            build_model([wrong_lineage, wrong_field, wrong_field_type])
+        )
+        assert any(f.code == "REFINEMENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+    def test_field_description_subtypes_share_the_source_rules(self) -> None:
+        # §7.26/§7.27 are HasFieldDescription subtypes: the class constraints
+        # apply unchanged (the optional-field conditions stay follow-ups).
+        for number in (19816, 19817):
+            bad = replace(
+                make_variable("Var", 1),
+                references=(std_ref(number, node_id(2)),),
+            )
+            report = validate_model(build_model([bad, make_variable("Field", 2)]))
+            assert any(f.code == "REFINEMENT_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+    def test_allowed_subtype_constraints(self) -> None:
+        # §7.29: SubtypeRestrictionType sources, BaseDataVariableType Variables
+        # as targets — the corpus declaration-edge shape.
+        restriction_type = make_object_type("SubtypeRestrictionType", 19822)
+        field = replace(
+            make_variable("<Allowed>", 2),
+            references=(typedef_ref(node_id(63)),),
+        )
+        declaration = replace(restriction_type, references=(std_ref(19819, node_id(2)),))
+        report = validate_model(build_model([declaration, field]))
+        assert not any(
+            f.code.startswith("REFINEMENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        bad_source = replace(
+            make_variable("Var", 3),
+            references=(std_ref(19819, node_id(4)),),
+        )
+        report = validate_model(build_model([bad_source, make_variable("Field", 4)]))
+        assert any(f.code == "REFINEMENT_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+    def test_has_data_type_refinement_constraints(self) -> None:
+        # §7.30: a DataType sources the refinement link, a DataTypeRefinement
+        # Object receives it.
+        bad_source = replace(
+            make_object("Owner", 1),
+            references=(std_ref(19846, node_id(2)),),
+        )
+        report = validate_model(build_model([bad_source, make_object("Refinement", 2)]))
+        assert any(f.code == "REFINEMENT_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        refinement = replace(
+            make_object("MyRefinement", 4),
+            references=(typedef_ref(node_id(19820)),),
+        )
+        structure = make_data_type("MyStruct", 5, refs=(std_ref(19846, node_id(4)),))
+        report = validate_model(build_model([structure, refinement]))
+        assert not any(
+            f.code.startswith("REFINEMENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+    def test_has_structured_component_constraints(self) -> None:
+        # §7.22: Variables and VariableTypes with a Structure DataType expose
+        # their fields as Variables (the Structure-DataType condition itself
+        # needs the value bridge and stays a documented follow-up).
+        bad_source = replace(
+            make_object("Owner", 1),
+            references=(std_ref(24136, node_id(2)),),
+        )
+        report = validate_model(build_model([bad_source, make_variable("Field", 2)]))
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+        bad_target = replace(
+            make_variable("Setting", 3),
+            references=(std_ref(24136, node_id(4)),),
+        )
+        report = validate_model(build_model([bad_target, make_object("NotVariable", 4)]))
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_TARGET_CLASS_MISMATCH" for f in report.errors
+        )
+
+        good = replace(
+            make_variable("Setting", 5),
+            references=(std_ref(24136, node_id(6)),),
+        )
+        report = validate_model(build_model([good, make_variable("FieldX", 6)]))
+        assert not any(
+            f.code.startswith("HASSTRUCTUREDCOMPONENT") for f in report.errors
+        )
+
+        variable_type = replace(
+            make_object_type("SettingType", 7),
+            node_class=NodeClass.VARIABLE_TYPE,
+            references=(std_ref(24136, node_id(8)),),
+        )
+        report = validate_model(build_model([variable_type, make_variable("FieldY", 8)]))
+        assert not any(
+            f.code.startswith("HASSTRUCTUREDCOMPONENT") for f in report.errors
+        )
+
+    def test_refinement_checks_skip_reference_type_sources_and_vendor_names(self) -> None:
+        # REFTYPE_SOURCE_REFERENCE_FORBIDDEN owns ReferenceType sources.
+        source = make_reference_type("VendorUses", 910, refs=(std_ref(19815, node_id(911)),))
+        report = validate_model(build_model([source, make_variable("Field", 911)]))
+        codes = {f.code for f in report.errors}
+        assert "REFINEMENT_SOURCE_CLASS_MISMATCH" not in codes
+        assert "REFTYPE_SOURCE_REFERENCE_FORBIDDEN" in codes
+
+        # A resolved vendor identifier suppresses the name fallback.
+        vendor = "urn:example:vendor-refs"
+        vendor_uses = ExpandedNodeId(NodeId.numeric_id(900), vendor)
+        declared = replace(
+            make_reference_type("UsesDataTypeRefinement", 900),
+            node_id=vendor_uses,
+            browse_name=QualifiedName(name="UsesDataTypeRefinement", namespace_uri=vendor),
+        )
+        owner = replace(
+            make_object("Owner", 901),
+            references=(
+                Reference(
+                    target=node_id(902),
+                    reference_type=vendor_uses,
+                    type_name="UsesDataTypeRefinement",
+                ),
+            ),
+        )
+        report = validate_model(build_model([declared, owner, make_variable("Target", 902)]))
+        assert not any(f.code.startswith("REFINEMENT") for f in report.errors)
+
+        # A reversed family edge resolves source and target from the other end.
+        refinement = replace(
+            make_object("MyRefinement", 3),
+            references=(
+                typedef_ref(node_id(19820)),
+                Reference(
+                    target=node_id(2),
+                    reference_type=node_id(19814),
+                    type_name="UsesDataTypeRefinement",
+                    is_forward=False,
+                ),
+            ),
+        )
+        source = make_variable("Setting", 2)
+        report = validate_model(build_model([source, refinement]))
+        assert not any(
+            f.code.startswith("REFINEMENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+    def test_refinement_source_without_the_required_lineage(self) -> None:
+        # An ObjectType whose class matches but whose lineage does not reach
+        # DataTypeRefinementType fails the source rule (the walk finishes, so
+        # the verdict is definitive rather than indeterminate).
+        plain_source = replace(
+            make_object_type("PlainSource", 5),
+            references=(std_ref(19815, node_id(6)),),
+        )
+        field = replace(
+            make_variable("<Field>", 6),
+            references=(typedef_ref(node_id(63)),),
+        )
+        report = validate_model(build_model([plain_source, field]))
+        assert any(
+            f.code == "REFINEMENT_SOURCE_CLASS_MISMATCH" and "neither" in f.message
+            for f in report.errors
+        )
+
+    def test_refinement_checks_leave_missing_endpoints_to_reference_checks(self) -> None:
+        # Missing or external endpoints stay with the reference checks: no family
+        # finding is guessed for an endpoint that is not in the model.
+        dangling_target = replace(
+            make_variable("Setting", 1),
+            references=(std_ref(19814, node_id(999)),),
+        )
+        report = validate_model(build_model([dangling_target]))
+        assert any(f.code == "REF_TARGET_MISSING" for f in report.errors)
+        assert not any(f.code.startswith("REFINEMENT") for f in report.errors)
+
+        # A reversed edge whose source endpoint is missing: the source rule
+        # stays quiet, the target rule still judges the holder.
+        dangling_source = replace(
+            make_object("Refinement", 3),
+            references=(
+                typedef_ref(node_id(19820)),
+                Reference(
+                    target=node_id(998),
+                    reference_type=node_id(19814),
+                    is_forward=False,
+                ),
+            ),
+        )
+        report = validate_model(build_model([dangling_source]))
+        assert not any(f.code.startswith("REFINEMENT") for f in report.errors)
+
+        # Every family arm leaves a dangling target to the reference checks.
+        refinement_type = make_object_type("DataTypeRefinementType", 19820)
+        restriction_type = make_object_type("SubtypeRestrictionType", 19822)
+        family_sources = {
+            19815: refinement_type,
+            19818: make_variable("Setting", 21),
+            19819: restriction_type,
+            19846: make_data_type("MyStruct", 22),
+            24136: make_variable("Setting2", 23),
+        }
+        for number, family_source in family_sources.items():
+            with_edge = replace(family_source, references=(std_ref(number, node_id(996)),))
+            report = validate_model(build_model([with_edge]))
+            assert not any(f.code.startswith("REFINEMENT") for f in report.errors)
+            assert not any(
+                f.code.startswith("HASSTRUCTUREDCOMPONENT") for f in report.errors
+            )
+
+        # The same for the source side of the HasFieldDescription/AllowedSubtype
+        # arms, written as reversed edges from a valid BaseDataVariableType holder.
+        for number in (19815, 19819):
+            holder = replace(
+                make_variable("Holder", 31 + number % 10),
+                references=(
+                    typedef_ref(node_id(63)),
+                    Reference(
+                        target=node_id(995),
+                        reference_type=node_id(number),
+                        is_forward=False,
+                    ),
+                ),
+            )
+            report = validate_model(build_model([holder]))
+            assert not any(f.code.startswith("REFINEMENT") for f in report.errors)

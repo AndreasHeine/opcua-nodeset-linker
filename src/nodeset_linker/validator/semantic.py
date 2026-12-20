@@ -109,9 +109,20 @@ _STANDARD_MODELLING_RULES = {
     11508: "OptionalPlaceholder",
 }
 #: Lineage anchors of the Part 3 §7 class constraints: GeneratesEvent targets must be
-#: BaseEventType subtypes (§7.15/§7.16), HasInterface targets BaseInterfaceType subtypes.
+#: BaseEventType subtypes (§7.15/§7.16), HasInterface targets BaseInterfaceType subtypes,
+#: and the DataTypeRefinement family (§7.24-§7.30) names BaseDataVariableType targets and
+#: the DataTypeRefinementType/SubtypeRestrictionType refinement objects.
 _BASE_EVENT_TYPE_ID = 2041
 _BASE_INTERFACE_TYPE_ID = 17602
+_BASE_DATA_VARIABLE_TYPE_ID = 63
+_DATA_TYPE_REFINEMENT_TYPE_ID = 19820
+_SUBTYPE_RESTRICTION_TYPE_ID = 19822
+#: The Part 3 §7.22-§7.30 reference ids policed by ``_check_refinement_constraints``:
+#: the DataTypeRefinement/SubtypeRestriction family plus HasStructuredComponent, which
+#: rides along in the same pass.
+_REFINEMENT_REFERENCE_NUMBERS = frozenset(
+    {19814, 19815, 19816, 19817, 19818, 19819, 19846, 24136}
+)
 #: SymbolicName lexeme shared by OPC 10000-6 F.3 and the pinned UANodeSet XSD
 #: ``SymbolicName`` simpleType: a letter, then letters, digits or underscores.
 _SYMBOLIC_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
@@ -395,6 +406,7 @@ class SemanticValidator:
         self._check_method_references(report)
         self._check_property_references(report)
         self._check_reference_class_constraints(report)
+        self._check_refinement_constraints(report)
         self._check_method_argument_descriptions(report)
         self._check_cardinality(report)
         self._check_model_metadata(report)
@@ -1283,6 +1295,302 @@ class SemanticValidator:
                                         node.node_id,
                                     )
                                 )
+
+    def _check_refinement_constraints(self, report: ValidationReport) -> None:
+        """DataTypeRefinement/SubtypeRestriction constraints (Part 3 §7.22, §7.24-§7.30).
+
+        Keyed on resolved namespace-zero identifiers like
+        ``_check_reference_class_constraints``.  Missing or external endpoints and
+        ReferenceType sources stay with the reference checks; lineage verdicts that
+        cannot finish report ``INDETERMINATE``.  The official 1.05 corpus writes the
+        declaration edges of HasFieldDescription/AllowedSubtype *from the type node
+        itself* (DataTypeRefinementType/SubtypeRestrictionType), so their Object-source
+        rule accepts a correctly-typed ObjectType exactly as the GeneratesEvent source
+        rule accepts ObjectType sources in the pinned MachineTool corpus.
+
+        Deliberately not enforced (documented follow-ups, they need the structure and
+        value bridge rather than the reference graph): the "identical DataType" rule of
+        §7.24/§7.28, the optional-field conditions of §7.26/§7.27, the BrowseName /
+        DataType / ValueRank matching of §7.22/§7.25/§7.29 and the "at most one"
+        cardinalities of §7.24/§7.28.
+        """
+        # §7.24/§7.28: a Variable that is used as InstanceDeclaration may not source a
+        # refinement.  A declaration carries a ModellingRule or is hierarchically
+        # declared under a type node — in either reference direction.
+        declared_under_type: set[ExpandedNodeId] = set()
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                if self._is_hierarchical_reference(reference) is not True:
+                    continue
+                if reference.is_forward:
+                    if node.node_class.is_type:
+                        declared_under_type.add(reference.target)
+                else:
+                    parent = self._resolve(reference.target)
+                    if parent is not None and parent.node_class.is_type:
+                        declared_under_type.add(node.node_id)
+
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                number = self._standard_reference_number(reference)
+                if number is None or number not in _REFINEMENT_REFERENCE_NUMBERS:
+                    continue
+                source_id = node.node_id if reference.is_forward else reference.target
+                target_id = reference.target if reference.is_forward else node.node_id
+                source = node if reference.is_forward else self._resolve(source_id)
+                if source is not None and source.node_class is NodeClass.REFERENCE_TYPE:
+                    continue  # REFTYPE_SOURCE_REFERENCE_FORBIDDEN owns ReferenceType sources.
+                target = self._resolve(target_id)
+                type_label = reference.type_name or f"i={number}"
+                match number:
+                    case 19814 | 19818:  # §7.24/§7.28: Variable sources, refinement Objects.
+                        if number == 19814:
+                            expected, expected_label = (
+                                _DATA_TYPE_REFINEMENT_TYPE_ID,
+                                "DataTypeRefinementType",
+                            )
+                        else:
+                            expected, expected_label = (
+                                _SUBTYPE_RESTRICTION_TYPE_ID,
+                                "SubtypeRestrictionType",
+                            )
+                        if source is not None:
+                            if source.node_class is not NodeClass.VARIABLE:
+                                report.errors.append(
+                                    Finding(
+                                        "REFINEMENT_SOURCE_CLASS_MISMATCH",
+                                        f"{type_label} source {source.browse_name.name} is "
+                                        f"{source.node_class.value}; only Variables may use a "
+                                        "refinement",
+                                        node.node_id,
+                                    )
+                                )
+                            elif (
+                                source.modelling_rule is not ModellingRule.NO_RULE
+                                or source.node_id in declared_under_type
+                            ):
+                                report.errors.append(
+                                    Finding(
+                                        "REFINEMENT_SOURCE_INSTANCE_DECLARATION",
+                                        f"{type_label} source {source.browse_name.name} is an "
+                                        "InstanceDeclaration; Part 3 §7.24/§7.28 forbid it as "
+                                        "a refinement source",
+                                        node.node_id,
+                                    )
+                                )
+                        if target is not None:
+                            self._report_refinement_object_target(
+                                report, node, target, expected, expected_label, type_label
+                            )
+                    case 19815 | 19816 | 19817:  # §7.25-§7.27 HasFieldDescription family.
+                        if source is not None:
+                            self._report_refinement_type_source(
+                                report,
+                                node,
+                                source,
+                                _DATA_TYPE_REFINEMENT_TYPE_ID,
+                                "DataTypeRefinementType",
+                                type_label,
+                            )
+                        if target is not None:
+                            self._report_refinement_variable_target(
+                                report, node, target, type_label
+                            )
+                    case 19819:  # §7.29 AllowedSubtype: SubtypeRestriction sources.
+                        if source is not None:
+                            self._report_refinement_type_source(
+                                report,
+                                node,
+                                source,
+                                _SUBTYPE_RESTRICTION_TYPE_ID,
+                                "SubtypeRestrictionType",
+                                type_label,
+                            )
+                        if target is not None:
+                            self._report_refinement_variable_target(
+                                report, node, target, type_label
+                            )
+                    case 19846:  # §7.30 HasDataTypeRefinement: DataType sources.
+                        if source is not None and source.node_class is not NodeClass.DATA_TYPE:
+                            report.errors.append(
+                                Finding(
+                                    "REFINEMENT_SOURCE_CLASS_MISMATCH",
+                                    f"HasDataTypeRefinement source {source.browse_name.name} is "
+                                    f"{source.node_class.value}, not DataType",
+                                    node.node_id,
+                                )
+                            )
+                        if target is not None:
+                            self._report_refinement_object_target(
+                                report,
+                                node,
+                                target,
+                                _DATA_TYPE_REFINEMENT_TYPE_ID,
+                                "DataTypeRefinementType",
+                                type_label,
+                            )
+                    case 24136:  # §7.22 HasStructuredComponent exposes structure fields.
+                        if source is not None and source.node_class not in {
+                            NodeClass.VARIABLE,
+                            NodeClass.VARIABLE_TYPE,
+                        }:
+                            report.errors.append(
+                                Finding(
+                                    "HASSTRUCTUREDCOMPONENT_SOURCE_CLASS_MISMATCH",
+                                    f"HasStructuredComponent source "
+                                    f"{source.browse_name.name} is {source.node_class.value}; "
+                                    "only Variables or VariableTypes with a Structure "
+                                    "DataType may expose their fields",
+                                    node.node_id,
+                                )
+                            )
+                        if target is not None and target.node_class is not NodeClass.VARIABLE:
+                            report.errors.append(
+                                Finding(
+                                    "HASSTRUCTUREDCOMPONENT_TARGET_CLASS_MISMATCH",
+                                    f"HasStructuredComponent target {target_id} is "
+                                    f"{target.node_class.value}, not a Variable",
+                                    node.node_id,
+                                )
+                            )
+
+    def _instance_lineage(self, node: UANode, standard_number: int) -> bool | None:
+        """The subtype lineage of an instance node, reached through its type definition.
+
+        ``None`` (verdict open) also covers a missing type definition: without one the
+        claimed lineage cannot be confirmed, and the caller must not claim conformance.
+        """
+        type_id = node.type_definition
+        if type_id is None:
+            return None
+        return self._is_subtype_of_standard(type_id, standard_number)
+
+    def _report_refinement_object_target(
+        self,
+        report: ValidationReport,
+        holder: UANode,
+        target: UANode,
+        standard_number: int,
+        expected_label: str,
+        type_label: str,
+    ) -> None:
+        """§7.24/§7.28/§7.30: the target is an Object of the named refinement type."""
+        if target.node_class is not NodeClass.OBJECT:
+            report.errors.append(
+                Finding(
+                    "REFINEMENT_TARGET_CLASS_MISMATCH",
+                    f"{type_label} target {target.node_id} is {target.node_class.value}, "
+                    f"not an Object of {expected_label}",
+                    holder.node_id,
+                )
+            )
+            return
+        lineage = self._instance_lineage(target, standard_number)
+        if lineage is None:
+            report.indeterminate.append(
+                Finding(
+                    "REFINEMENT_TARGET_INDETERMINATE",
+                    f"cannot determine whether {target.node_id} is an {expected_label} "
+                    "subtype",
+                    holder.node_id,
+                )
+            )
+        elif not lineage:
+            report.errors.append(
+                Finding(
+                    "REFINEMENT_TARGET_CLASS_MISMATCH",
+                    f"{type_label} target {target.node_id} is neither {expected_label} "
+                    "nor a subtype",
+                    holder.node_id,
+                )
+            )
+
+    def _report_refinement_variable_target(
+        self,
+        report: ValidationReport,
+        holder: UANode,
+        target: UANode,
+        type_label: str,
+    ) -> None:
+        """§7.25/§7.29: the target is a Variable of BaseDataVariableType or a subtype."""
+        if target.node_class is not NodeClass.VARIABLE:
+            report.errors.append(
+                Finding(
+                    "REFINEMENT_TARGET_CLASS_MISMATCH",
+                    f"{type_label} target {target.node_id} is {target.node_class.value}, "
+                    "not a BaseDataVariableType Variable",
+                    holder.node_id,
+                )
+            )
+            return
+        lineage = self._instance_lineage(target, _BASE_DATA_VARIABLE_TYPE_ID)
+        if lineage is None:
+            report.indeterminate.append(
+                Finding(
+                    "REFINEMENT_TARGET_INDETERMINATE",
+                    f"cannot determine whether {target.node_id} is a BaseDataVariableType "
+                    "subtype",
+                    holder.node_id,
+                )
+            )
+        elif not lineage:
+            report.errors.append(
+                Finding(
+                    "REFINEMENT_TARGET_CLASS_MISMATCH",
+                    f"{type_label} target {target.node_id} is neither BaseDataVariableType "
+                    "nor a subtype",
+                    holder.node_id,
+                )
+            )
+
+    def _report_refinement_type_source(
+        self,
+        report: ValidationReport,
+        holder: UANode,
+        source: UANode,
+        standard_number: int,
+        expected_label: str,
+        type_label: str,
+    ) -> None:
+        """§7.25/§7.29: the source is an Object of the named refinement type.
+
+        The pinned official corpus writes these declaration edges from the type node
+        itself, so an ObjectType with the right lineage satisfies the rule as well;
+        an instance source is verified through its type definition instead.
+        """
+        if source.node_class is NodeClass.OBJECT_TYPE:
+            lineage = self._is_subtype_of_standard(source.node_id, standard_number)
+        elif source.node_class is NodeClass.OBJECT:
+            lineage = self._instance_lineage(source, standard_number)
+        else:
+            report.errors.append(
+                Finding(
+                    "REFINEMENT_SOURCE_CLASS_MISMATCH",
+                    f"{type_label} source {source.browse_name.name} is "
+                    f"{source.node_class.value}; only {expected_label} Objects may source "
+                    "it",
+                    holder.node_id,
+                )
+            )
+            return
+        if lineage is None:
+            report.indeterminate.append(
+                Finding(
+                    "REFINEMENT_SOURCE_INDETERMINATE",
+                    f"cannot determine whether {source.node_id} is an {expected_label} "
+                    "subtype",
+                    holder.node_id,
+                )
+            )
+        elif not lineage:
+            report.errors.append(
+                Finding(
+                    "REFINEMENT_SOURCE_CLASS_MISMATCH",
+                    f"{type_label} source {source.browse_name.name} is neither "
+                    f"{expected_label} nor a subtype",
+                    holder.node_id,
+                )
+            )
 
     def _check_model_metadata(self, report: ValidationReport) -> None:
         """Require the NamespaceMetadataType instance for each shipped Model entry."""
