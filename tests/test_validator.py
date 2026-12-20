@@ -930,10 +930,17 @@ class TestValidation:
         assert any(f.code == "MODEL_METADATA_TYPE_MISMATCH" for f in report.errors)
 
     def test_model_version_requires_semantic_version_syntax(self) -> None:
+        # "01.0.0" reads as a numeric version (padded segments) but is not a
+        # SemanticVersionString: an older form.  Outside the pinned target
+        # profile it stays visibly indeterminate; the target profile applies
+        # the OPC 10000-6 1.05.07 text and fails it.
         model = build_model([make_object("A", 1)])
         model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version="01.0.0")
         report = validate_model(model)
-        assert any(f.code == "MODEL_VERSION_SYNTAX" for f in report.errors)
+        assert any(f.code == "MODEL_VERSION_SYNTAX" for f in report.indeterminate)
+        assert not any(f.code == "MODEL_VERSION_SYNTAX" for f in report.errors)
+        scoped = validate_model(model, model_version_required=True)
+        assert any(f.code == "MODEL_VERSION_SYNTAX" for f in scoped.errors)
 
         invalid_date = build_model([make_object("A", 1)])
         invalid_date.models[UA_NS] = ModelInfo(
@@ -1002,6 +1009,142 @@ class TestValidation:
         legacy = validate_model(model, model_version_required=False)
         assert not any(f.code == "MODEL_VERSION_MISSING" for f in legacy.errors)
         assert not any(f.code == "MODEL_VERSION_MISSING" for f in legacy.indeterminate)
+
+    def test_older_model_version_form_is_indeterminate_outside_strict(self) -> None:
+        # Corpus-verified older form: the pinned UA-Nodeset ships two-segment
+        # ModelVersions (e.g. MDIS "1.3", Energy "1.0").  They read as versions
+        # but are not SemanticVersionStrings.
+        model = build_model([make_object("A", 1)])
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version="1.3")
+
+        compat = validate_model(model)
+        assert any(f.code == "MODEL_VERSION_SYNTAX" for f in compat.indeterminate)
+        assert not any(f.code == "MODEL_VERSION_SYNTAX" for f in compat.errors)
+
+        # The pinned target profile applies the 1.05.07 text: an error.
+        strict = validate_model(model, model_version_required=True)
+        assert any(f.code == "MODEL_VERSION_SYNTAX" for f in strict.errors)
+        assert not any(f.code == "MODEL_VERSION_SYNTAX" for f in strict.indeterminate)
+
+        # Legacy analysis keeps the older form visible too, never silent.
+        legacy = validate_model(model, model_version_required=False)
+        assert any(f.code == "MODEL_VERSION_SYNTAX" for f in legacy.indeterminate)
+        assert not any(f.code == "MODEL_VERSION_SYNTAX" for f in legacy.errors)
+
+    def test_unparseable_model_version_fails_in_every_profile(self) -> None:
+        # A value that is not a version at all is broken in every edition;
+        # the older-form allowance only covers readable numeric spellings.
+        model = build_model([make_object("A", 1)])
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version="not-a-version")
+        for profile in (None, True, False):
+            report = validate_model(model, model_version_required=profile)
+            assert any(f.code == "MODEL_VERSION_SYNTAX" for f in report.errors), profile
+            assert not any(
+                f.code == "MODEL_VERSION_SYNTAX" for f in report.indeterminate
+            ), profile
+
+    def test_model_version_beyond_frozen_target_is_visible_only_in_strict(self) -> None:
+        # The strict profile validates against the frozen target edition only;
+        # a stated newer generation leaves that scope and must not pass silently.
+        model = build_model([make_object("A", 1)])
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version="1.6.0")
+
+        strict = validate_model(model, model_version_required=True)
+        beyond = [
+            f for f in strict.indeterminate if f.code == "MODEL_VERSION_BEYOND_FROZEN_TARGET"
+        ]
+        assert beyond and "1.6.0" in beyond[0].message
+        assert not any(
+            f.code == "MODEL_VERSION_BEYOND_FROZEN_TARGET" for f in strict.errors
+        )
+
+        # Equal and older cores stay inside the frozen scope.
+        for stated in ("1.5.7", "1.4.2", "1.5.6"):
+            at = build_model([make_object("A", 1)])
+            at.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version=stated)
+            report = validate_model(at, model_version_required=True)
+            assert not any(
+                f.code == "MODEL_VERSION_BEYOND_FROZEN_TARGET" for f in report.indeterminate
+            ), stated
+
+        # Compatibility and legacy profiles make no target claim: silent.
+        for profile in (None, False):
+            compat = validate_model(model, model_version_required=profile)
+            assert not any(
+                f.code == "MODEL_VERSION_BEYOND_FROZEN_TARGET"
+                for f in compat.errors + compat.indeterminate
+            ), profile
+
+    def test_prerelease_of_the_target_is_not_beyond_it(self) -> None:
+        # SemVer §11: a pre-release precedes the released version of the same
+        # core, so 1.5.7-rc.1 is inside the frozen target, not beyond it.
+        model = build_model([make_object("A", 1)])
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version="1.5.7-rc.1")
+        report = validate_model(model, model_version_required=True)
+        assert not any(
+            f.code == "MODEL_VERSION_BEYOND_FROZEN_TARGET" for f in report.indeterminate
+        )
+        assert not any(f.code == "MODEL_VERSION_SYNTAX" for f in report.errors)
+
+    def test_release_status_indeterminate_names_the_stated_edition(self) -> None:
+        decl = replace(
+            make_variable("Decl", 96),
+            modelling_rule=ModellingRule.OPTIONAL,
+            attributes={"ReleaseStatus": "Deprecated"},
+        )
+        # The input's model states an older edition: the indeterminate
+        # message names it instead of claiming the edition is unstated.
+        model = build_model([decl])
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version="1.4.2")
+        report = validate_model(model)
+        findings = [
+            f
+            for f in report.indeterminate
+            if f.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION"
+        ]
+        assert findings and any("1.4.2" in f.message for f in findings)
+        assert not any(f.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION" for f in report.errors)
+
+        # Without a stated edition the general wording remains.
+        plain = validate_model(build_model([decl]))
+        plain_findings = [
+            f
+            for f in plain.indeterminate
+            if f.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION"
+        ]
+        assert plain_findings
+        assert all("states no edition" in f.message for f in plain_findings)
+
+        # A model stating exactly the frozen target edition: the wording must
+        # not claim the edition is unknown or out of scope — the profile choice
+        # is the only reason the finding stays visible.
+        at_target = build_model([decl])
+        at_target.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version="1.5.7")
+        target_report = validate_model(at_target)
+        target_findings = [
+            f
+            for f in target_report.indeterminate
+            if f.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION"
+        ]
+        assert target_findings
+        assert all("older than the frozen target" not in f.message for f in target_findings)
+        assert all("1.5.7" in f.message for f in target_findings)
+
+        # A stated but unparseable ModelVersion is not edition evidence; the
+        # wording names it without claiming an older edition.
+        broken = build_model([decl])
+        broken.models[UA_NS] = ModelInfo(
+            namespace_uri=UA_NS, model_version="not-a-version"
+        )
+        broken_report = validate_model(broken)
+        broken_findings = [
+            f
+            for f in broken_report.indeterminate
+            if f.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION"
+        ]
+        assert broken_findings
+        assert all("older than the frozen target" not in f.message for f in broken_findings)
+        assert all("not-a-version" in f.message for f in broken_findings)
 
     def test_required_model_cycle_uses_only_declared_dependency_edges(self) -> None:
         model = build_model([])

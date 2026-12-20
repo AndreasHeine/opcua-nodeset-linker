@@ -43,7 +43,7 @@ from nodeset_linker.models.node_class import (
     NodeRole,
 )
 from nodeset_linker.models.standard import STANDARD_DATA_TYPE_IDS
-from nodeset_linker.models.version import is_semantic, version_precedes
+from nodeset_linker.models.version import is_semantic, normalized, version_precedes
 from nodeset_linker.parser.nodeset import STANDARD_REFERENCE_TYPE_IDS
 from nodeset_linker.repository.model import SemanticModel
 from nodeset_linker.utils.errors import ParseError, ValidationError
@@ -131,6 +131,15 @@ _EVENT_SOURCE_REFERENCE_NUMBERS = frozenset({_HAS_EVENT_SOURCE_ID, 48})
 #: HasProperty — its Variable-target rule (§5.3.3.2) is inherited by declared
 #: subtypes per §5.3.3.3(3).
 _HAS_PROPERTY_ID = 46
+#: The frozen target edition of the conformance scope (docs/conformance-scope.md §2.2):
+#: OPC 10000-6 1.05.07, whose ModelVersion is the SemVer core 1.5.7.  A *stated* ModelVersion
+#: beyond this core leaves the frozen scope, so the strict profile cannot vouch for it and
+#: says so; a stated ModelVersion that reads as numeric but is not a SemanticVersionString
+#: (older forms such as the corpus's ``1.3`` or ``1.0``) is judged per edition profile —
+#: an error only against the pinned target text, otherwise visibly indeterminate.  The
+#: display ``Version`` stays out of both decisions: F.2 marks it not intended for
+#: programmatic comparison.
+_FROZEN_TARGET_MODEL_VERSION = "1.5.7"
 #: SymbolicName lexeme shared by OPC 10000-6 F.3 and the pinned UANodeSet XSD
 #: ``SymbolicName`` simpleType: a letter, then letters, digits or underscores.
 _SYMBOLIC_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
@@ -2143,7 +2152,15 @@ class SemanticValidator:
         return list(found.values())
 
     def _check_model_versions(self, report: ValidationReport) -> None:
-        """Check stated ModelVersion syntax without inferring an absent edition."""
+        """Check stated ModelVersion syntax without inferring an absent edition.
+
+        The edition profile (``model_version_required``) decides how a *stated* version
+        is judged: the pinned target profile applies the OPC 10000-6 1.05.07 text, so a
+        non-SemVer ModelVersion is an error and a version beyond the frozen target core
+        is visibly outside the scope; other profiles treat readable-but-padded older
+        forms as edition evidence (indeterminate) and a version nobody can parse as
+        broken in every edition (error).
+        """
         for info in self._model.models.values():
             if info.publication_date:
                 error = _scalar_lexical_error(
@@ -2172,11 +2189,48 @@ class SemanticValidator:
                         )
                     )
             elif not is_semantic(info.model_version):
-                report.errors.append(
+                if normalized(info.model_version) is not None and (
+                    self._model_version_required is not True
+                ):
+                    # Older form: the value reads as a numeric version (padded segments,
+                    # fewer than three segments, leading zeros) but is not a
+                    # SemanticVersionString.  Outside the pinned target profile that is
+                    # edition evidence rather than a violation — the pinned corpus itself
+                    # ships such forms — so it stays visibly indeterminate instead of
+                    # failing compatibility input with target-edition text.
+                    report.indeterminate.append(
+                        Finding(
+                            "MODEL_VERSION_SYNTAX",
+                            f"Model {info.namespace_uri} ModelVersion {info.model_version!r} "
+                            "is an older version form, not a SemanticVersionString; the "
+                            "pinned OPC 10000-6 edition requires the SemanticVersionString "
+                            "spelling, but this input does not select the pinned target "
+                            "profile",
+                        )
+                    )
+                else:
+                    report.errors.append(
+                        Finding(
+                            "MODEL_VERSION_SYNTAX",
+                            f"Model {info.namespace_uri} ModelVersion "
+                            f"{info.model_version!r} is not a SemanticVersionString",
+                        )
+                    )
+            elif (
+                self._model_version_required is True
+                and version_precedes(_FROZEN_TARGET_MODEL_VERSION, info.model_version)
+            ):
+                # The strict profile validates against the frozen target edition only; a
+                # stated ModelVersion beyond it leaves that scope, so the profile must
+                # not pass silently.  Compatibility and legacy profiles make no target
+                # claim and stay silent.
+                report.indeterminate.append(
                     Finding(
-                        "MODEL_VERSION_SYNTAX",
-                        f"Model {info.namespace_uri} ModelVersion {info.model_version!r} is not "
-                        "a SemanticVersionString",
+                        "MODEL_VERSION_BEYOND_FROZEN_TARGET",
+                        f"Model {info.namespace_uri} declares ModelVersion "
+                        f"{info.model_version!r}, newer than the frozen target edition "
+                        f"{_FROZEN_TARGET_MODEL_VERSION} (OPC 10000-6 1.05.07); the pinned "
+                        "rules do not cover a newer generation",
                     )
                 )
 
@@ -2536,12 +2590,37 @@ class SemanticValidator:
                         )
                     )
                 else:
+                    # Name the edition the input actually states, when it states one:
+                    # an older declared ModelVersion is evidence about the rule's
+                    # applicability, a stated target-or-newer edition makes the profile
+                    # choice the only reason the finding stays visible, and an
+                    # undeclared edition keeps the general "cannot decide" wording.
+                    info = self._model.models.get(node.node_id.namespace)
+                    declared = info.model_version if info is not None else None
+                    if declared and version_precedes(
+                        declared, _FROZEN_TARGET_MODEL_VERSION
+                    ) is True:
+                        applicability = (
+                            f"this input's model states ModelVersion {declared!r}, older "
+                            f"than the frozen target {_FROZEN_TARGET_MODEL_VERSION}; "
+                            "whether the pinned edition's prohibition reaches that "
+                            "release is not part of the frozen scope"
+                        )
+                    elif declared:
+                        applicability = (
+                            f"this input's model states ModelVersion {declared!r}; the "
+                            "selected profile keeps this visible without applying the "
+                            "pinned target text as an error"
+                        )
+                    else:
+                        applicability = (
+                            "this input states no edition that establishes the rule applies"
+                        )
                     report.indeterminate.append(
                         Finding(
                             "RELEASE_STATUS_ON_INSTANCE_DECLARATION",
                             f"{detail}; the pinned OPC 10000-6 edition forbids this field "
-                            "on InstanceDeclarations, but this input states no edition that "
-                            "establishes the rule applies",
+                            f"on InstanceDeclarations, but {applicability}",
                             node.node_id,
                         )
                     )
