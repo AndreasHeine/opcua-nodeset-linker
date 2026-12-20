@@ -384,8 +384,17 @@ def _spell_model(entry: ModelInfo) -> str:
         parts.append(f"Version {entry.version}")
     if entry.publication_date:
         parts.append(f"PublicationDate {entry.publication_date}")
+    if entry.model_version:
+        parts.append(f"ModelVersion {entry.model_version}")
     if entry.required_models:
         parts.append(f"RequiredModel {_joined(entry.required_models)}")
+    if entry.access_restrictions not in (None, 0):
+        parts.append(f"AccessRestrictions {entry.access_restrictions}")
+    if entry.role_permissions:
+        permissions = sorted(
+            f"{item.role_id.as_xml()}:{item.permissions}" for item in entry.role_permissions
+        )
+        parts.append(f"RolePermissions {_joined(permissions)}")
     return ", ".join(parts)
 
 def _namespace_totals(model: SemanticModel) -> dict[str, NamespaceTotals]:

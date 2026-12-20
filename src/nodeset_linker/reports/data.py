@@ -202,6 +202,14 @@ def build_namespace_report(
             if identifier.namespace in external:
                 external_refs[_alias_of(model, identifier.namespace)] += 1
 
+    retained_namespaces = {node_id.namespace for node_id in retained}
+    for uri, info in model.models.items():
+        if uri not in retained_namespaces:
+            continue
+        for permission in info.role_permissions:
+            if permission.role_id.namespace in external:
+                external_refs[_alias_of(model, permission.role_id.namespace)] += 1
+
     subsets = marked_namespaces(model, retained)
     return NamespaceReportData(
         counts=dict(sorted(counts.items())),

@@ -790,9 +790,10 @@ _RULES: dict[str, RuleVerdict] = {
     ),
     "namespace_model_precedence": RuleVerdict(
         Severity.ADVISORY,
-        "Two source documents declare a Model entry for the same namespace (§11.2, OPC 10000-6 "
-        "ModelTableEntry): the one carrying a version wins, so a RequiredModel table from the "
-        "other document is dropped. Keep one Model entry per namespace.",
+        "Two source documents declare different ModelTableEntry metadata for the same namespace "
+        "(§11.2, OPC 10000-6), so the merged file must choose one declaration and may discard "
+        "RequiredModel, RolePermissions or AccessRestrictions data. Keep one consistent Model "
+        "entry per namespace.",
         "BP-Namespace-ModelPrecedence",
         "11.2",
     ),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -112,12 +113,23 @@ class LinkerConfig(BaseModel):
                     "which only means something inside one document; configure the ModelUri / "
                     "namespace URI instead (e.g. http://opcfoundation.org/UA/DI/)"
                 )
-            if "://" not in stripped:
+            try:
+                parsed = urlsplit(stripped)
+            except ValueError as exc:
+                raise ValueError(
+                    f"external dependency {stripped!r} is not a valid namespace URI"
+                ) from exc
+            if not parsed.scheme or (
+                parsed.scheme.lower() in {"http", "https"} and not parsed.netloc
+            ):
                 raise ValueError(
                     f"external dependency {stripped!r} is not a namespace URI "
-                    "(e.g. http://opcfoundation.org/UA/DI/)"
+                    "(e.g. http://opcfoundation.org/UA/DI/ or urn:example:model)"
                 )
-            uris.append(stripped if stripped.endswith("/") else f"{stripped}/")
+            canonical = stripped
+            if parsed.scheme.lower() in {"http", "https"} and not canonical.endswith("/"):
+                canonical += "/"
+            uris.append(canonical)
         return list(dict.fromkeys(uris))
 
     def custom_rules(self) -> list[CustomRule]:

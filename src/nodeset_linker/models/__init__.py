@@ -2,7 +2,7 @@
 
 from nodeset_linker.models.dependency import DependencyKind, MandatoryLevel
 from nodeset_linker.models.identifiers import ExpandedNodeId, IdentifierKind, NodeId, QualifiedName
-from nodeset_linker.models.namespace import DocumentInfo, ModelInfo, Namespace
+from nodeset_linker.models.namespace import DocumentInfo, ModelInfo, Namespace, RolePermission
 from nodeset_linker.models.node import (
     Definition,
     EnumValue,
@@ -39,6 +39,7 @@ __all__ = [
     "OptionSetValue",
     "QualifiedName",
     "Reference",
+    "RolePermission",
     "StructureField",
     "UADataType",
     "UAInterface",

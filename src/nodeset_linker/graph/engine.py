@@ -177,6 +177,23 @@ class SemanticGraph:
                 )
             for source, target, metadata in _implicit_edges(node):
                 graph.add_edge(source, target, metadata)
+        # ModelTable RolePermissions are defaults for every node of that model. Represent
+        # them as dependencies so reduction cannot omit a custom Role they still name.
+        nodes_by_namespace: dict[str, list[UANode]] = {}
+        for node in model.iter_nodes():
+            nodes_by_namespace.setdefault(node.node_id.namespace, []).append(node)
+        for info in model.models.values():
+            for node in nodes_by_namespace.get(info.namespace_uri, []):
+                for permission in info.role_permissions:
+                    graph.add_edge(
+                        node.node_id,
+                        permission.role_id,
+                        EdgeMetadata(
+                            reference_type="ModelRolePermission",
+                            dependency_kind=DependencyKind.STRUCTURAL,
+                            is_forward=True,
+                        ).as_dict(),
+                    )
         return graph
 
     def reference_semantics(self, name: str) -> str:
@@ -314,6 +331,14 @@ def _implicit_edges(node: UANode) -> list[tuple[ExpandedNodeId, ExpandedNodeId, 
                 node.node_id,
                 node.parent_node_id,
                 EdgeMetadata("ParentNodeId", DependencyKind.NAMESPACE, True).as_dict(),
+            )
+        )
+    for permission in node.role_permissions:
+        edges.append(
+            (
+                node.node_id,
+                permission.role_id,
+                EdgeMetadata("RolePermission", DependencyKind.STRUCTURAL, True).as_dict(),
             )
         )
     for _, identifier in node.value_dependencies:

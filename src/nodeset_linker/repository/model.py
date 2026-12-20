@@ -177,6 +177,11 @@ class SemanticModel:
         found.update(
             ref.target.namespace for node in self.iter_nodes() for ref in node.references
         )
+        found.update(
+            permission.role_id.namespace
+            for info in self.models.values()
+            for permission in info.role_permissions
+        )
         return found
 
     def unresolved_targets(self) -> list[tuple[ExpandedNodeId, ExpandedNodeId]]:
@@ -186,6 +191,9 @@ class SemanticModel:
             for ref in node.references:
                 if ref.target not in self.nodes:
                     missing.append((node.node_id, ref.target))
+            for permission in node.role_permissions:
+                if permission.role_id not in self.nodes:
+                    missing.append((node.node_id, permission.role_id))
         return missing
 
     def node_count(self) -> int:
@@ -208,6 +216,13 @@ class SemanticModel:
             used.update(identifier.namespace for identifier in referenced_identifiers(node))
             if node.browse_name.namespace_uri:
                 used.add(node.browse_name.namespace_uri)
+            used.discard(owner)
+        retained_namespaces = {node_id.namespace for node_id in retained}
+        for owner, info in self.models.items():
+            if owner not in retained_namespaces:
+                continue
+            used = dependencies.setdefault(owner, set())
+            used.update(permission.role_id.namespace for permission in info.role_permissions)
             used.discard(owner)
         return {uri: sorted(used) for uri, used in sorted(dependencies.items())}
 
@@ -397,7 +412,8 @@ _FIELD_LABELS = {
     "value_xml": "Value",
     "value_dependencies": "Value dependencies",
     "extensions_xml": "Extensions",
-    "role_permissions_xml": "RolePermissions",
+    "role_permissions_xml": "RolePermissions XML",
+    "role_permissions": "RolePermissions",
     "inverse_name": "InverseName",
     "inverse_names": "localized InverseNames",
     "translations_xml": "Translations",
@@ -438,6 +454,11 @@ def _semantic_differences(a: UANode, b: UANode) -> tuple[str, ...]:
             name in {"value_dependencies", "value_identifiers", "value_qualified_names"}
             and a.value_semantics_key is not None
             and b.value_semantics_key is not None
+        ):
+            continue
+        if name == "role_permissions_xml" and (
+            (a.role_permissions or not a.role_permissions_xml)
+            and (b.role_permissions or not b.role_permissions_xml)
         ):
             continue
         if name == "attributes":
@@ -516,6 +537,8 @@ def _semantic_nested_value(value: object) -> object:
             dimensions,
             0 if value.max_string_length is None else value.max_string_length,
             value.allow_sub_types,
+            -1 if value.value is None else value.value,
+            value.is_optional,
         )
     if isinstance(value, tuple):
         return tuple(_semantic_nested_value(item) for item in value)
@@ -527,6 +550,7 @@ def _semantic_nested_value(value: object) -> object:
             tuple(
                 (field.name, _semantic_nested_value(getattr(value, field.name)))
                 for field in dataclass_fields(value)
+                if field.compare
             ),
         )
     return value

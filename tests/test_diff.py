@@ -41,6 +41,7 @@ from nodeset_linker.diff import (
 from nodeset_linker.diff.model import NamespaceChange, SemanticDiff
 from nodeset_linker.graph.engine import SemanticGraph
 from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId, QualifiedName
+from nodeset_linker.models.namespace import RolePermission
 from nodeset_linker.models.node import (
     Definition,
     EnumValue,
@@ -1881,6 +1882,22 @@ class TestNodeAttributes:
         assert not diff.breaking
         assert not diff.advisory
         assert diff.modified[0].rule_id == "BP-RolePermissions-Changed"
+
+    def test_role_permission_namespace_reindexing_is_not_a_change(self) -> None:
+        role_id = ExpandedNodeId.local(NodeId.numeric_id(2), "urn:roles")
+        old = replace(
+            make_object_type("MachineType", 7957),
+            role_permissions=(RolePermission(role_id, 1),),
+            role_permissions_xml=("<RolePermission>ns=1;i=2</RolePermission>",),
+        )
+        new = replace(
+            old,
+            role_permissions_xml=("<RolePermission>ns=4;i=2</RolePermission>",),
+        )
+
+        diff = diff_models(build_model([old]), build_model([new]))
+
+        assert diff.is_empty
 
     def test_value_dependency_that_resolves_elsewhere_is_advisory(self) -> None:
         range_node = make_variable("EURange", 7954, data_type=node_id(6))

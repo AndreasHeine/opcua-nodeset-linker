@@ -140,6 +140,11 @@ def export_split(
                         "export blocked: identifiers cannot be written: "
                         + "; ".join(exporter.dropped)
                     )
+                if exporter.omitted:
+                    raise ExportError(
+                        "export blocked: class-illegal attributes would be omitted: "
+                        + "; ".join(exporter.omitted)
+                    )
                 exporter.write(bundle / filename, document)
             manifest = {
                 "schema_version": MANIFEST_SCHEMA_VERSION,
