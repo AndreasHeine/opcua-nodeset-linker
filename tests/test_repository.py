@@ -11,6 +11,7 @@ from tests.conftest import UA_NS, make_object, make_object_type
 
 from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId, QualifiedName
 from nodeset_linker.models.namespace import Namespace
+from nodeset_linker.models.node import Reference, UAReferenceType
 from nodeset_linker.repository.bundle import bundle_files
 from nodeset_linker.repository.model import (
     DuplicateNodeError,
@@ -137,6 +138,201 @@ class TestLoading:
         assert {n.browse_name.name for n in machinery_nodes} >= {"JobDataType", "StartJob"}
 
 
+class TestSemanticDuplicateDetection:
+    namespace = "http://example.org/UA/Merge/"
+
+    @classmethod
+    def document(cls, node: str) -> str:
+        return (
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            f"<NamespaceUris><Uri>{cls.namespace}</Uri></NamespaceUris>{node}</UANodeSet>"
+        )
+
+    @pytest.mark.parametrize(
+        ("first_node", "second_node", "difference"),
+        [
+            (
+                '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value" DataType="i=6"/>',
+                '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value" DataType="i=12"/>',
+                "DataType",
+            ),
+            (
+                '<UAObject NodeId="ns=1;i=99" BrowseName="1:Thing" WriteMask="1"/>',
+                '<UAObject NodeId="ns=1;i=99" BrowseName="1:Thing" WriteMask="2"/>',
+                "Attribute WriteMask",
+            ),
+            (
+                '<UAObject NodeId="ns=1;i=99" BrowseName="1:Thing">'
+                '<References><Reference ReferenceType="HasComponent">ns=1;i=100</Reference>'
+                '</References></UAObject>',
+                '<UAObject NodeId="ns=1;i=99" BrowseName="1:Thing">'
+                '<References><Reference ReferenceType="HasComponent">ns=1;i=101</Reference>'
+                '</References></UAObject>',
+                "References",
+            ),
+            (
+                '<UAObject NodeId="ns=1;i=99" BrowseName="1:Thing"><References>'
+                '<Reference ReferenceType="HasModellingRule">i=78</Reference>'
+                '</References></UAObject>',
+                '<UAObject NodeId="ns=1;i=99" BrowseName="1:Thing"><References>'
+                '<Reference ReferenceType="HasModellingRule">i=80</Reference>'
+                '</References></UAObject>',
+                "ModellingRule",
+            ),
+            (
+                '<UADataType NodeId="ns=1;i=99" BrowseName="1:Payload"><References>'
+                '<Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>'
+                '</References><Definition Name="Payload"><Field Name="Value" DataType="i=6"/>'
+                '</Definition></UADataType>',
+                '<UADataType NodeId="ns=1;i=99" BrowseName="1:Payload"><References>'
+                '<Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>'
+                '</References><Definition Name="Payload"><Field Name="Value" DataType="i=12"/>'
+                '</Definition></UADataType>',
+                "DataTypeDefinition",
+            ),
+            (
+                '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value" DataType="i=6">'
+                '<Value><Int32>1</Int32></Value></UAVariable>',
+                '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value" DataType="i=6">'
+                '<Value><Int32>2</Int32></Value></UAVariable>',
+                "Value",
+            ),
+        ],
+    )
+    def test_every_semantic_area_difference_is_a_duplicate_conflict(
+        self, tmp_path, first_node: str, second_node: str, difference: str
+    ) -> None:
+        first = tmp_path / "first.xml"
+        second = tmp_path / "second.xml"
+        first.write_text(self.document(first_node), encoding="utf-8")
+        second.write_text(self.document(second_node), encoding="utf-8")
+
+        with pytest.raises(DuplicateNodeError) as caught:
+            load_nodesets([first, second])
+
+        assert difference in caught.value.differences
+        assert difference in str(caught.value)
+
+    def test_explicit_schema_defaults_do_not_create_false_conflicts(self, tmp_path) -> None:
+        first = tmp_path / "first.xml"
+        second = tmp_path / "second.xml"
+        first.write_text(
+            self.document(
+                '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value"/>'
+            ),
+            encoding="utf-8",
+        )
+        second.write_text(
+            self.document(
+                '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value" DataType="i=24" '
+                'ValueRank="-1" ArrayDimensions=""/>'
+            ),
+            encoding="utf-8",
+        )
+
+        model = load_nodesets([first, second])
+
+        assert not model.conflicts
+
+    def test_explicit_definition_field_defaults_do_not_create_conflicts(self, tmp_path) -> None:
+        first = tmp_path / "first.xml"
+        second = tmp_path / "second.xml"
+        first.write_text(
+            self.document(
+                '<UADataType NodeId="ns=1;i=99" BrowseName="1:Payload">'
+                '<Definition Name="Payload"><Field Name="Value" DataType="i=6"/>'
+                '</Definition></UADataType>'
+            ),
+            encoding="utf-8",
+        )
+        second.write_text(
+            self.document(
+                '<UADataType NodeId="ns=1;i=99" BrowseName="1:Payload">'
+                '<Definition Name="Payload"><Field Name="Value" DataType="i=6" '
+                'ValueRank="-1" ArrayDimensions="" MaxStringLength="0" '
+                'AllowSubTypes="false"/></Definition></UADataType>'
+            ),
+            encoding="utf-8",
+        )
+
+        model = load_nodesets([first, second])
+
+        assert not model.conflicts
+
+    def test_namespace_reindexing_is_not_a_semantic_conflict(self, tmp_path) -> None:
+        first = tmp_path / "first.xml"
+        second = tmp_path / "second.xml"
+        first.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>urn:filler</Uri><Uri>urn:model</Uri></NamespaceUris>'
+            '<UAObject NodeId="ns=2;i=99" BrowseName="2:Thing"><References>'
+            '<Reference ReferenceType="HasComponent">ns=2;i=100</Reference>'
+            '</References></UAObject></UANodeSet>',
+            encoding="utf-8",
+        )
+        second.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>urn:model</Uri><Uri>urn:filler</Uri></NamespaceUris>'
+            '<UAObject NodeId="ns=1;i=99" BrowseName="1:Thing"><References>'
+            '<Reference ReferenceType="HasComponent">ns=1;i=100</Reference>'
+            '</References></UAObject></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        model = load_nodesets([first, second])
+
+        assert not model.conflicts
+        assert len(model.declarations[ExpandedNodeId.parse("nsu=urn:model;i=99")]) == 2
+
+    def test_value_identifiers_and_qualified_names_compare_by_resolved_uri(self, tmp_path) -> None:
+        first = tmp_path / "first.xml"
+        second = tmp_path / "second.xml"
+        first.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>urn:filler</Uri><Uri>urn:model</Uri></NamespaceUris>'
+            '<UAVariable NodeId="ns=2;i=99" BrowseName="2:Value" DataType="i=12">'
+            '<Value><ExtensionObject><TypeId><Identifier>ns=2;i=100</Identifier></TypeId>'
+            '<Body><QualifiedName><NamespaceIndex>2</NamespaceIndex><Name>Sensor</Name>'
+            '</QualifiedName></Body></ExtensionObject></Value></UAVariable></UANodeSet>',
+            encoding="utf-8",
+        )
+        second.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>urn:model</Uri><Uri>urn:filler</Uri></NamespaceUris>'
+            '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value" DataType="i=12">'
+            '<Value><ExtensionObject><TypeId><Identifier>ns=1;i=100</Identifier></TypeId>'
+            '<Body><QualifiedName><NamespaceIndex>1</NamespaceIndex><Name>Sensor</Name>'
+            '</QualifiedName></Body></ExtensionObject></Value></UAVariable></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        model = load_nodesets([first, second])
+
+        assert not model.conflicts
+
+    def test_tolerated_conflict_reports_the_fields_that_were_dropped(self, tmp_path) -> None:
+        first = tmp_path / "first.xml"
+        second = tmp_path / "second.xml"
+        first.write_text(
+            self.document(
+                '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value" DataType="i=6"/>'
+            ),
+            encoding="utf-8",
+        )
+        second.write_text(
+            self.document(
+                '<UAVariable NodeId="ns=1;i=99" BrowseName="1:Value" DataType="i=12"/>'
+            ),
+            encoding="utf-8",
+        )
+
+        model = load_nodesets([first, second], tolerate_duplicates=True)
+
+        assert len(model.conflicts) == 1
+        assert model.conflicts[0].differences == ("DataType",)
+        assert "differing fields: DataType" in model.conflicts[0].describe()
+
+
 class TestBuildModel:
     def test_build_from_domain_objects(self) -> None:
         model = build_model(
@@ -163,6 +359,53 @@ class TestBuildModel:
         assert node_a.node_id == same_id
         assert node_a.node_id != ExpandedNodeId(identifier=NodeId.numeric_id(5), namespace_uri=OTHER)
         assert QualifiedName(name="A", namespace_index=3).namespace_index == 3
+
+    def test_ambiguous_reference_type_name_is_not_guessed(self, caplog) -> None:
+        namespace_a = "urn:vendor:a"
+        namespace_b = "urn:vendor:b"
+        name = "HasSharedLink"
+        reference_a = UAReferenceType(
+            node_id=ExpandedNodeId.local(NodeId.numeric_id(10), namespace_a),
+            browse_name=QualifiedName(name=name, namespace_uri=namespace_a),
+        )
+        reference_b = UAReferenceType(
+            node_id=ExpandedNodeId.local(NodeId.numeric_id(10), namespace_b),
+            browse_name=QualifiedName(name=name, namespace_uri=namespace_b),
+        )
+        source = make_object(
+            "Source",
+            20,
+            refs=(Reference(target=ExpandedNodeId.parse("i=1"), type_name=name),),
+        )
+        caplog.set_level("WARNING", logger="nodeset_linker")
+
+        model = build_model([reference_a, reference_b, source])
+
+        unresolved = model.get(source.node_id)
+        assert unresolved is not None
+        assert unresolved.references[0].reference_type is None
+        assert "ambiguous among" in caplog.text
+        assert namespace_a in caplog.text and namespace_b in caplog.text
+
+    def test_unique_reference_type_name_is_completed(self) -> None:
+        namespace = "urn:vendor:only"
+        reference_type = UAReferenceType(
+            node_id=ExpandedNodeId.local(NodeId.numeric_id(10), namespace),
+            browse_name=QualifiedName(name="HasSingleLink", namespace_uri=namespace),
+        )
+        source = make_object(
+            "Source",
+            20,
+            refs=(
+                Reference(target=ExpandedNodeId.parse("i=1"), type_name="HasSingleLink"),
+            ),
+        )
+
+        model = build_model([reference_type, source])
+
+        resolved = model.get(source.node_id)
+        assert resolved is not None
+        assert resolved.references[0].reference_type == reference_type.node_id
 
 
 class TestBundleFiles:

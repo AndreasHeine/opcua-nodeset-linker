@@ -529,6 +529,10 @@ class NodeSetParser:
         role = self._derive_role(
             node_class, references, browse_name, element, definition, type_definition
         )
+        value = _child(element, "Value")
+        value_dependencies = self._value_dependencies(value)
+        value_identifiers = self._value_identifiers(value, resolver)
+        value_qualified_names = self._value_qualified_names(value, resolver)
 
         common: dict[str, Any] = {
             "node_id": node_id,
@@ -553,12 +557,13 @@ class NodeSetParser:
                 text for text in (self._text(el) for el in _children(element, "Category")) if text
             ),
             "documentation": self._text(_child(element, "Documentation")),
-            "value_xml": self._serialize(_child(element, "Value")),
-            "value_dependencies": self._value_dependencies(_child(element, "Value")),
-            "value_identifiers": self._value_identifiers(_child(element, "Value"), resolver),
-            "value_qualified_names": self._value_qualified_names(
-                _child(element, "Value"), resolver
+            "value_xml": self._serialize(value),
+            "value_semantics_key": _semantic_value_key(
+                value, dict(value_identifiers), dict(value_qualified_names)
             ),
+            "value_dependencies": value_dependencies,
+            "value_identifiers": value_identifiers,
+            "value_qualified_names": value_qualified_names,
             "extensions_xml": self._serialized_children(element, "Extensions", "Extension"),
             "role_permissions_xml": self._serialized_children(
                 element, "RolePermissions", "RolePermission"
@@ -1013,7 +1018,14 @@ class NodeSetParser:
                 text = self._text(_child(element, "Identifier"))
                 if text is None:
                     continue
-                resolved = self.aliases.get(text) or resolver.resolve(text)
+                resolved = self.aliases.get(text)
+                if resolved is None:
+                    try:
+                        resolved = resolver.resolve(text)
+                    except ValueError as exc:
+                        raise ParseError(
+                            f"identifier inside <Value> {text!r} is invalid: {exc}"
+                        ) from exc
                 identifiers[text] = resolved
         return tuple(identifiers.items())
 
@@ -1088,6 +1100,54 @@ class NodeSetParser:
             return None
         serialized = tostring(element)
         return str(serialized.decode("utf-8"))
+
+
+def _semantic_value_key(
+    value: _Element | None,
+    identifiers: dict[str, ExpandedNodeId],
+    qualified_names: dict[str, str],
+) -> tuple[object, ...] | None:
+    """Return a value-tree key with document-local NodeId/QName indexes resolved.
+
+    This is comparison metadata only: the original fragment is retained for export. XML
+    namespace prefixes, attribute order and indentation between elements do not affect the key.
+    """
+    if value is None:
+        return None
+
+    identifier_wrappers = {"TypeId", "DataType", "NodeId", "ExpandedNodeId"}
+
+    def significant_text(text: str | None, *, has_children: bool) -> str | None:
+        if has_children and text is not None and not text.strip():
+            return None
+        return text
+
+    def key(element: _Element, parent_name: str = "") -> tuple[object, ...]:
+        name = _local(element.tag)
+        children = list(element)
+        text = significant_text(element.text, has_children=bool(children))
+        if name == "Identifier" and parent_name in identifier_wrappers:
+            raw = (element.text or "").strip()
+            resolved = identifiers.get(raw)
+            text_key: object = ("expanded-node-id", resolved) if resolved else ("raw", raw)
+        elif name == "NamespaceIndex" and parent_name == "QualifiedName":
+            raw = (element.text or "").strip()
+            uri = qualified_names.get(raw)
+            text_key = ("namespace-uri", uri) if uri is not None else ("index", raw)
+        else:
+            text_key = text
+        tail = element.tail
+        if tail is not None and not tail.strip():
+            tail = None
+        return (
+            str(element.tag),
+            tuple(sorted(element.attrib.items())),
+            text_key,
+            tuple(key(child, name) for child in children),
+            tail,
+        )
+
+    return key(value)
 
 
 def _name_of_standard_reference(number: int) -> str:

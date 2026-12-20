@@ -68,8 +68,8 @@ objects and returns domain objects.
 | --- | --- | --- |
 | `models/` | Fully typed domain objects: `UANode`, subclasses, `ExpandedNodeId`, `QualifiedName`, `FieldMetadata` (the per-field attributes of a datatype definition), `NodeClass`, `NodeRole`, `ModellingRule`, `DependencyKind`, `MandatoryLevel`, namespace/model metadata including the `ServerUris` table of a document, namespace-metadata helpers. | No |
 | `utils/` | Glob matching, file reading, the error hierarchy (`ParseError`, `ResolutionError`, `ExportError`, `ValidationError`). | File IO only |
-| `parser/` | Reads `UANodeSet` XML into domain objects; resolves `nsu=`/`ns=`/bare ids and standard `svr=`/`svu=` identifiers to URIs, resolves a qualified `BrowseName` against the document's own namespace table, and reads every `DataTypeField` attribute (`SymbolicName`, `ValueRank`, `ArrayDimensions`, `MaxStringLength`, `AllowSubTypes`, `Value`, `IsOptional`). Undeclared namespace/server indexes are `ParseError`s. The *only* place XML is interpreted. `parse_stream` reads a document incrementally (`utils/xml.iter_root_children`): header tables first, then one node element at a time, converted and released before the next arrives. | Yes (read) |
-| `repository/` | Merged `SemanticModel`: node registry keyed by URI identity, namespace/model metadata, duplicate detection (strict for a reduction, tolerant for a diff — a conflict keeps the first declaration and is recorded as a `MergeConflict` naming both documents), which document contributed each node, lookup helpers, unresolved-target detection, reference-type name/id completion. | No |
+| `parser/` | Reads `UANodeSet` XML into domain objects; resolves `nsu=`/`ns=`/bare ids and standard `svr=`/`svu=` identifiers to URIs, resolves a qualified `BrowseName` against the document's own namespace table, and reads every `DataTypeField` attribute (`SymbolicName`, `ValueRank`, `ArrayDimensions`, `MaxStringLength`, `AllowSubTypes`, `Value`, `IsOptional`). Undeclared namespace/server indexes are `ParseError`s. The *only* place XML is interpreted. `parse_stream` reads a document incrementally (`utils/xml.iter_root_children`): header tables first, then one node element at a time, converted and released before the next arrives. It keeps original Value XML for export and a semantic comparison key with local identifiers resolved. | Yes (read) |
+| `repository/` | Merged `SemanticModel`: node registry keyed by URI identity, namespace/model metadata, semantic duplicate comparison across typed fields and references, strict reduction conflicts or tolerant diff conflicts with differing field names, source attribution, lookup helpers, unresolved-target detection and reference-type completion. Name-only reference-type resolution refuses ambiguous names rather than selecting one declaration. | No |
 | `graph/` | `networkx.MultiDiGraph` over `ExpandedNodeId`, edge metadata `{reference_type, dependency_kind, is_forward, mandatory}`, implicit semantic edges, induced subgraphs. | No |
 | `resolver/` | Root selectors and directional dependency closure with per-node reasons, CUSTOM-retain seeds, and navigation-only ancestor context. | No |
 | `retention/` | Retention engine + policies (STRICT / OPTIONAL_AWARE / RUNTIME / CUSTOM), custom rules, repair of policy-dropped targets. `repair()` returns the brought-back nodes; the pipeline discards that list. | No |
@@ -117,12 +117,14 @@ pipeline's check is unconditional.
 
 ## Domain model
 
-Nodes are frozen `@dataclass(slots=True)` objects — immutable, but **not hashable**. The base
-node carries `attributes: Mapping[str, str]` (`models/node.py`, `UANode.attributes`), and the
-parser fills it with a plain `dict` (`parser/nodeset.py`, `_parse_node`), so `hash(node)` on a
-loaded node raises
-`unhashable type: 'dict'`. Nothing needs hashed nodes: every registry, graph vertex and keep
-set is keyed by the `ExpandedNodeId` identity, which *is* hashable.
+Nodes are frozen `@dataclass(slots=True)` objects with read-only `attributes` mappings. `UANode.__post_init__`
+copies each caller-provided mapping into a `MappingProxyType`, so neither mutation through the
+node nor later mutation of the caller's original dict changes the node. Nodes remain **not
+hashable** because their mapping is unhashable; nothing needs hashed nodes: every registry, graph
+vertex and keep set is keyed by the `ExpandedNodeId` identity, which is hashable. The parser also
+retains the original serialized `Value` for export and a derived semantic key that resolves
+NodeId and QualifiedName document-local indexes for duplicate comparison.
+
 Custom constructors use two-argument `super(Class, self)` because zero-argument `super()`
 is incompatible with slotted dataclasses on Python 3.12.
 

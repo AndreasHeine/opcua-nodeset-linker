@@ -37,16 +37,20 @@
 
 ## Phase 1 — Semantische Grundlage und Vertrauenswürdigkeit
 
-**Priorität:** Kritisch · **Aufwand:** L · **Zeitrahmen:** 1–2 Monate
+**Status:** ABGESCHLOSSEN · **Aufwand:** L · **Zeitrahmen:** 1–2 Monate
 
-- [ ] `repository/model.py::_same_semantics()` vervollständigen. Vergleich muss alle semantisch relevanten Felder abdecken, insbesondere Datentypen, Definitionen, Modellierungsregeln und Referenzen.
-- [ ] Konflikte zwischen mehrfach deklarierten Nodes feldgenau diagnostizieren; keine relevanten Unterschiede still verwerfen.
-- [ ] Mehrdeutige namensbasierte Referenztyp-Auflösung erkennen; bei Mehrdeutigkeit nicht willkürlich eine Deklaration auswählen.
-- [ ] `UANode.attributes` tief unveränderlich machen; Parser darf keine veränderbare `dict`-Referenz in ansonsten eingefrorene Domainobjekte legen.
-- [ ] Für jede neue Diff-Änderungsart und Validator-Regel einen expliziten Registry-Eintrag und Tests verlangen; neutrale Fallbacks dürfen unbekannte normative Änderungen nicht verschlucken.
-- [ ] Domain- und Repository-Invarianten dokumentieren und durch property-/invariant-basierte Tests absichern.
+**Fortschritt (2026-12-20): COMPLETE.** Semantischer Merge-Vergleich, konfliktbezogene Feldangaben, mehrdeutige ReferenceType-Auflösung und tiefe Unveränderlichkeit von Node-Attributen sind umgesetzt. `docs/architecture.md` und Regressionstests dokumentieren die Invarianten.
 
-**Abnahme:** Relevante Konflikte werden entweder korrekt zusammengeführt oder sichtbar gemeldet; Mehrdeutigkeit wird nicht stillschweigend geraten.
+- [x] `repository/model.py::_same_semantics()` vergleicht alle Domainfelder; Namespace-Indizes und aufgelöste Value-Identifier/QualifiedName-Indizes gelten nicht als Identität. Schema-Defaults und Referenzmultiplizität sind berücksichtigt.
+- [x] Konflikte zwischen mehrfach deklarierten Nodes nennen die abweichenden Felder; tolerierte MergeConflict-Findings behalten außerdem beide Quellen und die Gewinner-/Verlierer-Aussage.
+- [x] Mehrdeutige namensbasierte ReferenceType-Auflösung wird protokolliert und bleibt ungelöst statt willkürlich eine Deklaration auszuwählen; eindeutige Namen werden weiterhin ergänzt.
+- [x] `UANode.attributes` wird in `UANode.__post_init__` kopiert und als `MappingProxyType` exponiert; Änderungen am übergebenen Mapping oder am Node sind ausgeschlossen.
+- [x] Keine neuen Diff-Änderungsarten oder Validator-Regeln in Phase 1 eingeführt. Der bestehende Registry-Test verlangt für alle emittierten Change-Kinds einen Eintrag und lehnt unbekannte Kinds ab.
+- [x] Domain-/Repository-Invarianten in `docs/architecture.md`, `tests/test_models.py` und `tests/test_repository.py` dokumentiert und mit Regressionstests abgesichert.
+
+**Verifikation:** Ruff erfolgreich; `mypy src` erfolgreich (72 Module); vollständige Testsuite mit Coverage-Gate: **1041 passed, 1 skipped, 95.12 % Branch-Coverage** (Mindestwert 92 %).
+
+**Abnahme:** Erreicht. Semantische Unterschiede werden nicht mehr still übergangen, dokumentlokale Index-Neunummerierung erzeugt keinen Merge-Konflikt, und mehrdeutige Referenztypen werden nicht geraten.
 
 ## Phase 2 — Vollständige Nodeset-Serialisierung und Parser-Konformität
 
