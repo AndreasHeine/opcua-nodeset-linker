@@ -16,7 +16,7 @@ attrs==26.1.0
 cffi==2.1.1
 click==8.5.0
 colorama==0.4.6
-coverage==7.17.0
+coverage==7.18.0
 cryptography==51.0.1
 hatchling==1.33.0
 hypothesis==6.173.3
