@@ -102,6 +102,8 @@ Die folgenden Resultate sind das Zielvokabular für Konformitätsprüfungen. `Va
 
 **Statusdefinition:** `inventarisiert` bedeutet, dass die aktuelle Implementierung oder Dokumentation lokalisiert wurde. Es bedeutet nicht, dass die normative Klausel bereits vollständig gemappt oder unabhängig verifiziert wurde.
 
+**Ergänzung (Phase 3):** `docs/requirement-matrix.md` hält die Klausel→Diagnose→Test-Rückverfolgbarkeit für den *implementierten* Validator-Umfang je Anforderung-ID (inkl. Berichts-Buckets und Positiv-/Negativ-/Grenztests) und wird durch `tests/test_requirement_matrix.py` gegen den tatsächlichen Finding-Code-Inventor abgesichert: emittiert der Validator einen Code, der in der Matrix fehlt, schlägt die Suite fehl. Diese Matrix ersetzt weder die unabhängige Gegenprüfung (Phase 4) noch die hier führende Scope-/Governance-Matrix.
+
 | ID | Bereich / Prüfgegenstand | Quelle / Version | Implementierung / Tests im Repository | Status und offene Arbeit |
 | --- | --- | --- | --- | --- |
 | `SER-XSD-001` | Gebündeltes `UANodeSet`-XSD pinnen | Paket-XSD Model Version 1.05.04, PublicationDate 2024-12-01; Upstream-Gitlink `2173932ca3cf71d23488a0c3412e6beb2297683d`; lokale SHA-256 siehe §2.1 | `src/nodeset_linker/data/UANodeSet.xsd`; `utils/schema.py`; Schema-/Exporttests | `Baseline gepinnt`; Abdeckung des Part-6-Zielstands 1.05.07 noch unabhängig zu verifizieren |
