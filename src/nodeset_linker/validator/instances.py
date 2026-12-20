@@ -471,11 +471,15 @@ class InstanceValidator:
         or tightens (Table 21) the ModellingRule of the InstanceDeclaration its children
         are based on.
 
-        A child without a ModellingRule is not flagged: §6.4.4.3 Case 1 explicitly allows
-        absent rules, the pinned official corpus itself drops rules on leaf declaration
-        children, and a leaf's rule is inert — nothing instantiates from it.  Only an
-        explicit contradiction of Table 21 is a violation; a rule Table 21 does not cover
-        stays indeterminate instead of silently passing.
+        A child whose rule is genuinely absent is not flagged: §6.4.4.3 Case 1 explicitly
+        allows absent rules, the pinned official corpus itself drops rules on leaf
+        declaration children, and a leaf's rule is inert — nothing instantiates from it.
+        A vendor-defined rule (§6.4.4.1) is different: the parser keeps it as a
+        ``HasModellingRule`` reference edge, so it is rule evidence Table 21 cannot judge
+        and must stay indeterminate — the same treatment ``_declarations`` and
+        ``_nested_instances`` give it.  Only an explicit contradiction of Table 21 is a
+        violation; a rule Table 21 does not cover stays indeterminate instead of silently
+        passing.
         """
         declared = declaration.modelling_rule
         if declared is ModellingRule.NO_RULE:
@@ -493,7 +497,16 @@ class InstanceValidator:
             return
         actual = child.modelling_rule
         if actual is ModellingRule.NO_RULE:
-            return  # Absent rule: documented scoping limit, not a violation.
+            if any(_ref_type(r) == _ua(37) for r in child.references):
+                self._finding(
+                    "INSTANCE_MODELLING_RULE_INDETERMINATE",
+                    f"the rule of {child.browse_name.name} is a HasModellingRule reference "
+                    "outside the standard rules; Table 21 does not cover it",
+                    root,
+                    declaration,
+                    path,
+                )
+            return  # Genuinely absent rule: documented scoping limit, not a violation.
         if actual not in MODELLING_RULE_TIGHTENING:
             self._finding(
                 "INSTANCE_MODELLING_RULE_INDETERMINATE",

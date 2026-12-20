@@ -344,6 +344,38 @@ def test_declaration_use_uncovered_rules_are_indeterminate():
     assert codes(run(nodes)) == ([], ["INSTANCE_MODELLING_RULE_INDETERMINATE"])
 
 
+def test_declaration_use_vendor_rule_child_is_indeterminate():
+    # §6.4.4.1 permits vendor-defined ModellingRules.  The parser keeps such a rule as a
+    # HasModellingRule reference edge (the standard rules become node attributes), so a
+    # Case-2 child carrying one has rule evidence Table 21 cannot judge: it stays
+    # indeterminate instead of passing like a genuinely absent rule.
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.MANDATORY),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), ref("HasModellingRule", 555)),
+        make_object_type("OwnerType", 6, (ref("HasComponent", 1),)),
+    ]
+    assert codes(run(nodes, False)) == ([], ["INSTANCE_MODELLING_RULE_INDETERMINATE"])
+    # Even a complete snapshot cannot decide a vendor rule against Table 21.
+    assert codes(run(nodes)) == ([], ["INSTANCE_MODELLING_RULE_INDETERMINATE"])
+
+
+def test_plain_instance_may_carry_vendor_rules():
+    # Case 1 allows any rule — including a vendor-defined one — so the retention check
+    # does not run and the vendor edge is not flagged.
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.MANDATORY),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), ref("HasModellingRule", 555)),
+        obj("Sibling", 7, ref("HasComponent", 1)),
+    ]
+    assert codes(run(nodes)) == ([], [])
+
+
 def _showcase_id(number):
     return ExpandedNodeId.parse(f"nsu=http://umati.org/UA/ShowCaseMachineTool/;i={number}")
 
