@@ -1310,9 +1310,8 @@ class SemanticValidator:
 
         Deliberately not enforced (documented follow-ups, they need the structure and
         value bridge rather than the reference graph): the "identical DataType" rule of
-        §7.24/§7.28, the optional-field conditions of §7.26/§7.27, the BrowseName /
-        DataType / ValueRank matching of §7.22/§7.25/§7.29 and the "at most one"
-        cardinalities of §7.24/§7.28.
+        §7.24/§7.28, the optional-field conditions of §7.26/§7.27 and the BrowseName /
+        DataType / ValueRank matching of §7.22/§7.25/§7.29 against the refined fields.
         """
         # §7.24/§7.28: a Variable that is used as InstanceDeclaration may not source a
         # refinement.  A declaration carries a ModellingRule or is hierarchically
@@ -1329,6 +1328,74 @@ class SemanticValidator:
                     parent = self._resolve(reference.target)
                     if parent is not None and parent.node_class.is_type:
                         declared_under_type.add(node.node_id)
+
+        # §7.24/§7.28 "at most one" and §7.25/§7.29 BrowseName duplication are
+        # reference-graph facts.  The same logical edge written from both ends (once
+        # forward, once reversed, as official nodesets do) counts once, so edges
+        # deduplicate on their resolved (source, target) pair; a dangling endpoint
+        # stays with the reference checks instead.
+        seen_edges: set[tuple[int, ExpandedNodeId, ExpandedNodeId]] = set()
+        source_counts: dict[tuple[int, ExpandedNodeId], int] = {}
+        field_names: dict[tuple[ExpandedNodeId, str], set[ExpandedNodeId]] = {}
+        subtype_names: dict[tuple[ExpandedNodeId, str], set[ExpandedNodeId]] = {}
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                number = self._standard_reference_number(reference)
+                if number is None or number not in _REFINEMENT_REFERENCE_NUMBERS:
+                    continue
+                source_id = node.node_id if reference.is_forward else reference.target
+                target_id = reference.target if reference.is_forward else node.node_id
+                source = node if reference.is_forward else self._resolve(source_id)
+                if source is None or source.node_class is NodeClass.REFERENCE_TYPE:
+                    continue
+                if number in {19814, 19818}:
+                    key = (number, source_id, target_id)
+                    if key not in seen_edges:
+                        seen_edges.add(key)
+                        count_key = (number, source_id)
+                        source_counts[count_key] = source_counts.get(count_key, 0) + 1
+                elif number in {19815, 19816, 19817, 19819}:
+                    target = self._resolve(target_id)
+                    if target is None:
+                        continue
+                    names = (
+                        field_names
+                        if number in {19815, 19816, 19817}
+                        else subtype_names
+                    )
+                    names.setdefault(
+                        (source_id, target.browse_name.name), set()
+                    ).add(target_id)
+
+        for (number, source_id), count in source_counts.items():
+            if count > 1:
+                if number == 19814:
+                    label, clause = "UsesDataTypeRefinement", "§7.24"
+                else:
+                    label, clause = "UsesSubtypeRestriction", "§7.28"
+                report.errors.append(
+                    Finding(
+                        "REFINEMENT_SOURCE_CARDINALITY_EXCEEDED",
+                        f"{source_id} sources {count} {label} references; Part 3 {clause} "
+                        "allows at most one per source node",
+                        source_id,
+                    )
+                )
+        for names, family, clause in (
+            (field_names, "HasFieldDescription", "§7.25"),
+            (subtype_names, "AllowedSubtype", "§7.29"),
+        ):
+            for (source_id, browse_name), targets in names.items():
+                if len(targets) > 1:
+                    report.errors.append(
+                        Finding(
+                            "REFINEMENT_TARGET_BROWSENAME_DUPLICATE",
+                            f"{source_id} references {len(targets)} Variables named "
+                            f"{browse_name!r} via {family}; Part 3 {clause} forbids "
+                            "duplicate BrowseNames from the same source",
+                            source_id,
+                        )
+                    )
 
         for node in self._model.iter_nodes():
             for reference in node.references:
