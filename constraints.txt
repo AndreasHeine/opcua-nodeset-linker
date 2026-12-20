@@ -52,6 +52,6 @@ tomlkit==0.15.3
 trove-classifiers==2026.9.21.13
 types-networkx==3.6.1.20261031
 types-PyYAML==6.0.12.20261030
-typing-inspection==0.4.4
+typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
