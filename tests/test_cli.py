@@ -9,7 +9,8 @@ import pytest
 from click.testing import CliRunner
 from tests.conftest import DATA, NODESET_SCHEMA
 
-from nodeset_linker.cli.main import main
+from nodeset_linker.cli.main import _validation_status, main
+from nodeset_linker.validator.semantic import Finding, ValidationReport
 
 CONFIG = """nodesets:\n  - {base}\n  - {machinery}\nroots:\n  - browseName=MSSControllerType\noutput: {output}\nmode: STRICT\n"""
 
@@ -32,9 +33,15 @@ def config_file(tmp_path: Path) -> Path:
 
 
 class TestCli:
+    def test_indeterminate_validation_does_not_render_as_pass(self) -> None:
+        report = ValidationReport(
+            indeterminate=[Finding("DEPENDENCY_UNLOADED", "cannot inspect dependency")]
+        )
+        assert _validation_status(report) == "INDETERMINATE"
+
     def test_validate_ends_with_a_status_line(self, tmp_path) -> None:
         warned = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml"])
-        assert "Status: PASSED WITH WARNINGS" in warned.output
+        assert "Status: INDETERMINATE" in warned.output
 
         broken = tmp_path / "broken.xml"
         broken.write_text(
@@ -143,12 +150,20 @@ class TestCli:
         assert len(linked.output.strip().splitlines()) == 1
         assert (tmp_path / "reduced.xml").exists()
 
-    def test_strict_turns_validation_warnings_into_failure(self) -> None:
-        relaxed = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml"])
-        strict = CliRunner().invoke(main, ["validate", "examples/demo1/reduced.xml", "--strict"])
+    def test_strict_applies_scope_requirements_and_fails_indeterminate_checks(self) -> None:
+        relaxed = CliRunner().invoke(main, ["validate", str(DATA / "machinery.xml")])
+        strict = CliRunner().invoke(
+            main, ["validate", str(DATA / "machinery.xml"), "--strict"]
+        )
         assert relaxed.exit_code == 0, relaxed.output
         assert strict.exit_code == 1
         assert "strict" in strict.output.lower()
+
+        missing_version = CliRunner().invoke(
+            main, ["validate", "examples/demo1/reduced.xml", "--strict"]
+        )
+        assert missing_version.exit_code == 1
+        assert "MODEL_VERSION_MISSING" in missing_version.output
 
     def test_init_writes_a_loadable_template_and_never_overwrites(self, tmp_path) -> None:
         from nodeset_linker.config.schema import load_config
@@ -392,11 +407,11 @@ class TestCli:
         assert result.exit_code == 1, result.output
         assert "unsupported bundle manifest schema_version" in result.output
 
-    def test_validate_passes(self, tmp_path) -> None:
+    def test_validate_keeps_unsupported_checks_indeterminate(self, tmp_path) -> None:
         CliRunner().invoke(main, ["link", str(config_file(tmp_path))])
         result = CliRunner().invoke(main, ["validate", str(tmp_path / "reduced.xml")])
         assert result.exit_code == 0, result.output
-        assert "validation passed" in result.output
+        assert "Status: INDETERMINATE" in result.output
 
     def test_validate_without_schema_does_not_claim_schema(self, tmp_path) -> None:
         CliRunner().invoke(main, ["link", str(config_file(tmp_path))])

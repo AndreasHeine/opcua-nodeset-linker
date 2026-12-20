@@ -24,6 +24,7 @@ from nodeset_linker.graph.engine import (
 from nodeset_linker.models.dependency import DependencyKind
 from nodeset_linker.models.identifiers import UA_NAMESPACE_URI, ExpandedNodeId
 from nodeset_linker.models.node_class import ModellingRule, NodeRole
+from nodeset_linker.models.standard import STANDARD_DATA_TYPE_IDS
 
 if TYPE_CHECKING:  # pragma: no cover
     from nodeset_linker.models.node import UANode
@@ -207,7 +208,7 @@ class DependencyResolver:
             if node_id.namespace not in self._external
         }
         for node in self._graph.nodes():
-            if node.role is not NodeRole.NAMESPACE_METADATA or node.node_id in closure.retained:
+            if node.role is not NodeRole.NAMESPACE_METADATA:
                 continue
             reason = namespaces.get(node.node_id.namespace)
             if reason is None:
@@ -265,6 +266,14 @@ class DependencyResolver:
         *,
         navigation_only: bool = False,
     ) -> None:
+        if (
+            self._graph.node(target) is None
+            and target.namespace == UA_NAMESPACE_URI
+            and target.identifier.numeric in {*STANDARD_DATA_TYPE_IDS.values(), 296}
+        ):
+            # Namespace-zero DataTypes are provided by the OPC UA address space and
+            # need not be redeclared in a NodeSet or retained as missing nodes.
+            return
         if target in closure.retained:
             if not navigation_only and target in closure.navigation_only:
                 closure.navigation_only.remove(target)

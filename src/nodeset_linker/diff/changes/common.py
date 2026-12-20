@@ -110,6 +110,7 @@ DOCUMENT_LOCAL_ATTRIBUTES = frozenset(
         "DataType",
         "SymbolicName",
         "ParentNodeId",
+        "MethodDeclarationId",
         "Handle",
         "TypeId",
         "TargetId",

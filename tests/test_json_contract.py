@@ -85,6 +85,7 @@ def rich_pair() -> tuple[str, str]:
         """  <UAObject NodeId="ns=1;i=2300" BrowseName="1:MachineDiagnostics" ParentNodeId="ns=1;i=2200">
     <DisplayName>MachineDiagnostics</DisplayName>
     <References>
+      <Reference ReferenceType="HasTypeDefinition">i=58</Reference>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2200</Reference>
     </References>

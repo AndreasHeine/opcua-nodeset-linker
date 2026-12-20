@@ -10,6 +10,7 @@ from nodeset_linker.validator.semantic import (
     Finding,
     SemanticValidator,
     ValidationReport,
+    ValidationState,
     validate_model,
 )
 
@@ -20,6 +21,7 @@ __all__ = [
     "InstanceValidator",
     "SemanticValidator",
     "ValidationReport",
+    "ValidationState",
     "validate_instances",
     "validate_model",
 ]

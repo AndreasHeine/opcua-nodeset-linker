@@ -463,6 +463,53 @@ class TestIdentityNotXml:
         assert diff.is_empty
         assert console_text(diff) == "No semantic differences found."
 
+    def test_namespace_index_reassignment_inside_value_is_no_change(self, tmp_path) -> None:
+        uri = "urn:example:ValueModel"
+
+        def document(index: int, namespace_uris: str) -> str:
+            return f'''<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+              <NamespaceUris>{namespace_uris}</NamespaceUris>
+              <UAVariable NodeId="ns={index};i=10" BrowseName="{index}:Value"
+                          DataType="i=17">
+                <Value><NodeId><Identifier>ns={index};i=20</Identifier></NodeId></Value>
+              </UAVariable>
+            </UANodeSet>'''
+
+        old = document(1, f"<Uri>{uri}</Uri>")
+        new = document(2, f"<Uri>urn:example:Filler</Uri><Uri>{uri}</Uri>")
+        _, _, diff = diff_texts(tmp_path, old, new)
+        assert diff.is_empty
+
+    def test_method_declaration_and_argument_values_reindex_semantically(self, tmp_path) -> None:
+        uri = "urn:example:MethodModel"
+
+        def document(index: int, namespace_uris: str) -> str:
+            return f'''<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+              <NamespaceUris>{namespace_uris}</NamespaceUris>
+              <UAMethod NodeId="ns={index};i=100" BrowseName="{index}:Call"
+                        MethodDeclarationId="ns={index};i=200"/>
+              <UAVariable NodeId="ns={index};i=101" BrowseName="InputArguments"
+                          ParentNodeId="ns={index};i=100" DataType="i=296" ValueRank="1">
+                <Value><ListOfExtensionObject>
+                  <ExtensionObject>
+                    <TypeId><Identifier>i=297</Identifier></TypeId>
+                    <Body><Argument><Name>item</Name>
+                      <DataType><Identifier>ns={index};i=300</Identifier></DataType>
+                      <ValueRank>-1</ValueRank>
+                    </Argument></Body>
+                  </ExtensionObject>
+                </ListOfExtensionObject></Value>
+              </UAVariable>
+            </UANodeSet>'''
+
+        old = document(1, f"<Uri>{uri}</Uri>")
+        new = document(2, f"<Uri>urn:example:Filler</Uri><Uri>{uri}</Uri>")
+        _, _, diff = diff_texts(tmp_path, old, new)
+        assert diff.is_empty, [
+            (entry.label, [(change.area, change.kind, change.subject) for change in entry.changes])
+            for entry in diff.modified
+        ]
+
     def test_document_order_is_no_change(self, tmp_path) -> None:
         _, _, diff = diff_texts(tmp_path, BASE, reversed_nodes(BASE))
         assert diff.is_empty
@@ -959,7 +1006,7 @@ class TestCli:
         assert "BP-Namespace-VersionDrift" not in hidden.output
         assert "Advisory:" not in hidden.output
         assert "Namespace changes" in hidden.output
-        assert "nodes: 18 → 18" in hidden.output
+        assert "nodes: 22 → 22" in hidden.output
 
     def test_version_drift_never_gates_a_release(self, tmp_path) -> None:
         # Version is display-only (Annex F.2), so a drift is a manual-review note: it can gate

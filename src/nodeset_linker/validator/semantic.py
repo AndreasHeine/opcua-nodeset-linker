@@ -6,23 +6,280 @@ correct after reduction.  Any error blocks export — an invalid NodeSet is neve
 
 from __future__ import annotations
 
+import base64
+import math
+import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+from uuid import UUID
 
 from nodeset_linker.graph.engine import forward_subtype_declarations
-from nodeset_linker.models.identifiers import UA_NAMESPACE_URI, ExpandedNodeId
-from nodeset_linker.models.namespace_metadata import marked_namespaces
-from nodeset_linker.models.node import UADataType, UANode, referenced_identifiers
-from nodeset_linker.models.node_class import NodeClass, NodeRole
-from nodeset_linker.repository.model import SemanticModel
-from nodeset_linker.utils.errors import ValidationError
-
-#: Reference types that legitimately have no base of their own (OPC 10000-3 clause 6.2).
-REFERENCE_TYPE_ROOTS = frozenset(
-    {"References", "NonHierarchicalReferences", "HierarchicalReferences", "HasReferenceType"}
+from nodeset_linker.models.identifiers import (
+    UA_NAMESPACE_URI,
+    ExpandedNodeId,
+    NodeId,
+    QualifiedName,
 )
+from nodeset_linker.models.namespace_metadata import (
+    NAMESPACE_METADATA_TYPE_ID,
+    marked_namespaces,
+    metadata_objects,
+)
+from nodeset_linker.models.node import (
+    EnumValue,
+    Reference,
+    StructureField,
+    UADataType,
+    UANode,
+    UAVariable,
+    referenced_identifiers,
+)
+from nodeset_linker.models.node_class import (
+    MODELLING_RULE_TIGHTENING,
+    ModellingRule,
+    NodeClass,
+    NodeRole,
+)
+from nodeset_linker.models.standard import STANDARD_DATA_TYPE_IDS
+from nodeset_linker.models.version import is_semantic, version_precedes
+from nodeset_linker.repository.model import SemanticModel
+from nodeset_linker.utils.errors import ParseError, ValidationError
+from nodeset_linker.utils.xml import local_name, parse_fragment
+
+#: The sole root ReferenceType without a HasSubtype supertype (Part 3 §5.3.3.3).
+REFERENCE_TYPE_ROOT = ExpandedNodeId.local(NodeId.numeric_id(31), UA_NAMESPACE_URI)
+
+# Standard root nodes for the type hierarchies. Interfaces are intentionally excluded:
+# compatibility NodeSets can define independent interfaces as well as derived interfaces.
+_TYPE_HIERARCHY_ROOTS = {
+    NodeClass.OBJECT_TYPE: ExpandedNodeId.local(NodeId.numeric_id(58), UA_NAMESPACE_URI),
+    NodeClass.VARIABLE_TYPE: ExpandedNodeId.local(NodeId.numeric_id(62), UA_NAMESPACE_URI),
+    NodeClass.DATA_TYPE: ExpandedNodeId.local(NodeId.numeric_id(24), UA_NAMESPACE_URI),
+}
+_STANDARD_HIERARCHY_NODE_NUMBERS = frozenset({24, 31, 58, 62})
 
 #: Standard encoding objects accepted as HasEncoding targets (OPC 10000-6).
 DEFAULT_ENCODING_NAMES = frozenset({"Default Binary", "Default XML", "Default JSON"})
+
+# Supported direct scalar encodings for the limited Value/DataType consistency pass.
+_SCALAR_VALUE_TYPES: dict[int, tuple[str, int | None, int | None]] = {
+    1: ("Boolean", None, None),
+    2: ("SByte", -(2**7), 2**7 - 1),
+    3: ("Byte", 0, 2**8 - 1),
+    4: ("Int16", -(2**15), 2**15 - 1),
+    5: ("UInt16", 0, 2**16 - 1),
+    6: ("Int32", -(2**31), 2**31 - 1),
+    7: ("UInt32", 0, 2**32 - 1),
+    8: ("Int64", -(2**63), 2**63 - 1),
+    9: ("UInt64", 0, 2**64 - 1),
+    10: ("Float", None, None),
+    11: ("Double", None, None),
+    12: ("String", None, None),
+    13: ("DateTime", None, None),
+    14: ("Guid", None, None),
+    15: ("ByteString", None, None),
+    16: ("XmlElement", None, None),
+    17: ("NodeId", None, None),
+    18: ("ExpandedNodeId", None, None),
+    19: ("StatusCode", None, None),
+    20: ("QualifiedName", None, None),
+    21: ("LocalizedText", None, None),
+}
+_STANDARD_DATA_TYPE_NUMBERS = frozenset({*STANDARD_DATA_TYPE_IDS.values(), 296})
+_STANDARD_ENUMERATION_VALUES: dict[int, frozenset[int]] = {
+    256: frozenset({0, 1, 2, 3}),  # IdType
+}
+_STANDARD_REFERENCE_TYPE_NUMBERS = frozenset(
+    {
+        31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 44, 45, 46, 47, 48, 49,
+        51, 52, 53, 54, 56, 117, 129, 131, 3065, 9004, 9005, 9006, 15112, 17597,
+        17603, 17604,
+    }
+)
+_ENUMERATION_VALUE_TYPE = ("Int32", -(2**31), 2**31 - 1)
+_STANDARD_MODELLING_RULES = {
+    78: "Mandatory",
+    80: "Optional",
+    83: "ExposesItsArray",
+    11510: "MandatoryPlaceholder",
+    11508: "OptionalPlaceholder",
+}
+#: SymbolicName lexeme shared by OPC 10000-6 F.3 and the pinned UANodeSet XSD
+#: ``SymbolicName`` simpleType: a letter, then letters, digits or underscores.
+_SYMBOLIC_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+#: NodeClasses that can be UAInstances; everything else is a type declaration.
+_INSTANCE_NODE_CLASSES = frozenset(
+    {NodeClass.OBJECT, NodeClass.VARIABLE, NodeClass.METHOD, NodeClass.VIEW}
+)
+_HIERARCHICAL_REFERENCE_NAMES = frozenset(
+    {
+        "HierarchicalReferences",
+        "Organizes",
+        "HasEventSource",
+        "HasNotifier",
+        "HasComponent",
+        "HasProperty",
+        "HasOrderedComponent",
+        "HasSubStateMachine",
+        "HasHistoricalConfiguration",
+    }
+)
+_NAMESPACE_METADATA_PROPERTY_TYPES: dict[str, int] = {
+    "NamespaceUri": 12,
+    "NamespaceVersion": 12,
+    "NamespacePublicationDate": 13,
+    "IsNamespaceSubset": 1,
+    "StaticNodeIdTypes": 256,
+    "StaticNumericNodeIdRange": 291,
+    "StaticStringNodeIdPattern": 12,
+}
+
+
+def _scalar_lexical_error(
+    lexical: str,
+    expected_tag: str,
+    minimum: int | None,
+    maximum: int | None,
+) -> str | None:
+    """Return a lexical/range diagnostic for a supported scalar, if invalid."""
+    try:
+        if expected_tag == "Boolean":
+            if lexical not in {"true", "false", "1", "0"}:
+                raise ValueError("expected true, false, 1, or 0")
+        elif expected_tag in {"Float", "Double"}:
+            number = float(lexical)
+            if expected_tag == "Float" and math.isfinite(number) and abs(number) > 3.4028235e38:
+                raise ValueError("value is outside the Float range")
+        elif expected_tag == "DateTime":
+            if "T" not in lexical:
+                raise ValueError("expected an XML Schema dateTime with a T separator")
+            datetime.fromisoformat(lexical.replace("Z", "+00:00"))
+        elif expected_tag == "ByteString":
+            base64.b64decode("".join(lexical.split()), validate=True)
+        elif expected_tag != "String":
+            number = int(lexical, 10)
+            if minimum is not None and number < minimum:
+                raise ValueError(f"value is below the minimum {minimum}")
+            if maximum is not None and number > maximum:
+                raise ValueError(f"value is above the maximum {maximum}")
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def _encoded_scalar_error(
+    element: Any,
+    expected_tag: str,
+    minimum: int | None,
+    maximum: int | None,
+) -> str | None:
+    """Check scalar encodings whose XML representation is not simple character data."""
+    if element.get("{http://www.w3.org/2001/XMLSchema-instance}nil") == "true":
+        return None
+    children = {
+        local_name(child.tag): child
+        for child in element
+        if isinstance(child.tag, str)
+    }
+    match expected_tag:
+        case "Guid":
+            string_element = children.get("String")
+            text = (
+                (string_element.text or "").strip()
+                if string_element is not None
+                else ""
+            )
+            try:
+                UUID(text)
+            except ValueError:
+                return "expected a GUID String"
+            return None
+        case "NodeId" | "ExpandedNodeId":
+            identifier = children.get("Identifier")
+            if identifier is None:
+                return "missing Identifier element"
+            try:
+                ExpandedNodeId.parse((identifier.text or "").strip())
+            except ValueError:
+                return "Identifier is not a valid NodeId"
+            return None
+        case "StatusCode":
+            code = children.get("Code")
+            if code is None:
+                return None  # The omitted field has the default Good status code.
+            return _scalar_lexical_error(
+                (code.text or "").strip(), "UInt32", 0, 2**32 - 1
+            )
+        case "QualifiedName":
+            namespace_index = children.get("NamespaceIndex")
+            if namespace_index is not None:
+                error = _scalar_lexical_error(
+                    (namespace_index.text or "").strip(), "UInt16", 0, 2**16 - 1
+                )
+                if error is not None:
+                    return error
+            return None
+        case "LocalizedText" | "XmlElement":
+            return None  # Text is free-form; parse_fragment enforces XML well-formedness.
+        case _:
+            return _scalar_lexical_error(
+                (element.text or "").strip(), expected_tag, minimum, maximum
+            )
+
+
+def _enum_value_text(value: EnumValue) -> tuple[object, ...]:
+    """The text/identity fields an Enumeration subtype must preserve for a value."""
+    return (
+        value.name,
+        value.display_name,
+        value.description,
+        value.display_names,
+        value.descriptions,
+    )
+
+
+def _boolean_attribute(value: object) -> bool | None:
+    """Parse the lexical Boolean forms accepted by XML Schema."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        match value.strip().lower():
+            case "true" | "1":
+                return True
+            case "false" | "0":
+                return False
+    return None
+
+
+def _unsigned_attribute(value: object) -> int | None:
+    """Parse an XML UInt32 lexical value or a defaulted numeric attribute."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = int(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    return parsed if 0 <= parsed <= 4_294_967_295 else None
+
+
+def _utc_datetime(value: str | None) -> datetime | None:
+    """Read an XML DateTime for comparison, treating an omitted zone as UTC."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 #: Namespace URIs / ModelUris whose declarations the document deliberately does not ship.
 ExternalSet = frozenset[str]
@@ -41,19 +298,44 @@ class Finding:
         return f"{self.code}: {self.message}{where}"
 
 
+class ValidationState(StrEnum):
+    """Result of the checks actually performed; indeterminate is never a pass."""
+
+    PASS = "PASS"
+    FAIL = "FAIL"
+    WARNING = "WARNING"
+    INDETERMINATE = "INDETERMINATE"
+
+
 @dataclass(slots=True)
 class ValidationReport:
-    """Findings split into errors (block export) and warnings."""
+    """Findings split into errors, warnings, and checks that are indeterminate."""
 
     errors: list[Finding] = field(default_factory=list)
     warnings: list[Finding] = field(default_factory=list)
+    indeterminate: list[Finding] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
+        """Whether no blocking error was found; consult ``state`` for conformance status."""
         return not self.errors
 
+    @property
+    def state(self) -> ValidationState:
+        """Distinguish success, failure, warnings, and checks lacking enough evidence."""
+        if self.errors:
+            return ValidationState.FAIL
+        if self.indeterminate:
+            return ValidationState.INDETERMINATE
+        if self.warnings:
+            return ValidationState.WARNING
+        return ValidationState.PASS
+
     def summary(self) -> str:
-        return f"{len(self.errors)} error(s), {len(self.warnings)} warning(s)"
+        summary = f"{len(self.errors)} error(s), {len(self.warnings)} warning(s)"
+        if self.indeterminate:
+            summary += f", {len(self.indeterminate)} indeterminate check(s)"
+        return summary
 
 
 class SemanticValidator:
@@ -72,24 +354,53 @@ class SemanticValidator:
         model: SemanticModel,
         source: SemanticModel | None = None,
         external: ExternalSet = frozenset(),
+        model_version_required: bool | None = None,
     ) -> None:
         self._model = model
         self._source = source
         self._external = frozenset(external)
+        self._model_version_required = model_version_required
         self._forward_bases = forward_subtype_declarations(model)
+        self._method_signature_cache: dict[
+            tuple[ExpandedNodeId, str],
+            tuple[tuple[str, ExpandedNodeId, int, tuple[int, ...]], ...] | None,
+        ] = {}
+        self._hierarchical_parents: dict[ExpandedNodeId, set[ExpandedNodeId]] = {}
+        self._hierarchical_parents_loaded = False
 
     def validate(self) -> ValidationReport:
+        self._method_signature_cache.clear()
         report = ValidationReport()
         self._check_reference_targets(report)
+        self._check_modelling_rules(report)
+        self._check_modelling_rule_overrides(report)
         self._check_reference_type_declarations(report)
+        self._check_method_attributes(report)
+        self._check_variable_access_levels(report)
+        self._check_node_fields(report)
         self._check_type_definitions(report)
+        self._check_value_rank_dimensions(report)
         self._check_datatype_references(report)
+        self._check_data_type_definition_bases(report)
+        self._check_enum_subtypes(report)
+        self._check_value_datatypes(report)
+        self._check_method_argument_values(report)
+        self._check_method_declarations(report)
+        self._check_method_references(report)
+        self._check_property_references(report)
+        self._check_method_argument_descriptions(report)
+        self._check_cardinality(report)
+        self._check_model_metadata(report)
+        self._check_model_versions(report)
+        self._check_required_model_versions(report)
         self._check_reference_type_hierarchy(report)
         self._check_subtype_hierarchy(report)
+        self._check_subtype_participants(report)
         self._check_encoding_references(report)
         self._check_namespace_links(report)
         self._check_namespace_subset_markers(report)
         self._check_external_dependencies(report)
+        self._check_required_model_cycles(report)
         return report
 
     def _is_external(self, node_id: ExpandedNodeId) -> bool:
@@ -113,6 +424,17 @@ class SemanticValidator:
             for ref in node.references:
                 if ref.target in self._model.nodes:
                     continue
+                if (
+                    ref.target.namespace == UA_NAMESPACE_URI
+                    and ref.target.identifier.numeric in _STANDARD_HIERARCHY_NODE_NUMBERS
+                ):
+                    continue  # These standard hierarchy roots are defined by the UA model.
+                if (
+                    ref.type_name == "HasSubtype"
+                    and ref.target.namespace == UA_NAMESPACE_URI
+                    and ref.target.identifier.numeric in _STANDARD_DATA_TYPE_NUMBERS
+                ):
+                    continue  # Built-in DataType declarations may be omitted from reductions.
                 if self._is_external(ref.target):
                     continue  # declared external: the consumer supplies that model
                 report.errors.append(
@@ -164,6 +486,708 @@ class SemanticValidator:
                         )
                     )
 
+    def _check_modelling_rules(self, report: ValidationReport) -> None:
+        """Validate modelling rules without treating an absent rule as a declaration.
+
+        Modelling rules belong to instances or placeholders in derived instance declarations.
+        A rule on a type declaration is a semantic misuse. Placeholder rules must agree with
+        the placeholder naming convention; this keeps the existing retention contract explicit.
+        """
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                if reference.type_name != "HasModellingRule":
+                    continue
+                target = self._resolve(reference.target)
+                if target is None:
+                    if self._is_external(reference.target):
+                        report.indeterminate.append(
+                            Finding(
+                                "MODELLING_RULE_TARGET_INDETERMINATE",
+                                f"HasModellingRule target {reference.target} is external "
+                                "and unavailable",
+                                node.node_id,
+                            )
+                        )
+                    continue  # Missing non-external targets are reported centrally.
+                if target.node_class is not NodeClass.OBJECT:
+                    report.errors.append(
+                        Finding(
+                            "MODELLING_RULE_TARGET_CLASS_MISMATCH",
+                            f"HasModellingRule target {reference.target} is "
+                            f"{target.node_class.value}, not an Object",
+                            node.node_id,
+                        )
+                    )
+                    continue
+                rule_number = reference.target.identifier.numeric
+                standard_rule = (
+                    target.node_id.namespace == UA_NAMESPACE_URI
+                    and rule_number is not None
+                    and _STANDARD_MODELLING_RULES.get(rule_number) == target.browse_name.name
+                )
+                if standard_rule:
+                    continue
+                if target.type_definition is None:
+                    report.errors.append(
+                        Finding(
+                            "MODELLING_RULE_TARGET_TYPE_MISMATCH",
+                            f"HasModellingRule target {reference.target} is not an instance "
+                            "of ModellingRuleType",
+                            node.node_id,
+                        )
+                    )
+                    continue
+                valid_rule_type = self._is_modelling_rule_type(target.type_definition, set())
+                if valid_rule_type is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "MODELLING_RULE_TARGET_INDETERMINATE",
+                            f"cannot determine whether {reference.target} is an instance "
+                            "of ModellingRuleType",
+                            node.node_id,
+                        )
+                    )
+                elif not valid_rule_type:
+                    report.errors.append(
+                        Finding(
+                            "MODELLING_RULE_TARGET_TYPE_MISMATCH",
+                            f"HasModellingRule target {reference.target} is not an instance "
+                            "of ModellingRuleType",
+                            node.node_id,
+                        )
+                    )
+            rule = node.modelling_rule
+            if rule is ModellingRule.NO_RULE:
+                continue
+            if node.node_class.is_type:
+                report.errors.append(
+                    Finding(
+                        "MODELLING_RULE_TYPE_NODE",
+                        f"{node.browse_name.name} is a {node.node_class.value} type but declares "
+                        f"modelling rule {rule.value}",
+                        node.node_id,
+                    )
+                )
+
+    def _is_modelling_rule_type(
+        self, type_id: ExpandedNodeId, seen: set[ExpandedNodeId]
+    ) -> bool | None:
+        """Whether an ObjectType is ModellingRuleType or a subtype thereof."""
+        if (
+            type_id.namespace == UA_NAMESPACE_URI
+            and type_id.identifier.numeric == 77
+        ):
+            return True
+        if type_id in seen:
+            return False
+        seen.add(type_id)
+        type_node = self._resolve(type_id)
+        if type_node is None:
+            return None if self._is_external(type_id) else False
+        if type_node.node_class is not NodeClass.OBJECT_TYPE:
+            return False
+        unresolved = False
+        for base_id in self._bases_of(type_node):
+            result = self._is_modelling_rule_type(base_id, seen)
+            if result is True:
+                return True
+            unresolved = unresolved or result is None
+        return None if unresolved else False
+
+    def _check_modelling_rule_overrides(self, report: ValidationReport) -> None:
+        """Apply the tightening-only ModellingRule subtype table (Part 3 §6.4.4.2)."""
+        children: dict[ExpandedNodeId, set[ExpandedNodeId]] = {}
+        for node in self._model.iter_nodes():
+            if node.parent_node_id is not None:
+                children.setdefault(node.parent_node_id, set()).add(node.node_id)
+            for reference in node.references:
+                source_id, target_id = (
+                    (node.node_id, reference.target)
+                    if reference.is_forward
+                    else (reference.target, node.node_id)
+                )
+                if self._is_hierarchical_reference(reference):
+                    children.setdefault(source_id, set()).add(target_id)
+
+        allowed_overrides = MODELLING_RULE_TIGHTENING
+
+        def declarations(parent_id: ExpandedNodeId) -> dict[QualifiedName, list[UANode]]:
+            result: dict[QualifiedName, list[UANode]] = {}
+            for child_id in children.get(parent_id, set()):
+                child = self._resolve(child_id)
+                if child is not None:
+                    result.setdefault(child.browse_name, []).append(child)
+            return result
+
+        for subtype in self._model.iter_nodes():
+            if subtype.node_class not in {
+                NodeClass.OBJECT_TYPE,
+                NodeClass.VARIABLE_TYPE,
+                NodeClass.INTERFACE,
+            }:
+                continue
+            subtype_declarations = declarations(subtype.node_id)
+            for base_id in self._bases_of(subtype):
+                base = self._resolve(base_id)
+                if base is None or base.node_class is not subtype.node_class:
+                    continue
+                for name, base_children in declarations(base_id).items():
+                    subtype_children = subtype_declarations.get(name, [])
+                    if len(base_children) != 1 or len(subtype_children) != 1:
+                        continue  # Ambiguous declaration pairing is covered by other checks.
+                    base_rule = base_children[0].modelling_rule
+                    subtype_rule = subtype_children[0].modelling_rule
+                    if base_rule is ModellingRule.NO_RULE:
+                        continue
+                    allowed = allowed_overrides.get(base_rule)
+                    if allowed is None:
+                        report.indeterminate.append(
+                            Finding(
+                                "MODELLING_RULE_OVERRIDE_INDETERMINATE",
+                                f"override of {base_rule.value} on {name.name!r} is not "
+                                "specified by the supported subtype table",
+                                subtype_children[0].node_id,
+                            )
+                        )
+                    elif subtype_rule not in allowed:
+                        report.errors.append(
+                            Finding(
+                                "MODELLING_RULE_OVERRIDE_INVALID",
+                                f"{subtype_rule.value or 'no rule'} on {name.name!r} cannot "
+                                f"override {base_rule.value} from {base.browse_name.name}",
+                                subtype_children[0].node_id,
+                            )
+                        )
+
+    def _check_cardinality(self, report: ValidationReport) -> None:
+        """Check node/dependency cardinalities that have unambiguous static semantics."""
+        for node in self._model.iter_nodes():
+            if node.node_class is NodeClass.OBJECT:
+                type_definitions = [
+                    reference
+                    for reference in node.references
+                    if reference.type_name == "HasTypeDefinition"
+                ]
+                if not type_definitions:
+                    report.errors.append(
+                        Finding(
+                            "OBJECT_TYPE_DEFINITION_MISSING",
+                            f"Object {node.browse_name.name} has no HasTypeDefinition",
+                            node.node_id,
+                        )
+                    )
+                elif len(type_definitions) > 1:
+                    report.errors.append(
+                        Finding(
+                            "OBJECT_TYPE_DEFINITION_MULTIPLE",
+                            f"Object {node.browse_name.name} has multiple HasTypeDefinition "
+                            "references",
+                            node.node_id,
+                        )
+                    )
+            elif node.node_class is NodeClass.METHOD and any(
+                reference.type_name == "HasTypeDefinition" for reference in node.references
+            ):
+                report.errors.append(
+                    Finding(
+                        "METHOD_TYPE_DEFINITION_FORBIDDEN",
+                        f"Method {node.browse_name.name} shall use MethodDeclarationId rather "
+                        "than HasTypeDefinition",
+                        node.node_id,
+                    )
+                )
+            if (
+                isinstance(node, UANode)
+                and node.node_class is NodeClass.VARIABLE
+                and node.role is not NodeRole.ARGUMENT
+                and node.node_id.server_uri is None
+            ):
+                definitions = [
+                    ref for ref in node.references if ref.type_name == "HasTypeDefinition"
+                ]
+                if not definitions:
+                    report.errors.append(
+                        Finding(
+                            "VARIABLE_TYPE_DEFINITION_MISSING",
+                            f"variable {node.browse_name.name} has no HasTypeDefinition",
+                            node.node_id,
+                        )
+                    )
+                elif len(definitions) > 1:
+                    report.errors.append(
+                        Finding(
+                            "VARIABLE_TYPE_DEFINITION_MULTIPLE",
+                            f"variable {node.browse_name.name} has multiple "
+                            "HasTypeDefinition references",
+                            node.node_id,
+                        )
+                    )
+
+        for uri, _info in self._model.models.items():
+            if uri != UA_NAMESPACE_URI and uri not in self._model.namespaces:
+                report.errors.append(
+                    Finding(
+                        "MODEL_URI_NOT_DECLARED",
+                        f"ModelUri {uri} is not declared in NamespaceUris",
+                    )
+                )
+
+    def _check_method_references(self, report: ValidationReport) -> None:
+        """Apply Part 3 §5.7.1 Method ownership and InstanceDeclaration rules."""
+        component_sources: dict[ExpandedNodeId, set[ExpandedNodeId]] = {}
+        for owner in self._model.iter_nodes():
+            for reference in owner.references:
+                if reference.type_name == "HasComponent" and reference.is_forward:
+                    component_sources.setdefault(reference.target, set()).add(owner.node_id)
+
+        for method in self._model.iter_nodes():
+            if method.node_class is not NodeClass.METHOD:
+                continue
+            owners = set(component_sources.get(method.node_id, ()))
+            owners.update(
+                reference.target
+                for reference in method.references
+                if reference.type_name == "HasComponent" and not reference.is_forward
+            )
+            if not owners:
+                report.errors.append(
+                    Finding(
+                        "METHOD_HASCOMPONENT_OWNER_MISSING",
+                        f"Method {method.browse_name.name} is not the target of a HasComponent "
+                        "Reference",
+                        method.node_id,
+                    )
+                )
+            for owner_id in owners:
+                owner_node = self._resolve(owner_id)
+                if owner_node is None:
+                    if self._is_external(owner_id):
+                        report.indeterminate.append(
+                            Finding(
+                                "METHOD_HASCOMPONENT_OWNER_INDETERMINATE",
+                                f"HasComponent owner {owner_id} is external and unavailable",
+                                method.node_id,
+                            )
+                        )
+                    continue  # A non-external missing target is reported by reference validation.
+                if owner_node.node_class not in {NodeClass.OBJECT, NodeClass.OBJECT_TYPE}:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_HASCOMPONENT_OWNER_CLASS_MISMATCH",
+                            f"Method {method.browse_name.name} HasComponent owner is "
+                            f"{owner_node.node_class.value}, not Object or ObjectType",
+                            method.node_id,
+                        )
+                    )
+
+            if not self._method_is_instance_declaration(method):
+                continue
+            children: dict[QualifiedName, set[ExpandedNodeId]] = {}
+            unknown_reference_types: set[str] = set()
+            for owner in self._model.iter_nodes():
+                for reference in owner.references:
+                    source_id, target_id = (
+                        (owner.node_id, reference.target)
+                        if reference.is_forward
+                        else (reference.target, owner.node_id)
+                    )
+                    if source_id != method.node_id:
+                        continue
+                    hierarchical = self._is_hierarchical_reference(reference)
+                    if hierarchical is None:
+                        unknown_reference_types.add(
+                            reference.type_name or str(reference.reference_type)
+                        )
+                        continue
+                    if not hierarchical:
+                        continue
+                    target = self._resolve(target_id)
+                    if target is not None:
+                        children.setdefault(target.browse_name, set()).add(target_id)
+            for name, targets in children.items():
+                if len(targets) > 1:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_INSTANCE_DECLARATION_BROWSENAME_DUPLICATE",
+                            f"Method {method.browse_name.name} has multiple forward hierarchical "
+                            f"children named {name.name!r}",
+                            method.node_id,
+                        )
+                    )
+            if unknown_reference_types:
+                report.indeterminate.append(
+                    Finding(
+                        "METHOD_INSTANCE_DECLARATION_CHILDREN_INDETERMINATE",
+                            "cannot classify hierarchical child references of "
+                            f"{method.browse_name.name}: "
+                        + ", ".join(sorted(unknown_reference_types)),
+                        method.node_id,
+                    )
+                )
+
+    def _check_property_references(self, report: ValidationReport) -> None:
+        """Properties are Variables and cannot source HasProperty/HasComponent (§5.6.2)."""
+        property_ids: set[ExpandedNodeId] = set()
+        for owner in self._model.iter_nodes():
+            for reference in owner.references:
+                if reference.type_name != "HasProperty":
+                    continue
+                target_id = reference.target if reference.is_forward else owner.node_id
+                target = self._resolve(target_id)
+                if target is None:
+                    continue  # Missing/external targets are handled by reference validation.
+                if target.node_class is not NodeClass.VARIABLE:
+                    report.errors.append(
+                        Finding(
+                            "HASPROPERTY_TARGET_CLASS_MISMATCH",
+                            f"HasProperty target {target_id} is {target.node_class.value}, "
+                            "not Variable",
+                            owner.node_id,
+                        )
+                    )
+                    continue
+                property_ids.add(target_id)
+
+        for property_id in property_ids:
+            property_node = self._resolve(property_id)
+            if property_node is None or property_node.node_class is not NodeClass.VARIABLE:
+                continue
+            forbidden = [
+                reference.type_name
+                for reference in property_node.references
+                if reference.is_forward
+                and reference.type_name in {"HasProperty", "HasComponent"}
+            ]
+            for reference_type in forbidden:
+                report.errors.append(
+                    Finding(
+                        "PROPERTY_HIERARCHICAL_SOURCE_FORBIDDEN",
+                        f"Property {property_node.browse_name.name} may not be the source of "
+                        f"{reference_type}",
+                        property_id,
+                    )
+                )
+
+    def _is_hierarchical_reference(self, reference: Reference) -> bool | None:
+        """Resolve custom ReferenceTypes to HierarchicalReferences without guessing."""
+        if reference.type_name in _HIERARCHICAL_REFERENCE_NAMES:
+            return True
+        root = ExpandedNodeId.local(NodeId.numeric_id(33), UA_NAMESPACE_URI)
+        if reference.reference_type == root:
+            return True
+        if reference.reference_type is None:
+            return None
+        pending = [reference.reference_type]
+        seen: set[ExpandedNodeId] = set()
+        unknown = False
+        while pending:
+            type_id = pending.pop()
+            if type_id == root:
+                return True
+            if type_id in seen:
+                continue
+            seen.add(type_id)
+            reference_type = self._resolve(type_id)
+            if reference_type is None:
+                unknown = unknown or self._is_external(type_id)
+                continue
+            if reference_type.node_class is not NodeClass.REFERENCE_TYPE:
+                continue
+            pending.extend(self._bases_of(reference_type))
+        return None if unknown else False
+
+    def _check_model_metadata(self, report: ValidationReport) -> None:
+        """Require the NamespaceMetadataType instance for each shipped Model entry."""
+        shipped_namespaces = {node.node_id.namespace for node in self._model.iter_nodes()}
+        for uri in sorted(shipped_namespaces & self._model.models.keys()):
+            if uri in self._external:
+                continue
+            candidates = metadata_objects(self._model, uri)
+            if not candidates:
+                report.errors.append(
+                    Finding(
+                        "MODEL_METADATA_MISSING",
+                        f"Model {uri} has no NamespaceMetadataType instance",
+                    )
+                )
+                continue
+            if not any(
+                obj.type_definition is not None
+                and obj.type_definition.namespace == UA_NAMESPACE_URI
+                and obj.type_definition.identifier.numeric == NAMESPACE_METADATA_TYPE_ID
+                for obj in candidates
+            ):
+                report.errors.append(
+                    Finding(
+                        "MODEL_METADATA_TYPE_MISMATCH",
+                        f"Model {uri} has metadata-like object(s), but none is an instance "
+                        "of NamespaceMetadataType",
+                        candidates[0].node_id,
+                    )
+                )
+                continue
+
+            typed_objects = [
+                obj
+                for obj in candidates
+                if obj.type_definition is not None
+                and obj.type_definition.namespace == UA_NAMESPACE_URI
+                and obj.type_definition.identifier.numeric == NAMESPACE_METADATA_TYPE_ID
+            ]
+            for metadata_object in typed_objects:
+                for name, type_number in _NAMESPACE_METADATA_PROPERTY_TYPES.items():
+                    properties = self._metadata_property_nodes(metadata_object, name)
+                    if not properties:
+                        report.errors.append(
+                            Finding(
+                                "MODEL_METADATA_PROPERTY_MISSING",
+                                f"NamespaceMetadataType instance for {uri} is missing "
+                                f"mandatory Property {name}",
+                                metadata_object.node_id,
+                            )
+                        )
+                        continue
+                    if len(properties) > 1:
+                        report.errors.append(
+                            Finding(
+                                "MODEL_METADATA_PROPERTY_MULTIPLE",
+                                f"NamespaceMetadataType instance for {uri} has multiple "
+                                f"Properties named {name}",
+                                metadata_object.node_id,
+                            )
+                        )
+                        continue
+                    property_node = properties[0]
+                    if not isinstance(property_node, UAVariable):
+                        report.errors.append(
+                            Finding(
+                                "MODEL_METADATA_PROPERTY_CLASS_MISMATCH",
+                                f"NamespaceMetadata Property {name} is not a Variable",
+                                property_node.node_id,
+                            )
+                        )
+                    elif property_node.data_type != ExpandedNodeId.local(
+                        NodeId.numeric_id(type_number), UA_NAMESPACE_URI
+                    ):
+                        report.errors.append(
+                            Finding(
+                                "MODEL_METADATA_PROPERTY_DATATYPE_MISMATCH",
+                                f"NamespaceMetadata Property {name} must have DataType "
+                                f"i={type_number}",
+                                property_node.node_id,
+                            )
+                        )
+                    elif name == "NamespaceUri" and isinstance(property_node, UAVariable):
+                        self._check_metadata_namespace_uri(property_node, uri, report)
+
+    def _check_metadata_namespace_uri(
+        self, property_node: UAVariable, expected_uri: str, report: ValidationReport
+    ) -> None:
+        """The mandatory NamespaceUri Property must state the URI the object describes."""
+        if property_node.value_xml is None:
+            report.indeterminate.append(
+                Finding(
+                    "MODEL_METADATA_NAMESPACE_URI_INDETERMINATE",
+                    "NamespaceMetadata NamespaceUri Property has no serialized Value",
+                    property_node.node_id,
+                )
+            )
+            return
+        try:
+            value = parse_fragment(property_node.value_xml)
+        except ParseError:
+            return  # VALUE_XML_INVALID reports the parse failure.
+        encoded_values = [child for child in value if isinstance(child.tag, str)]
+        if len(encoded_values) != 1 or local_name(encoded_values[0].tag) != "String":
+            report.errors.append(
+                Finding(
+                    "MODEL_METADATA_NAMESPACE_URI_ENCODING_INVALID",
+                    "NamespaceMetadata NamespaceUri Value must be encoded as one String",
+                    property_node.node_id,
+                )
+            )
+            return
+        actual_uri = (encoded_values[0].text or "").strip()
+        if actual_uri != expected_uri:
+            report.errors.append(
+                Finding(
+                    "MODEL_METADATA_NAMESPACE_URI_MISMATCH",
+                    f"NamespaceMetadata NamespaceUri {actual_uri!r} does not match "
+                    f"represented namespace {expected_uri!r}",
+                    property_node.node_id,
+                )
+            )
+
+    def _metadata_property_nodes(self, metadata_object: UANode, name: str) -> list[UANode]:
+        """Find direct metadata Properties across either serialized reference direction."""
+        found: dict[ExpandedNodeId, UANode] = {}
+        for node in self._model.iter_nodes():
+            if node.browse_name.name != name:
+                continue
+            if node.parent_node_id == metadata_object.node_id or any(
+                ref.type_name == "HasProperty"
+                and not ref.is_forward
+                and ref.target == metadata_object.node_id
+                for ref in node.references
+            ):
+                found[node.node_id] = node
+        for reference in metadata_object.references:
+            if reference.type_name != "HasProperty" or not reference.is_forward:
+                continue
+            target = self._model.get(reference.target)
+            if target is not None and target.browse_name.name == name:
+                found[target.node_id] = target
+        return list(found.values())
+
+    def _check_model_versions(self, report: ValidationReport) -> None:
+        """Check stated ModelVersion syntax without inferring an absent edition."""
+        for info in self._model.models.values():
+            if info.publication_date:
+                error = _scalar_lexical_error(
+                    info.publication_date, "DateTime", None, None
+                )
+                if error is not None:
+                    report.errors.append(
+                        Finding(
+                            "MODEL_PUBLICATION_DATE_INVALID",
+                            f"Model {info.namespace_uri} PublicationDate is invalid: {error}",
+                        )
+                    )
+            if not info.model_version:
+                finding = Finding(
+                    "MODEL_VERSION_MISSING",
+                    f"Model {info.namespace_uri} has no ModelVersion",
+                )
+                if self._model_version_required is True:
+                    report.errors.append(finding)
+                elif self._model_version_required is None:
+                    report.indeterminate.append(
+                        Finding(
+                            finding.code,
+                            f"{finding.message}; this input does not state enough edition "
+                            "metadata to decide whether it is required",
+                        )
+                    )
+            elif not is_semantic(info.model_version):
+                report.errors.append(
+                    Finding(
+                        "MODEL_VERSION_SYNTAX",
+                        f"Model {info.namespace_uri} ModelVersion {info.model_version!r} is not "
+                        "a SemanticVersionString",
+                    )
+                )
+
+    def _check_required_model_versions(self, report: ValidationReport) -> None:
+        """Check version claims on RequiredModel entries that state a minimum release."""
+        for info in self._model.models.values():
+            for required in info.required_model_entries:
+                if required.publication_date:
+                    error = _scalar_lexical_error(
+                        required.publication_date, "DateTime", None, None
+                    )
+                    if error is not None:
+                        report.errors.append(
+                            Finding(
+                                "REQUIRED_MODEL_PUBLICATION_DATE_INVALID",
+                                f"RequiredModel {required.namespace_uri} PublicationDate is "
+                                f"invalid: {error}",
+                            )
+                        )
+                if required.model_version and not is_semantic(required.model_version):
+                    report.errors.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_SYNTAX",
+                            f"RequiredModel {required.namespace_uri} ModelVersion "
+                            f"{required.model_version!r} is not a SemanticVersionString",
+                        )
+                    )
+                if required.model_version and not required.publication_date:
+                    report.errors.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_METADATA_INCOMPLETE",
+                            f"RequiredModel {required.namespace_uri} must specify both "
+                            "ModelVersion and PublicationDate when stating a minimum version",
+                        )
+                    )
+                elif required.publication_date and not required.model_version:
+                    report.indeterminate.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_APPLICABILITY_INDETERMINATE",
+                            f"RequiredModel {required.namespace_uri} states PublicationDate "
+                            "without ModelVersion; the input does not establish whether this "
+                            "is a minimum-version requirement",
+                        )
+                    )
+                if (
+                    not required.model_version
+                    or not required.publication_date
+                    or not is_semantic(required.model_version)
+                    or _utc_datetime(required.publication_date) is None
+                ):
+                    continue
+                source = self._source or self._model
+                actual = source.models.get(required.namespace_uri)
+                if actual is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_COMPARISON_INDETERMINATE",
+                            f"cannot compare required version for {required.namespace_uri}; "
+                            "the dependency ModelTable entry is unavailable",
+                        )
+                    )
+                    continue
+                if not actual.model_version:
+                    report.indeterminate.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_COMPARISON_INDETERMINATE",
+                            f"loaded dependency {required.namespace_uri} has no ModelVersion "
+                            "to compare with the stated minimum",
+                        )
+                    )
+                    continue
+                actual_precedes = version_precedes(
+                    actual.model_version, required.model_version
+                )
+                if actual_precedes is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_COMPARISON_INDETERMINATE",
+                            f"cannot compare ModelVersion {actual.model_version!r} of "
+                            f"{required.namespace_uri}",
+                        )
+                    )
+                    continue
+                if actual_precedes:
+                    report.errors.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_UNSATISFIED",
+                            f"loaded dependency {required.namespace_uri} ModelVersion "
+                            f"{actual.model_version} is older than required "
+                            f"{required.model_version}",
+                        )
+                    )
+                    continue
+                if version_precedes(required.model_version, actual.model_version):
+                    continue  # Any later ModelVersion satisfies the minimum.
+                actual_date = _utc_datetime(actual.publication_date)
+                required_date = _utc_datetime(required.publication_date)
+                if actual_date is None or required_date is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_COMPARISON_INDETERMINATE",
+                            f"ModelVersion matches for {required.namespace_uri}, but a "
+                            "PublicationDate needed for comparison is unavailable",
+                        )
+                    )
+                elif actual_date < required_date:
+                    report.errors.append(
+                        Finding(
+                            "REQUIRED_MODEL_VERSION_UNSATISFIED",
+                            f"loaded dependency {required.namespace_uri} has the required "
+                            f"ModelVersion but an older PublicationDate",
+                        )
+                    )
+
     def _check_reference_type_declarations(self, report: ValidationReport) -> None:
         """A written reference must resolve to a reference type the importer can find.
 
@@ -173,6 +1197,43 @@ class SemanticValidator:
         """
         for node in self._model.iter_nodes():
             for ref in node.references:
+                if (
+                    node.node_class is NodeClass.REFERENCE_TYPE
+                    and ref.is_forward
+                    and ref.type_name not in {"HasSubtype", "HasProperty"}
+                ):
+                    report.errors.append(
+                        Finding(
+                            "REFTYPE_SOURCE_REFERENCE_FORBIDDEN",
+                            f"ReferenceType {node.browse_name.name} cannot be the source of "
+                            f"{ref.type_name or ref.reference_type}",
+                            node.node_id,
+                        )
+                    )
+                if (
+                    node.node_class is NodeClass.OBJECT
+                    and ref.is_forward
+                    and ref.type_name in {"HasEventSource", "HasNotifier"}
+                ):
+                    notifier_raw = node.attributes.get("EventNotifier", "0")
+                    notifier = _unsigned_attribute(notifier_raw)
+                    if notifier is None:
+                        report.errors.append(
+                            Finding(
+                                "OBJECT_EVENT_NOTIFIER_INVALID",
+                                f"Object {node.browse_name.name} EventNotifier must be UInt32",
+                                node.node_id,
+                            )
+                        )
+                    elif not notifier & 1:
+                        report.errors.append(
+                            Finding(
+                                "OBJECT_EVENT_NOTIFIER_REQUIRED",
+                                f"Object {node.browse_name.name} needs SubscribeToEvents for "
+                                f"{ref.type_name}",
+                                node.node_id,
+                            )
+                        )
                 if ref.reference_type is None:
                     if ref.type_name:
                         report.warnings.append(
@@ -183,9 +1244,14 @@ class SemanticValidator:
                             )
                         )
                     continue
-                if ref.reference_type.namespace == UA_NAMESPACE_URI:
-                    continue
-                if ref.reference_type not in self._model.nodes:
+                target = self._resolve(ref.reference_type)
+                if target is None:
+                    if (
+                        ref.reference_type.namespace == UA_NAMESPACE_URI
+                        and ref.reference_type.identifier.numeric
+                        in _STANDARD_REFERENCE_TYPE_NUMBERS
+                    ):
+                        continue  # standard namespace-zero ReferenceType is predefined
                     if self._is_external(ref.reference_type):
                         continue  # the type comes with the model that is externalized
                     report.errors.append(
@@ -196,9 +1262,34 @@ class SemanticValidator:
                             node.node_id,
                         )
                     )
+                    continue
+                if target.node_class is not NodeClass.REFERENCE_TYPE:
+                    report.errors.append(
+                        Finding(
+                            "REFERENCE_TYPE_CLASS_MISMATCH",
+                            f"reference type identifier {ref.reference_type} resolves to "
+                            f"{target.node_class.value}, not ReferenceType",
+                            node.node_id,
+                        )
+                    )
 
     def _check_type_definitions(self, report: ValidationReport) -> None:
         for node in self._model.iter_nodes():
+            if node.node_class.is_type:
+                # Types specialize through HasSubtype (Part 3 §5.5.2, §5.6.5, §5.8.2);
+                # HasTypeDefinition connects instances to their type definition only.
+                for reference in node.references:
+                    if reference.type_name == "HasTypeDefinition":
+                        report.errors.append(
+                            Finding(
+                                "TYPEDEF_ON_TYPE_NODE_FORBIDDEN",
+                                f"{node.node_class.value} {node.browse_name.name} must not "
+                                "use HasTypeDefinition; type nodes are specialized with "
+                                "HasSubtype",
+                                node.node_id,
+                            )
+                        )
+                continue
             definition = node.type_definition
             if definition is None:
                 continue
@@ -213,8 +1304,6 @@ class SemanticValidator:
                     expected = NodeClass.VARIABLE_TYPE
                 case NodeClass.METHOD:
                     expected = NodeClass.METHOD
-                case NodeClass.OBJECT_TYPE | NodeClass.VARIABLE_TYPE:
-                    expected = None
             if expected is not None and target.node_class is not expected:
                 report.errors.append(
                     Finding(
@@ -225,6 +1314,158 @@ class SemanticValidator:
                         node.node_id,
                     )
                 )
+            elif (
+                expected in {NodeClass.OBJECT_TYPE, NodeClass.VARIABLE_TYPE}
+                and not self._is_instance_declaration(node)
+            ):
+                is_abstract = _boolean_attribute(target.attributes.get("IsAbstract"))
+                if is_abstract:
+                    report.errors.append(
+                        Finding(
+                            "TYPEDEF_ABSTRACT_INSTANTIATION",
+                            f"{node.node_class.value} {node.browse_name.name} uses abstract "
+                            f"type {target.browse_name.name} as its type definition",
+                            node.node_id,
+                        )
+                    )
+
+    def _check_method_attributes(self, report: ValidationReport) -> None:
+        """UserExecutable may restrict, but never exceed, Executable (Part 3 §5.7.1)."""
+        for node in self._model.iter_nodes():
+            if node.node_class is not NodeClass.METHOD:
+                continue
+            executable_raw = node.attributes.get("Executable", "true")
+            user_executable_raw = node.attributes.get("UserExecutable", "true")
+            executable = _boolean_attribute(executable_raw)
+            user_executable = _boolean_attribute(user_executable_raw)
+            if executable is None or user_executable is None:
+                report.errors.append(
+                    Finding(
+                        "METHOD_EXECUTABLE_ATTRIBUTE_INVALID",
+                        "Executable and UserExecutable attributes must be Boolean values",
+                        node.node_id,
+                    )
+                )
+            elif not executable and user_executable:
+                report.errors.append(
+                    Finding(
+                        "METHOD_USER_EXECUTABLE_EXCEEDS_EXECUTABLE",
+                        "UserExecutable cannot be TRUE when Executable is FALSE",
+                        node.node_id,
+                    )
+                )
+
+    def _check_variable_access_levels(self, report: ValidationReport) -> None:
+        """UserAccessLevel may restrict, but never exceed, AccessLevel (§5.6.2)."""
+        for node in self._model.iter_nodes():
+            if node.node_class is not NodeClass.VARIABLE:
+                continue
+            access = _unsigned_attribute(node.attributes.get("AccessLevel", "1"))
+            user_access = _unsigned_attribute(node.attributes.get("UserAccessLevel", "1"))
+            if access is None or user_access is None:
+                report.errors.append(
+                    Finding(
+                        "VARIABLE_ACCESS_LEVEL_INVALID",
+                        "AccessLevel and UserAccessLevel must be UInt32 values",
+                        node.node_id,
+                    )
+                )
+            elif user_access & ~access:
+                report.errors.append(
+                    Finding(
+                        "USER_ACCESS_LEVEL_EXCEEDS_ACCESS_LEVEL",
+                        "UserAccessLevel contains bits that are not enabled by AccessLevel",
+                        node.node_id,
+                    )
+                )
+
+    def _check_node_fields(self, report: ValidationReport) -> None:
+        """Check the UANode field constraints of Part 6 F.3, Table F.2.
+
+        SymbolicName and the localized DisplayName/Description lists carry
+        edition-independent lexical and uniqueness constraints.  The pinned XSD
+        applies the same ``SymbolicName`` lexeme to ``DataTypeDefinition`` and
+        ``DataTypeField`` entries, so those are judged with the same rule.
+        ReleaseStatus must not be specified for UAInstances that are
+        InstanceDeclarations; the pinned official 1.04 corpus still ships that
+        form, so outside the strict target edition the rule's applicability stays
+        indeterminate instead of an error.
+        """
+        for node in self._model.iter_nodes():
+            symbolic_candidates: list[tuple[str, str]] = []
+            if node.symbolic_name is not None:
+                symbolic_candidates.append(("SymbolicName", node.symbolic_name))
+            definition = getattr(node, "definition", None)
+            if definition is not None:
+                if definition.symbolic_name is not None:
+                    symbolic_candidates.append(("Definition", definition.symbolic_name))
+                for group, label in (
+                    (definition.fields, "Field"),
+                    (definition.enum_values, "EnumValue"),
+                    (definition.union_alternatives, "UnionAlternative"),
+                    (definition.option_set_values, "OptionSetValue"),
+                ):
+                    for entry in group:
+                        if entry.metadata.symbolic_name is not None:
+                            symbolic_candidates.append(
+                                (f"{label} {entry.name!r}", entry.metadata.symbolic_name)
+                            )
+            for label, symbolic in symbolic_candidates:
+                if not _SYMBOLIC_NAME_PATTERN.fullmatch(symbolic):
+                    report.errors.append(
+                        Finding(
+                            "SYMBOLIC_NAME_LEXICAL_INVALID",
+                            f"{label} {symbolic!r} must start with a letter and may only "
+                            "contain letters, digits and underscores",
+                            node.node_id,
+                        )
+                    )
+            for field_name, entries in (
+                ("DisplayName", node.display_names),
+                ("Description", node.descriptions),
+            ):
+                locales: dict[str, int] = {}
+                for entry in entries:
+                    if entry.locale is not None:
+                        locales[entry.locale] = locales.get(entry.locale, 0) + 1
+                for locale, count in sorted(locales.items()):
+                    if count > 1:
+                        report.errors.append(
+                            Finding(
+                                "LOCALIZED_TEXT_LOCALE_DUPLICATE",
+                                f"{field_name} lists locale {locale!r} {count} times, but "
+                                "there shall be only one entry per locale",
+                                node.node_id,
+                            )
+                        )
+            if (
+                node.node_class in _INSTANCE_NODE_CLASSES
+                and node.modelling_rule is not ModellingRule.NO_RULE
+                and "ReleaseStatus" in node.attributes
+            ):
+                detail = (
+                    f"{node.browse_name.name} is an InstanceDeclaration but specifies "
+                    f"ReleaseStatus={node.attributes['ReleaseStatus']!r}"
+                )
+                if self._model_version_required is True:
+                    report.errors.append(
+                        Finding(
+                            "RELEASE_STATUS_ON_INSTANCE_DECLARATION",
+                            f"{detail}; the pinned OPC 10000-6 edition forbids this field "
+                            "on InstanceDeclarations",
+                            node.node_id,
+                        )
+                    )
+                else:
+                    report.indeterminate.append(
+                        Finding(
+                            "RELEASE_STATUS_ON_INSTANCE_DECLARATION",
+                            f"{detail}; the pinned OPC 10000-6 edition forbids this field "
+                            "on InstanceDeclarations, but this input states no edition that "
+                            "establishes the rule applies",
+                            node.node_id,
+                        )
+                    )
 
     def _check_datatype_references(self, report: ValidationReport) -> None:
         for node in self._model.iter_nodes():
@@ -234,6 +1475,11 @@ class SemanticValidator:
                 if target is None:
                     if self._is_external(data_type):
                         continue  # the datatype comes with the externalized model
+                    if (
+                        data_type.namespace == UA_NAMESPACE_URI
+                        and data_type.identifier.numeric in _STANDARD_DATA_TYPE_NUMBERS
+                    ):
+                        continue  # built-in DataTypes may be omitted from a reduced model
                     report.errors.append(
                         Finding(
                             "DATATYPE_MISSING",
@@ -254,9 +1500,105 @@ class SemanticValidator:
 
             definition = getattr(node, "definition", None)
             if isinstance(node, UADataType) and definition is not None:
+                known_kinds = {"Structure", "Enum", "Union", "OptionSet"}
+                if definition.kind not in known_kinds:
+                    report.errors.append(
+                        Finding(
+                            "DATATYPE_DEFINITION_KIND_UNKNOWN",
+                            f"datatype {node.browse_name.name} has unknown definition kind "
+                            f"{definition.kind!r}",
+                            node.node_id,
+                        )
+                    )
+
+                shape_mismatch = False
+                if definition.kind == "Structure":
+                    shape_mismatch = bool(
+                        definition.enum_values
+                        or definition.union_alternatives
+                        or definition.option_set_values
+                    )
+                elif definition.kind == "Enum":
+                    shape_mismatch = bool(
+                        definition.fields
+                        or definition.union_alternatives
+                        or definition.option_set_values
+                    )
+                elif definition.kind == "Union":
+                    shape_mismatch = bool(
+                        definition.enum_values
+                        or definition.option_set_values
+                    )
+                    field_signatures = {
+                        (item.name, item.data_type) for item in definition.fields
+                    }
+                    alternative_signatures = {
+                        (item.name, item.data_type)
+                        for item in definition.union_alternatives
+                    }
+                    if field_signatures != alternative_signatures:
+                        report.errors.append(
+                            Finding(
+                                "UNION_FIELD_METADATA_MISMATCH",
+                                f"Union {node.browse_name.name} fields and alternatives do not "
+                                "describe the same members and DataTypes",
+                                node.node_id,
+                            )
+                        )
+                elif definition.kind == "OptionSet":
+                    shape_mismatch = bool(
+                        definition.fields
+                        or definition.enum_values
+                        or definition.union_alternatives
+                    )
+                if shape_mismatch:
+                    report.errors.append(
+                        Finding(
+                            "DATATYPE_DEFINITION_SHAPE_MISMATCH",
+                            f"{definition.kind} datatype {node.browse_name.name} contains "
+                            "members from another definition shape",
+                            node.node_id,
+                        )
+                    )
+
+                field_names: set[str] = set()
                 for struct_field in definition.fields:
-                    if struct_field.data_type not in self._model.nodes and not self._is_external(
-                        struct_field.data_type
+                    if not struct_field.name:
+                        report.errors.append(
+                            Finding(
+                                "STRUCT_FIELD_NAME_EMPTY",
+                                f"{node.browse_name.name} has a structure field with no name",
+                                node.node_id,
+                            )
+                        )
+                    elif struct_field.name in field_names:
+                        report.errors.append(
+                            Finding(
+                                "STRUCT_FIELD_DUPLICATE_NAME",
+                                f"{node.browse_name.name} repeats structure field "
+                                f"{struct_field.name!r}",
+                                node.node_id,
+                            )
+                        )
+                    field_names.add(struct_field.name)
+                    field_type = self._resolve(struct_field.data_type)
+                    if field_type is not None and field_type.node_class is not NodeClass.DATA_TYPE:
+                        report.errors.append(
+                            Finding(
+                                "STRUCT_FIELD_DATATYPE_CLASS_MISMATCH",
+                                f"field {struct_field.name!r} of {node.browse_name.name} points "
+                                f"to {field_type.node_class.value}, not DataType",
+                                node.node_id,
+                            )
+                        )
+                    if (
+                        struct_field.data_type not in self._model.nodes
+                        and not self._is_external(struct_field.data_type)
+                        and not (
+                            struct_field.data_type.namespace == UA_NAMESPACE_URI
+                            and struct_field.data_type.identifier.numeric
+                            in _STANDARD_DATA_TYPE_NUMBERS
+                        )
                     ):
                         report.errors.append(
                             Finding(
@@ -266,10 +1608,114 @@ class SemanticValidator:
                                 node.node_id,
                             )
                         )
+
+                enum_names: set[str] = set()
+                enum_values: set[int] = set()
+                for enum_value in definition.enum_values:
+                    if not enum_value.name:
+                        report.errors.append(
+                            Finding(
+                                "ENUM_NAME_EMPTY",
+                                f"enum datatype {node.browse_name.name} has an empty name",
+                                node.node_id,
+                            )
+                        )
+                    elif enum_value.name in enum_names:
+                        report.errors.append(
+                            Finding(
+                                "ENUM_DUPLICATE_NAME",
+                                f"enum datatype {node.browse_name.name} repeats name "
+                                f"{enum_value.name!r}",
+                                node.node_id,
+                            )
+                        )
+                    enum_names.add(enum_value.name)
+                    if enum_value.value in enum_values:
+                        report.errors.append(
+                            Finding(
+                                "ENUM_DUPLICATE_VALUE",
+                                f"enum datatype {node.browse_name.name} repeats value "
+                                f"{enum_value.value}",
+                                node.node_id,
+                            )
+                        )
+                    enum_values.add(enum_value.value)
+
+                option_names: set[str] = set()
+                option_values: set[int] = set()
+                for option_value in definition.option_set_values:
+                    if not option_value.name:
+                        report.errors.append(
+                            Finding(
+                                "OPTIONSET_NAME_EMPTY",
+                                f"OptionSet datatype {node.browse_name.name} has an empty name",
+                                node.node_id,
+                            )
+                        )
+                    elif option_value.name in option_names:
+                        report.errors.append(
+                            Finding(
+                                "OPTIONSET_DUPLICATE_NAME",
+                                f"OptionSet datatype {node.browse_name.name} repeats name "
+                                f"{option_value.name!r}",
+                                node.node_id,
+                            )
+                        )
+                    option_names.add(option_value.name)
+                    if option_value.value in option_values:
+                        report.errors.append(
+                            Finding(
+                                "OPTIONSET_DUPLICATE_VALUE",
+                                f"OptionSet datatype {node.browse_name.name} repeats value "
+                                f"{option_value.value}",
+                                node.node_id,
+                            )
+                        )
+                    option_values.add(option_value.value)
+
+                union_names: set[str] = set()
                 for alternative in definition.union_alternatives:
+                    if not alternative.name:
+                        report.errors.append(
+                            Finding(
+                                "UNION_ALTERNATIVE_NAME_EMPTY",
+                                f"union datatype {node.browse_name.name} has an empty "
+                                "alternative name",
+                                node.node_id,
+                            )
+                        )
+                    elif alternative.name in union_names:
+                        report.errors.append(
+                            Finding(
+                                "UNION_DUPLICATE_NAME",
+                                f"union datatype {node.browse_name.name} repeats alternative "
+                                f"{alternative.name!r}",
+                                node.node_id,
+                            )
+                        )
+                    union_names.add(alternative.name)
+                    alternative_type = self._resolve(alternative.data_type)
+                    if (
+                        alternative_type is not None
+                        and alternative_type.node_class is not NodeClass.DATA_TYPE
+                    ):
+                        report.errors.append(
+                            Finding(
+                                "UNION_ALTERNATIVE_DATATYPE_CLASS_MISMATCH",
+                                f"union alternative {alternative.name!r} of "
+                                f"{node.browse_name.name} points to "
+                                f"{alternative_type.node_class.value}, not DataType",
+                                node.node_id,
+                            )
+                        )
                     if (
                         alternative.data_type not in self._model.nodes
                         and not self._is_external(alternative.data_type)
+                        and not (
+                            alternative.data_type.namespace == UA_NAMESPACE_URI
+                            and alternative.data_type.identifier.numeric
+                            in _STANDARD_DATA_TYPE_NUMBERS
+                        )
                     ):
                         report.errors.append(
                             Finding(
@@ -277,14 +1723,2196 @@ class SemanticValidator:
                                 f"alternative {alternative.name} of {node.browse_name.name} "
                                 f"needs datatype {alternative.data_type}",
                                 node.node_id,
+                        )
+                    )
+
+    def _check_data_type_definition_bases(self, report: ValidationReport) -> None:
+        """Check Structure/Enum/Union/OptionSet DataTypes inherit a compatible base."""
+        expected_roots = {
+            "Structure": frozenset({22}),
+            "Union": frozenset({22}),
+            "Enum": frozenset({29}),
+            "OptionSet": frozenset({3, 5, 7, 9, 22, 28, 12755}),
+        }
+        for node in self._model.iter_nodes():
+            if not isinstance(node, UADataType) or node.definition is None:
+                continue
+            if (
+                node.node_id.namespace == UA_NAMESPACE_URI
+                and node.node_id.identifier.numeric == 29
+            ):
+                # The namespace-zero abstract Enumeration DataType carries an empty
+                # placeholder Definition; it is the enum root, not an enum subtype.
+                continue
+            roots = expected_roots.get(node.definition.kind)
+            if roots is None:
+                continue
+            derived = self._reaches_data_type_base(node, roots)
+            if derived is True:
+                continue
+            if derived is None:
+                report.indeterminate.append(
+                    Finding(
+                        "DATATYPE_DEFINITION_BASE_INDETERMINATE",
+                        f"cannot determine whether {node.browse_name.name} inherits from its "
+                        f"required {node.definition.kind} base",
+                        node.node_id,
+                    )
+                )
+            else:
+                report.errors.append(
+                    Finding(
+                        "DATATYPE_DEFINITION_BASE_MISMATCH",
+                        f"{node.definition.kind} DataType {node.browse_name.name} does not "
+                        "inherit from a compatible base DataType",
+                        node.node_id,
+                    )
+                )
+
+    def _reaches_data_type_base(
+        self, node: UADataType, allowed_roots: frozenset[int]
+    ) -> bool | None:
+        pending = list(self._bases_of(node))
+        seen: set[ExpandedNodeId] = set()
+        unresolved_external = False
+        while pending:
+            base_id = pending.pop()
+            number = base_id.identifier.numeric
+            if base_id.namespace == UA_NAMESPACE_URI and number in allowed_roots:
+                return True
+            if base_id in seen:
+                continue
+            seen.add(base_id)
+            base = self._resolve(base_id)
+            if base is None:
+                unresolved_external = unresolved_external or self._is_external(base_id)
+                continue
+            if base.node_class is not NodeClass.DATA_TYPE:
+                continue
+            pending.extend(self._bases_of(base))
+        return None if unresolved_external else False
+
+    def _check_enum_subtypes(self, report: ValidationReport) -> None:
+        """Enumeration subtypes may restrict, but not add or redefine, base values."""
+        for node in self._model.iter_nodes():
+            if (
+                not isinstance(node, UADataType)
+                or node.definition is None
+                or node.definition.kind != "Enum"
+            ):
+                continue
+            child_values = {item.value: item for item in node.definition.enum_values}
+            for base_id in self._bases_of(node):
+                base = self._resolve(base_id)
+                if base is None:
+                    if self._is_external(base_id):
+                        report.indeterminate.append(
+                            Finding(
+                                "ENUM_SUBTYPE_INDETERMINATE",
+                                f"cannot check Enumeration restrictions against external base "
+                                f"{base_id}",
+                                node.node_id,
+                            )
+                        )
+                    continue
+                if (
+                    not isinstance(base, UADataType)
+                    or base.definition is None
+                    or base.definition.kind != "Enum"
+                ):
+                    continue
+                base_values = {item.value: item for item in base.definition.enum_values}
+                for value, child_item in child_values.items():
+                    base_item = base_values.get(value)
+                    if base_item is None:
+                        report.errors.append(
+                            Finding(
+                                "ENUM_SUBTYPE_VALUE_ADDED",
+                                f"Enumeration subtype {node.browse_name.name} adds value "
+                                f"{value} not present in base {base.browse_name.name}",
+                                node.node_id,
+                            )
+                        )
+                        continue
+                    if _enum_value_text(child_item) != _enum_value_text(base_item):
+                        report.errors.append(
+                            Finding(
+                                "ENUM_SUBTYPE_TEXT_CHANGED",
+                                f"Enumeration subtype {node.browse_name.name} changes the "
+                                f"text for base value {value}",
+                                node.node_id,
                             )
                         )
 
+    def _check_value_datatypes(self, report: ValidationReport) -> None:
+        """Check supported scalar, array, and Matrix wire encodings.
+
+        Simple DataTypes inherit their built-in encoding and Enumerations use Int32.
+        Supported scalar Structure ExtensionObjects are checked against local field
+        definitions; Union/OptionSet, binary ExtensionObjects, optional-field masks, and
+        other unimplemented encodings remain explicitly indeterminate.
+        """
+        for node in self._model.iter_nodes():
+            if node.node_class is not NodeClass.VARIABLE or node.value_xml is None:
+                continue
+            data_type = getattr(node, "data_type", None)
+            if data_type is None:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        "Value/DataType consistency is not checked for a missing DataType",
+                        node.node_id,
+                    )
+                )
+                continue
+            scalar = self._scalar_value_type(data_type)
+            data_type_node = self._resolve(data_type)
+            builtin_complex_tag = None
+            if data_type.namespace == UA_NAMESPACE_URI:
+                builtin_complex_tag = {
+                    23: "DataValue",
+                    25: "DiagnosticInfo",
+                }.get(data_type.identifier.numeric)
+            structured_type = (
+                data_type_node
+                if isinstance(data_type_node, UADataType)
+                and data_type_node.definition is not None
+                and data_type_node.definition.kind in {"Structure", "Union", "OptionSet"}
+                and scalar is None
+                else None
+            )
+            value_rank = getattr(node, "value_rank", None)
+            supported_rank = value_rank in {None, -3, -2, -1, 0, 1} or (
+                isinstance(value_rank, int) and 1 < value_rank <= 2_147_483_647
+            )
+            if not supported_rank or (
+                scalar is None and structured_type is None and builtin_complex_tag is None
+            ):
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        "Value/DataType consistency is not checked for this structured, "
+                        "abstract, or non-scalar DataType",
+                        node.node_id,
+                    )
+                )
+                continue
+            if structured_type is not None and value_rank not in {None, -1, 1}:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        "structured Values are checked only as scalar or one-dimensional "
+                        "ExtensionObjects",
+                        node.node_id,
+                    )
+                )
+                continue
+            if builtin_complex_tag is not None and value_rank not in {None, -1, 1}:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        f"{builtin_complex_tag} arrays are checked only as scalar or "
+                        "one-dimensional values",
+                        node.node_id,
+                    )
+                )
+                continue
+            try:
+                value = parse_fragment(node.value_xml)
+            except ParseError as exc:
+                report.errors.append(
+                    Finding(
+                        "VALUE_XML_INVALID",
+                        f"serialized Value cannot be parsed: {exc}",
+                        node.node_id,
+                    )
+                )
+                continue
+            children = [child for child in value if isinstance(child.tag, str)]
+            if len(children) != 1:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        "Value does not contain exactly one directly encoded scalar",
+                        node.node_id,
+                    )
+                )
+                continue
+            if structured_type is not None:
+                value_element = children[0]
+                if value_rank == 1:
+                    if local_name(value_element.tag) != "ListOfExtensionObject":
+                        report.errors.append(
+                            Finding(
+                                "VALUE_DATATYPE_MISMATCH",
+                                "array of structured Values requires ListOfExtensionObject",
+                                node.node_id,
+                            )
+                        )
+                        continue
+                    for extension_object in value_element:
+                        if local_name(extension_object.tag) != "ExtensionObject":
+                            report.errors.append(
+                                Finding(
+                                    "VALUE_DATATYPE_MISMATCH",
+                                    "structured array item is not an ExtensionObject",
+                                    node.node_id,
+                                )
+                            )
+                            break
+                        self._check_extension_object(
+                            node, structured_type, extension_object, report
+                        )
+                elif local_name(value_element.tag) == "ExtensionObject":
+                    self._check_extension_object(node, structured_type, value_element, report)
+                else:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_DATATYPE_MISMATCH",
+                            f"structured Value is encoded as {local_name(value_element.tag)}, "
+                            "not ExtensionObject",
+                            node.node_id,
+                        )
+                    )
+                continue
+            if builtin_complex_tag is not None:
+                value_element = children[0]
+                if value_rank == 1:
+                    expected_list_tag = f"ListOf{builtin_complex_tag}"
+                    if local_name(value_element.tag) != expected_list_tag:
+                        report.errors.append(
+                            Finding(
+                                "VALUE_DATATYPE_MISMATCH",
+                                f"array of {builtin_complex_tag} requires {expected_list_tag}",
+                                node.node_id,
+                            )
+                        )
+                        continue
+                    for item in value_element:
+                        if local_name(item.tag) != builtin_complex_tag:
+                            report.errors.append(
+                                Finding(
+                                    "VALUE_DATATYPE_MISMATCH",
+                                    f"{expected_list_tag} contains {local_name(item.tag)}",
+                                    node.node_id,
+                                )
+                            )
+                            break
+                        self._check_builtin_complex_value(
+                            node, builtin_complex_tag, item, report
+                        )
+                elif local_name(value_element.tag) == builtin_complex_tag:
+                    self._check_builtin_complex_value(
+                        node, builtin_complex_tag, value_element, report
+                    )
+                else:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_DATATYPE_MISMATCH",
+                            f"Value is encoded as {local_name(value_element.tag)}, but "
+                            f"DataType requires {builtin_complex_tag}",
+                            node.node_id,
+                        )
+                    )
+                continue
+            if scalar is None:
+                continue
+            expected_tag, minimum, maximum = scalar
+            child = children[0]
+            actual_tag = local_name(child.tag)
+            if actual_tag == "Matrix":
+                if value_rank not in {0, -2} and not (
+                    value_rank is not None and value_rank > 1
+                ):
+                    report.errors.append(
+                        Finding(
+                            "VALUE_DATATYPE_MISMATCH",
+                            f"ValueRank {value_rank if value_rank is not None else -1} does "
+                            "not permit a multidimensional Matrix Value",
+                            node.node_id,
+                        )
+                    )
+                else:
+                    required_rank = (
+                        value_rank
+                        if value_rank is not None and value_rank > 1
+                        else None
+                    )
+                    self._check_matrix_value(
+                        node,
+                        data_type,
+                        child,
+                        required_rank,
+                        expected_tag,
+                        minimum,
+                        maximum,
+                        report,
+                    )
+                continue
+            if value_rank is not None and value_rank > 1:
+                report.errors.append(
+                    Finding(
+                        "VALUE_DATATYPE_MISMATCH",
+                        f"ValueRank {value_rank} requires a Matrix Value, found {actual_tag}",
+                        node.node_id,
+                    )
+                )
+                continue
+            expected_list_tag = f"ListOf{expected_tag}"
+            if value_rank in {0, 1} and actual_tag != expected_list_tag:
+                report.errors.append(
+                    Finding(
+                        "VALUE_DATATYPE_MISMATCH",
+                        f"Value is encoded as {actual_tag}, but DataType and ValueRank "
+                        f"require {expected_list_tag}",
+                        node.node_id,
+                    )
+                )
+                continue
+            if actual_tag == expected_list_tag:
+                if value_rank in {None, -1}:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_DATATYPE_MISMATCH",
+                            f"ValueRank {value_rank if value_rank is not None else -1} is scalar, "
+                            "but Value is encoded as an array",
+                            node.node_id,
+                        )
+                    )
+                    continue
+                dimensions = tuple(getattr(node, "array_dimensions", ()))
+                unknown_shape = len(dimensions) > 1
+                items = [item for item in child if isinstance(item.tag, str)]
+                if dimensions and not unknown_shape:
+                    try:
+                        maximum_length = int(dimensions[0])
+                    except ValueError:
+                        maximum_length = 0
+                    if maximum_length > 0 and len(items) > maximum_length:
+                        report.errors.append(
+                            Finding(
+                                "VALUE_ARRAY_DIMENSION_EXCEEDED",
+                                f"Value contains {len(items)} elements, exceeding the declared "
+                                f"maximum ArrayDimensions {maximum_length}",
+                                node.node_id,
+                            )
+                        )
+                        continue
+                invalid_items = False
+                for item in items:
+                    item_tag = local_name(item.tag)
+                    if item_tag != expected_tag:
+                        report.errors.append(
+                            Finding(
+                                "VALUE_DATATYPE_MISMATCH",
+                                f"array item is encoded as {item_tag}, but DataType requires "
+                                f"{expected_tag}",
+                                node.node_id,
+                            )
+                        )
+                        invalid_items = True
+                        break
+                    error = _encoded_scalar_error(item, expected_tag, minimum, maximum)
+                    if error is not None:
+                        report.errors.append(
+                            Finding(
+                                "VALUE_LEXICAL_INVALID",
+                                f"array item is not valid for {expected_tag}: {error}",
+                                node.node_id,
+                            )
+                        )
+                        invalid_items = True
+                        break
+                    self._check_enumeration_value(node, data_type, item.text or "", report)
+                if invalid_items:
+                    continue
+                if unknown_shape:
+                    report.indeterminate.append(
+                        Finding(
+                            "VALUE_CHECK_INDETERMINATE",
+                            "array element encodings are checked, but multidimensional Value "
+                            "shape is not interpreted",
+                            node.node_id,
+                        )
+                    )
+                continue
+            if actual_tag != expected_tag:
+                report.errors.append(
+                    Finding(
+                        "VALUE_DATATYPE_MISMATCH",
+                        f"Value is encoded as {actual_tag}, but DataType requires "
+                        f"{expected_tag}",
+                        node.node_id,
+                    )
+                )
+                continue
+            error = _encoded_scalar_error(child, expected_tag, minimum, maximum)
+            if error is not None:
+                report.errors.append(
+                    Finding(
+                        "VALUE_LEXICAL_INVALID",
+                        f"Value is not valid for {expected_tag}: {error}",
+                        node.node_id,
+                    )
+                )
+            else:
+                self._check_enumeration_value(node, data_type, child.text or "", report)
+
+    def _check_matrix_value(
+        self,
+        node: UANode,
+        data_type: ExpandedNodeId,
+        matrix: Any,
+        value_rank: int | None,
+        expected_tag: str,
+        minimum: int | None,
+        maximum: int | None,
+        report: ValidationReport,
+    ) -> None:
+        """Check Matrix dimensions and flattened primitive items for a multidimensional Value."""
+        dimensions_element = next(
+            (item for item in matrix if local_name(item.tag) == "Dimensions"), None
+        )
+        elements_element = next(
+            (item for item in matrix if local_name(item.tag) == "Elements"), None
+        )
+        if dimensions_element is None or elements_element is None:
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_CHECK_INDETERMINATE",
+                    "Matrix Value has no Dimensions or Elements to verify its shape",
+                    node.node_id,
+                )
+            )
+            return
+        dimensions: list[int] = []
+        invalid_dimensions = False
+        for item in dimensions_element:
+            if not isinstance(item.tag, str):
+                continue
+            lexical = (item.text or "").strip()
+            try:
+                dimension = int(lexical)
+            except ValueError:
+                dimension = -1
+            if local_name(item.tag) != "Int32" or dimension <= 0 or dimension > 2_147_483_647:
+                report.errors.append(
+                    Finding(
+                        "VALUE_MATRIX_DIMENSION_INVALID",
+                        f"Matrix Dimension {lexical!r} is not a positive Int32",
+                        node.node_id,
+                    )
+                )
+                invalid_dimensions = True
+                break
+            dimensions.append(dimension)
+        if invalid_dimensions:
+            return
+        if (
+            (value_rank is not None and len(dimensions) != value_rank)
+            or (value_rank is None and len(dimensions) < 2)
+        ):
+            expected_dimensions = str(value_rank) if value_rank is not None else "at least two"
+            report.errors.append(
+                Finding(
+                    "VALUE_MATRIX_RANK_MISMATCH",
+                    f"ValueRank {value_rank if value_rank is not None else '0/Any'} requires "
+                    f"{expected_dimensions} Matrix dimensions, "
+                    f"found {len(dimensions)}",
+                    node.node_id,
+                )
+            )
+            return
+
+        declared_dimensions = tuple(getattr(node, "array_dimensions", ()))
+        if declared_dimensions:
+            for index, (actual, declared) in enumerate(
+                zip(dimensions, declared_dimensions, strict=False)
+            ):
+                try:
+                    declared_maximum = int(declared)
+                except ValueError:
+                    continue  # The general ArrayDimensions check already diagnosed this.
+                if declared_maximum > 0 and actual > declared_maximum:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_ARRAY_DIMENSION_EXCEEDED",
+                            f"Matrix dimension {index} is {actual}, exceeding declared maximum "
+                            f"{declared_maximum}",
+                            node.node_id,
+                        )
+                    )
+                    return
+
+        elements = [item for item in elements_element if isinstance(item.tag, str)]
+        expected_count = math.prod(dimensions)
+        if len(elements) != expected_count:
+            report.errors.append(
+                Finding(
+                    "VALUE_MATRIX_ELEMENT_COUNT_MISMATCH",
+                    f"Matrix dimensions {tuple(dimensions)} require {expected_count} values, "
+                    f"found {len(elements)}",
+                    node.node_id,
+                )
+            )
+            return
+        for item in elements:
+            item_tag = local_name(item.tag)
+            if item_tag != expected_tag:
+                report.errors.append(
+                    Finding(
+                        "VALUE_DATATYPE_MISMATCH",
+                        f"Matrix item is encoded as {item_tag}, but DataType requires "
+                        f"{expected_tag}",
+                        node.node_id,
+                    )
+                )
+                return
+            error = _encoded_scalar_error(item, expected_tag, minimum, maximum)
+            if error is not None:
+                report.errors.append(
+                    Finding(
+                        "VALUE_LEXICAL_INVALID",
+                        f"Matrix item is not valid for {expected_tag}: {error}",
+                        node.node_id,
+                    )
+                )
+                return
+            self._check_enumeration_value(node, data_type, item.text or "", report)
+
+    def _check_extension_object(
+        self,
+        variable: UANode,
+        data_type: UADataType,
+        extension_object: Any,
+        report: ValidationReport,
+    ) -> None:
+        """Check a locally described XML ExtensionObject's encoding and Structure body."""
+        type_id_element = next(
+            (item for item in extension_object.iter() if local_name(item.tag) == "TypeId"),
+            None,
+        )
+        identifier_element = (
+            next(
+                (item for item in type_id_element.iter() if local_name(item.tag) == "Identifier"),
+                None,
+            )
+            if type_id_element is not None
+            else None
+        )
+        raw_type_id = (
+            (identifier_element.text or "").strip()
+            if identifier_element is not None
+            else ""
+        )
+        type_id = dict(variable.value_identifiers).get(raw_type_id)
+        if type_id is None:
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_EXTENSIONOBJECT_TYPEID_INDETERMINATE",
+                    "ExtensionObject TypeId has no resolved encoding NodeId",
+                    variable.node_id,
+                )
+            )
+            return
+
+        encoding_ids = {data_type.node_id}
+        candidate_models = [self._model]
+        if self._source is not None and self._source is not self._model:
+            candidate_models.append(self._source)
+        for candidate_model in candidate_models:
+            for owner in candidate_model.iter_nodes():
+                for reference in owner.references:
+                    if reference.type_name != "HasEncoding":
+                        continue
+                    if owner.node_id == data_type.node_id and reference.is_forward:
+                        encoding_ids.add(reference.target)
+                    elif reference.target == data_type.node_id and not reference.is_forward:
+                        encoding_ids.add(owner.node_id)
+        if type_id not in encoding_ids:
+            if len(encoding_ids) == 1:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_EXTENSIONOBJECT_TYPEID_INDETERMINATE",
+                        f"DataType {data_type.node_id} declares no HasEncoding relation for "
+                        f"ExtensionObject TypeId {type_id}",
+                        variable.node_id,
+                    )
+                )
+            elif self._is_external(type_id) and self._resolve(type_id) is None:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_EXTENSIONOBJECT_TYPEID_INDETERMINATE",
+                        f"ExtensionObject encoding {type_id} is external and unavailable",
+                        variable.node_id,
+                    )
+                )
+            else:
+                report.errors.append(
+                    Finding(
+                        "VALUE_EXTENSIONOBJECT_TYPEID_MISMATCH",
+                        f"ExtensionObject TypeId {type_id} is not an encoding of "
+                        f"DataType {data_type.node_id}",
+                        variable.node_id,
+                    )
+                )
+            return
+
+        body = next(
+            (item for item in extension_object if local_name(item.tag) == "Body"), None
+        )
+        body_elements = (
+            [item for item in body if isinstance(item.tag, str)] if body is not None else []
+        )
+        if len(body_elements) != 1:
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_STRUCTURE_ENCODING_INDETERMINATE",
+                    "ExtensionObject Body is absent or does not contain one XML structure",
+                    variable.node_id,
+                )
+            )
+            return
+        body_value = body_elements[0]
+        if local_name(body_value.tag) == "ByteString":
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_STRUCTURE_ENCODING_INDETERMINATE",
+                    "binary ExtensionObject bodies are not decoded by the semantic validator",
+                    variable.node_id,
+                )
+            )
+            return
+        definition = data_type.definition
+        assert definition is not None  # The caller only invokes this for Structure definitions.
+        expected_name = definition.name or data_type.browse_name.name
+        if local_name(body_value.tag) != expected_name:
+            report.errors.append(
+                Finding(
+                    "VALUE_STRUCTURE_TYPE_MISMATCH",
+                    f"ExtensionObject Body element {local_name(body_value.tag)!r} does not "
+                    f"match DataType {expected_name!r}",
+                    variable.node_id,
+                )
+            )
+            return
+        if definition.kind == "Union":
+            self._check_union_fields(variable, data_type, body_value, report)
+        else:
+            self._check_structure_fields(variable, data_type, body_value, report)
+
+    def _check_union_fields(
+        self,
+        variable: UANode,
+        data_type: UADataType,
+        body: Any,
+        report: ValidationReport,
+    ) -> None:
+        """Check the switch field and active alternative of a Union XML encoding."""
+        definition = data_type.definition
+        assert definition is not None and definition.kind == "Union"
+        elements = [child for child in body if isinstance(child.tag, str)]
+        switches = [child for child in elements if local_name(child.tag) == "SwitchField"]
+        if len(switches) > 1:
+            report.errors.append(
+                Finding(
+                    "VALUE_UNION_SWITCH_INVALID",
+                    "Union body contains multiple SwitchField elements",
+                    variable.node_id,
+                )
+            )
+            return
+        if switches:
+            switch_text = (switches[0].text or "").strip()
+            try:
+                switch = int(switch_text, 10)
+            except ValueError:
+                switch = -1
+            if switch < 0 or switch > 4_294_967_295:
+                report.errors.append(
+                    Finding(
+                        "VALUE_UNION_SWITCH_INVALID",
+                        f"Union SwitchField {switch_text!r} is not a UInt32",
+                        variable.node_id,
+                    )
+                )
+                return
+        else:
+            switch = 0  # Part 6 defines a missing or zero SwitchField as the NULL value.
+
+        alternatives = [
+            child for child in elements if local_name(child.tag) != "SwitchField"
+        ]
+        if switch == 0:
+            if alternatives:
+                report.errors.append(
+                    Finding(
+                        "VALUE_UNION_SWITCH_INVALID",
+                        "NULL Union has an encoded alternative",
+                        variable.node_id,
+                    )
+                )
+            return
+        if switch > len(definition.union_alternatives):
+            report.errors.append(
+                Finding(
+                    "VALUE_UNION_SWITCH_INVALID",
+                    f"Union SwitchField {switch} exceeds the {len(definition.union_alternatives)} "
+                    "defined alternatives",
+                    variable.node_id,
+                )
+            )
+            return
+        selected = definition.union_alternatives[switch - 1]
+        if len(alternatives) != 1 or local_name(alternatives[0].tag) != selected.name:
+            report.errors.append(
+                Finding(
+                    "VALUE_UNION_FIELD_MISMATCH",
+                    f"Union SwitchField {switch} selects {selected.name!r}, but the body "
+                    "does not contain exactly that alternative",
+                    variable.node_id,
+                )
+            )
+            return
+        rank = selected.metadata.value_rank
+        scalar = self._scalar_value_type(selected.data_type)
+        if rank in {None, -1} and scalar is not None:
+            expected_tag, minimum, maximum = scalar
+            field_element = alternatives[0]
+            error = _encoded_scalar_error(field_element, expected_tag, minimum, maximum)
+            if error is not None:
+                report.errors.append(
+                    Finding(
+                        "VALUE_LEXICAL_INVALID",
+                        f"Union field {selected.name!r} is not valid for {expected_tag}: {error}",
+                        variable.node_id,
+                    )
+                )
+            else:
+                self._check_enumeration_value(
+                    variable,
+                    selected.data_type,
+                    field_element.text or "",
+                    report,
+                )
+            return
+        nested_type = self._resolve(selected.data_type)
+        if (
+            rank in {None, -1}
+            and isinstance(nested_type, UADataType)
+            and nested_type.definition is not None
+            and nested_type.definition.kind == "Structure"
+        ):
+            self._check_structure_fields(variable, nested_type, alternatives[0], report)
+            return
+        report.indeterminate.append(
+            Finding(
+                "VALUE_UNION_FIELD_INDETERMINATE",
+                f"Union field {selected.name!r} uses an unsupported DataType or shape",
+                variable.node_id,
+            )
+        )
+
+    def _check_structure_fields(
+        self,
+        variable: UANode,
+        data_type: UADataType,
+        body: Any,
+        report: ValidationReport,
+        *,
+        depth: int = 0,
+    ) -> None:
+        """Check the directly representable scalar fields of a Structure XML body."""
+        if depth >= 16:
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_STRUCTURE_ENCODING_INDETERMINATE",
+                    "nested Structure Value exceeds the validator's depth bound",
+                    variable.node_id,
+                )
+            )
+            return
+        fields = self._structure_fields(data_type, set())
+        if fields is None:
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_STRUCTURE_ENCODING_INDETERMINATE",
+                    f"base Structure fields of {data_type.browse_name.name} are unavailable",
+                    variable.node_id,
+                )
+            )
+            return
+        optional_fields = [
+            field for field in fields if field.is_optional or field.metadata.is_optional
+        ]
+
+        field_elements: dict[str, list[Any]] = {}
+        mask_elements: list[Any] = []
+        for element in body:
+            if isinstance(element.tag, str):
+                name = local_name(element.tag)
+                if name == "EncodingMask":
+                    mask_elements.append(element)
+                else:
+                    field_elements.setdefault(name, []).append(element)
+        if optional_fields:
+            if len(mask_elements) != 1:
+                report.errors.append(
+                    Finding(
+                        "VALUE_STRUCTURE_ENCODING_MASK_INVALID",
+                        "Structure with optional fields requires exactly one EncodingMask",
+                        variable.node_id,
+                    )
+                )
+                return
+            mask_text = (mask_elements[0].text or "").strip()
+            try:
+                encoding_mask = int(mask_text, 10)
+            except ValueError:
+                encoding_mask = -1
+            if encoding_mask < 0 or encoding_mask > 2**64 - 1:
+                report.errors.append(
+                    Finding(
+                        "VALUE_STRUCTURE_ENCODING_MASK_INVALID",
+                        f"EncodingMask {mask_text!r} is not a UInt64",
+                        variable.node_id,
+                    )
+                )
+                return
+            if encoding_mask >> len(optional_fields):
+                report.errors.append(
+                    Finding(
+                        "VALUE_STRUCTURE_ENCODING_MASK_INVALID",
+                        "EncodingMask sets bits that do not identify optional fields",
+                        variable.node_id,
+                    )
+                )
+                return
+            for index, optional_field in enumerate(optional_fields):
+                mask_includes_field = bool(encoding_mask & (1 << index))
+                field_is_present = bool(field_elements.get(optional_field.name))
+                if mask_includes_field != field_is_present:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_STRUCTURE_ENCODING_MASK_MISMATCH",
+                            f"EncodingMask bit {index} and field {optional_field.name!r} "
+                            "presence do not agree",
+                            variable.node_id,
+                        )
+                    )
+        elif mask_elements:
+            report.errors.append(
+                Finding(
+                    "VALUE_STRUCTURE_ENCODING_MASK_INVALID",
+                    "EncodingMask is only valid for a Structure with optional fields",
+                    variable.node_id,
+                )
+            )
+        expected_names = {field.name for field in fields}
+        for name in sorted(set(field_elements) - expected_names):
+            report.errors.append(
+                Finding(
+                    "VALUE_STRUCTURE_FIELD_UNKNOWN",
+                    f"Structure {data_type.browse_name.name} contains unknown field {name!r}",
+                    variable.node_id,
+                )
+            )
+        for struct_field in fields:
+            elements = field_elements.get(struct_field.name, [])
+            if len(elements) > 1:
+                report.errors.append(
+                    Finding(
+                        "VALUE_STRUCTURE_FIELD_MULTIPLE",
+                        f"Structure {data_type.browse_name.name} repeats field "
+                        f"{struct_field.name!r}",
+                        variable.node_id,
+                    )
+                )
+                continue
+            if not elements:
+                # Part 6 XML structure encoding permits omitted fields; a decoder uses
+                # the field DataType's default value.
+                continue
+            element = elements[0]
+            field_rank = struct_field.metadata.value_rank
+            scalar = self._scalar_value_type(struct_field.data_type)
+            if field_rank == 1 and scalar is not None:
+                expected_tag, minimum, maximum = scalar
+                items = [item for item in element if isinstance(item.tag, str)]
+                dimensions = struct_field.metadata.array_dimensions
+                if dimensions:
+                    try:
+                        maximum_length = int(dimensions[0])
+                    except ValueError:
+                        maximum_length = 0
+                    if maximum_length > 0 and len(items) > maximum_length:
+                        report.errors.append(
+                            Finding(
+                                "VALUE_ARRAY_DIMENSION_EXCEEDED",
+                                f"Structure field {struct_field.name!r} contains {len(items)} "
+                                f"elements, exceeding its ArrayDimensions maximum {maximum_length}",
+                                variable.node_id,
+                            )
+                        )
+                        continue
+                for item in items:
+                    if local_name(item.tag) != expected_tag:
+                        report.errors.append(
+                            Finding(
+                                "VALUE_DATATYPE_MISMATCH",
+                                f"Structure field {struct_field.name!r} item is encoded as "
+                                f"{local_name(item.tag)}, expected {expected_tag}",
+                                variable.node_id,
+                            )
+                        )
+                        break
+                    error = _encoded_scalar_error(item, expected_tag, minimum, maximum)
+                    if error is not None:
+                        report.errors.append(
+                            Finding(
+                                "VALUE_LEXICAL_INVALID",
+                                f"Structure field {struct_field.name!r} item is not valid for "
+                                f"{expected_tag}: {error}",
+                                variable.node_id,
+                            )
+                        )
+                        break
+                    self._check_enumeration_value(
+                        variable,
+                        struct_field.data_type,
+                        item.text or "",
+                        report,
+                    )
+                continue
+            if field_rank in {None, -1} and scalar is not None:
+                expected_tag, minimum, maximum = scalar
+                error = _encoded_scalar_error(element, expected_tag, minimum, maximum)
+                if error is not None:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_LEXICAL_INVALID",
+                            f"Structure field {struct_field.name!r} is not valid for "
+                            f"{expected_tag}: {error}",
+                            variable.node_id,
+                        )
+                    )
+                else:
+                    self._check_enumeration_value(
+                        variable,
+                        struct_field.data_type,
+                        element.text or "",
+                        report,
+                    )
+                continue
+            nested_type = self._resolve(struct_field.data_type)
+            if (
+                field_rank in {None, -1}
+                and isinstance(nested_type, UADataType)
+                and nested_type.definition is not None
+                and nested_type.definition.kind == "Structure"
+            ):
+                self._check_structure_fields(
+                    variable, nested_type, element, report, depth=depth + 1
+                )
+            else:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_STRUCTURE_FIELD_INDETERMINATE",
+                        f"field {struct_field.name!r} uses an unsupported or unavailable "
+                        "DataType/shape",
+                        variable.node_id,
+                    )
+                )
+        if data_type.definition is not None and data_type.definition.kind == "OptionSet":
+            value_elements = field_elements.get("Value", [])
+            valid_bits_elements = field_elements.get("ValidBits", [])
+            if len(value_elements) > 1 or len(valid_bits_elements) > 1:
+                # Repeats are already diagnosed by the field loop above —
+                # VALUE_STRUCTURE_FIELD_MULTIPLE for declared (inherited)
+                # Value/ValidBits fields, VALUE_STRUCTURE_FIELD_UNKNOWN for an
+                # undeclared body shape — so returning keeps exactly one
+                # diagnostic per problem instead of decoding an arbitrary first
+                # element into a spurious second one.
+                return
+            value_text = (
+                (value_elements[0].text or "").strip() if value_elements else ""
+            )
+            valid_bits_text = (
+                (valid_bits_elements[0].text or "").strip()
+                if valid_bits_elements
+                else ""
+            )
+            try:
+                value_bytes = base64.b64decode("".join(value_text.split()), validate=True)
+                valid_bits_bytes = base64.b64decode(
+                    "".join(valid_bits_text.split()), validate=True
+                )
+            except ValueError:
+                # Undecodable base64 in a declared Value/ValidBits field was
+                # reported as VALUE_LEXICAL_INVALID by the field loop above (the
+                # same strict base64 check); an undeclared body shape already
+                # failed VALUE_STRUCTURE_FIELD_UNKNOWN.
+                return
+            if len(value_bytes) != len(valid_bits_bytes):
+                report.errors.append(
+                    Finding(
+                        "VALUE_OPTIONSET_VALIDBITS_LENGTH_MISMATCH",
+                        f"OptionSet Value has {len(value_bytes)} bytes but ValidBits has "
+                        f"{len(valid_bits_bytes)} bytes",
+                        variable.node_id,
+                    )
+                )
+
+    def _structure_fields(
+        self, data_type: UADataType, seen: set[ExpandedNodeId]
+    ) -> list[StructureField] | None:
+        """Collect inherited Structure fields from base to subtype, cycle-safely."""
+        if data_type.node_id in seen or len(seen) >= 16:
+            return None
+        seen.add(data_type.node_id)
+        fields: list[StructureField] = []
+        for base_id in self._bases_of(data_type):
+            base = self._resolve(base_id)
+            if not isinstance(base, UADataType):
+                if base_id.namespace in self._external:
+                    return None
+                continue
+            if base.definition is not None and base.definition.kind == "Structure":
+                inherited = self._structure_fields(base, seen)
+                if inherited is None:
+                    return None
+                fields.extend(inherited)
+        if data_type.definition is not None:
+            fields.extend(data_type.definition.fields)
+        return fields
+
+    def _check_builtin_complex_value(
+        self,
+        variable: UANode,
+        type_name: str,
+        element: Any,
+        report: ValidationReport,
+        *,
+        depth: int = 0,
+    ) -> None:
+        """Check supported DataValue and DiagnosticInfo fields with a recursion bound."""
+        if depth >= 10:
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_CHECK_INDETERMINATE",
+                    f"nested {type_name} exceeds the validator's recursion bound",
+                    variable.node_id,
+                )
+            )
+            return
+        if type_name == "DataValue":
+            self._check_data_value_fields(variable, element, report, depth=depth)
+        elif type_name == "DiagnosticInfo":
+            self._check_diagnostic_info_fields(variable, element, report, depth=depth)
+
+    def _check_data_value_fields(
+        self, variable: UANode, element: Any, report: ValidationReport, *, depth: int
+    ) -> None:
+        allowed = {
+            "Value",
+            "StatusCode",
+            "SourceTimestamp",
+            "SourcePicoseconds",
+            "ServerTimestamp",
+            "ServerPicoseconds",
+        }
+        fields: dict[str, list[Any]] = {}
+        for child in element:
+            if isinstance(child.tag, str):
+                fields.setdefault(local_name(child.tag), []).append(child)
+        self._report_unknown_complex_fields(variable, fields, allowed, "DataValue", report)
+        for name, items in fields.items():
+            if len(items) > 1:
+                report.errors.append(
+                    Finding(
+                        "VALUE_COMPLEX_FIELD_MULTIPLE",
+                        f"DataValue repeats field {name!r}",
+                        variable.node_id,
+                    )
+                )
+        for name in ("SourceTimestamp", "ServerTimestamp"):
+            for item in fields.get(name, ()):
+                error = _scalar_lexical_error(
+                    (item.text or "").strip(), "DateTime", None, None
+                )
+                if error is not None:
+                    report.errors.append(
+                        Finding("VALUE_LEXICAL_INVALID", f"{name}: {error}", variable.node_id)
+                    )
+        for name in ("SourcePicoseconds", "ServerPicoseconds"):
+            for item in fields.get(name, ()):
+                error = _scalar_lexical_error(
+                    (item.text or "").strip(), "UInt16", 0, 2**16 - 1
+                )
+                if error is not None:
+                    report.errors.append(
+                        Finding("VALUE_LEXICAL_INVALID", f"{name}: {error}", variable.node_id)
+                    )
+        for item in fields.get("StatusCode", ()):
+            error = _encoded_scalar_error(item, "StatusCode", None, None)
+            if error is not None:
+                report.errors.append(
+                    Finding("VALUE_LEXICAL_INVALID", f"StatusCode: {error}", variable.node_id)
+                )
+        for item in fields.get("Value", ()):
+            variant_value = next(
+                (child for child in item if local_name(child.tag) == "Value"), None
+            )
+            if variant_value is None:
+                if any(isinstance(child.tag, str) for child in item):
+                    report.errors.append(
+                        Finding(
+                            "VALUE_DATATYPE_MISMATCH",
+                            "DataValue.Value Variant is missing its Value wrapper",
+                            variable.node_id,
+                        )
+                    )
+                continue  # Null Variant.
+            payloads = [child for child in variant_value if isinstance(child.tag, str)]
+            if len(payloads) != 1:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        "DataValue contains a Variant with no single encoded payload",
+                        variable.node_id,
+                    )
+                )
+                continue
+            self._check_variant_payload(variable, payloads[0], report, depth=depth + 1)
+
+    def _check_variant_payload(
+        self, variable: UANode, payload: Any, report: ValidationReport, *, depth: int
+    ) -> None:
+        tag = local_name(payload.tag)
+        if tag == "Matrix":
+            children = [child for child in payload if local_name(child.tag) == "Elements"]
+            dimensions_element = next(
+                (child for child in payload if local_name(child.tag) == "Dimensions"), None
+            )
+            if dimensions_element is None or len(children) != 1:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        "DataValue Matrix lacks Dimensions or Elements",
+                        variable.node_id,
+                    )
+                )
+                return
+            dimensions: list[int] = []
+            for item in dimensions_element:
+                try:
+                    dimension = int((item.text or "").strip())
+                except ValueError:
+                    dimension = -1
+                if local_name(item.tag) != "Int32" or dimension <= 0:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_MATRIX_DIMENSION_INVALID",
+                            "DataValue Matrix dimensions must be positive Int32 values",
+                            variable.node_id,
+                        )
+                    )
+                    return
+                dimensions.append(dimension)
+            encoded = [item for item in children[0] if isinstance(item.tag, str)]
+            if len(dimensions) < 2 or math.prod(dimensions) != len(encoded):
+                report.errors.append(
+                    Finding(
+                        "VALUE_MATRIX_ELEMENT_COUNT_MISMATCH",
+                        "DataValue Matrix dimensions do not match its Elements count",
+                        variable.node_id,
+                    )
+                )
+                return
+            element_tag = local_name(encoded[0].tag) if encoded else ""
+            descriptor = next(
+                (item for item in _SCALAR_VALUE_TYPES.values() if item[0] == element_tag),
+                None,
+            )
+            if descriptor is None:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        f"DataValue Matrix item type {element_tag!r} is unsupported",
+                        variable.node_id,
+                    )
+                )
+                return
+            for item in encoded:
+                item_tag = local_name(item.tag)
+                if item_tag != element_tag:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_DATATYPE_MISMATCH",
+                            f"DataValue Matrix item {item_tag} does not match {element_tag}",
+                            variable.node_id,
+                        )
+                    )
+                    return
+                error = _encoded_scalar_error(item, *descriptor)
+                if error is not None:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_LEXICAL_INVALID",
+                            f"DataValue Matrix item is invalid for {element_tag}: {error}",
+                            variable.node_id,
+                        )
+                    )
+                    return
+            return
+
+        if tag == "ExtensionObject":
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_CHECK_INDETERMINATE",
+                    "ExtensionObject inside a DataValue Variant needs its declared DataType",
+                    variable.node_id,
+                )
+            )
+            return
+        if tag.startswith("ListOf"):
+            element_tag = tag.removeprefix("ListOf")
+            descriptor = next(
+                (item for item in _SCALAR_VALUE_TYPES.values() if item[0] == element_tag),
+                None,
+            )
+            if descriptor is None:
+                report.indeterminate.append(
+                    Finding(
+                        "VALUE_CHECK_INDETERMINATE",
+                        f"DataValue Variant array type {element_tag!r} is unsupported",
+                        variable.node_id,
+                    )
+                )
+                return
+            for item in payload:
+                if not isinstance(item.tag, str):
+                    continue
+                if local_name(item.tag) != element_tag:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_DATATYPE_MISMATCH",
+                            f"DataValue array item {local_name(item.tag)} does not match "
+                            f"{element_tag}",
+                            variable.node_id,
+                        )
+                    )
+                    return
+                error = _encoded_scalar_error(item, *descriptor)
+                if error is not None:
+                    report.errors.append(
+                        Finding(
+                            "VALUE_LEXICAL_INVALID",
+                            f"DataValue array item is not valid for {element_tag}: {error}",
+                            variable.node_id,
+                        )
+                    )
+                    return
+            return
+        if tag == "DataValue":
+            self._check_builtin_complex_value(
+                variable, "DataValue", payload, report, depth=depth
+            )
+            return
+        if tag == "DiagnosticInfo":
+            self._check_builtin_complex_value(
+                variable, "DiagnosticInfo", payload, report, depth=depth
+            )
+            return
+        descriptor = next(
+            (item for item in _SCALAR_VALUE_TYPES.values() if item[0] == tag), None
+        )
+        if descriptor is None:
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_CHECK_INDETERMINATE",
+                    f"DataValue Variant payload type {tag!r} is unsupported",
+                    variable.node_id,
+                )
+            )
+            return
+        error = _encoded_scalar_error(payload, *descriptor)
+        if error is not None:
+            report.errors.append(
+                Finding(
+                    "VALUE_LEXICAL_INVALID",
+                    f"DataValue Variant {tag}: {error}",
+                    variable.node_id,
+                )
+            )
+
+    def _check_diagnostic_info_fields(
+        self, variable: UANode, element: Any, report: ValidationReport, *, depth: int
+    ) -> None:
+        allowed = {
+            "SymbolicId",
+            "NamespaceUri",
+            "Locale",
+            "LocalizedText",
+            "AdditionalInfo",
+            "InnerStatusCode",
+            "InnerDiagnosticInfo",
+        }
+        fields: dict[str, list[Any]] = {}
+        for child in element:
+            if isinstance(child.tag, str):
+                fields.setdefault(local_name(child.tag), []).append(child)
+        self._report_unknown_complex_fields(variable, fields, allowed, "DiagnosticInfo", report)
+        for name, items in fields.items():
+            if len(items) > 1:
+                report.errors.append(
+                    Finding(
+                        "VALUE_COMPLEX_FIELD_MULTIPLE",
+                        f"DiagnosticInfo repeats field {name!r}",
+                        variable.node_id,
+                    )
+                )
+        for name in ("SymbolicId", "NamespaceUri", "Locale", "LocalizedText"):
+            for item in fields.get(name, ()):
+                error = _scalar_lexical_error(
+                    (item.text or "").strip(), "Int32", -(2**31), 2**31 - 1
+                )
+                if error is not None:
+                    report.errors.append(
+                        Finding("VALUE_LEXICAL_INVALID", f"{name}: {error}", variable.node_id)
+                    )
+        for item in fields.get("InnerStatusCode", ()):
+            error = _encoded_scalar_error(item, "StatusCode", None, None)
+            if error is not None:
+                report.errors.append(
+                    Finding("VALUE_LEXICAL_INVALID", f"InnerStatusCode: {error}", variable.node_id)
+                )
+        for item in fields.get("InnerDiagnosticInfo", ()):
+            self._check_builtin_complex_value(
+                variable, "DiagnosticInfo", item, report, depth=depth + 1
+            )
+
+    def _report_unknown_complex_fields(
+        self,
+        variable: UANode,
+        fields: dict[str, list[Any]],
+        allowed: set[str],
+        type_name: str,
+        report: ValidationReport,
+    ) -> None:
+        for name in sorted(set(fields) - allowed):
+            report.errors.append(
+                Finding(
+                    "VALUE_COMPLEX_FIELD_UNKNOWN",
+                    f"{type_name} contains unknown field {name!r}",
+                    variable.node_id,
+                )
+            )
+
+    def _scalar_value_type(
+        self,
+        data_type: ExpandedNodeId,
+        seen: set[ExpandedNodeId] | None = None,
+    ) -> tuple[str, int | None, int | None] | None:
+        """Resolve directly supported wire encodings, including Simple and Enum types.
+
+        Part 3 §5.8.2 states that Simple DataTypes use their built-in supertype's
+        encoding and Enumeration DataTypes are encoded as Int32. Integer-backed
+        OptionSets use their unsigned integer supertype.
+        """
+        if data_type.namespace == UA_NAMESPACE_URI:
+            number = data_type.identifier.numeric
+            direct = _SCALAR_VALUE_TYPES.get(number) if number is not None else None
+            if direct is not None:
+                return direct
+            if number == 256:  # IdType is a namespace-zero Enumeration DataType.
+                return _ENUMERATION_VALUE_TYPE
+
+        visited = set() if seen is None else seen
+        if data_type in visited:
+            return None
+        visited.add(data_type)
+        node = self._resolve(data_type)
+        if not isinstance(node, UADataType):
+            return None
+        definition = node.definition
+        if definition is not None:
+            if definition.kind == "Enum":
+                return _ENUMERATION_VALUE_TYPE
+            if definition.kind in {"Structure", "Union"}:
+                return None
+            if definition.kind == "OptionSet":
+                for base in self._bases_of(node):
+                    scalar = self._scalar_value_type(base, visited)
+                    if scalar is not None and scalar[0] in {
+                        "Byte",
+                        "UInt16",
+                        "UInt32",
+                        "UInt64",
+                    }:
+                        return scalar
+                return None
+        for base in self._bases_of(node):
+            scalar = self._scalar_value_type(base, visited)
+            if scalar is not None:
+                return scalar
+        return None
+
+    def _enumeration_info(
+        self,
+        data_type: ExpandedNodeId,
+        seen: set[ExpandedNodeId] | None = None,
+    ) -> tuple[bool, frozenset[int] | None]:
+        """Return whether a DataType is an Enumeration and its locally declared values."""
+        if data_type.namespace == UA_NAMESPACE_URI:
+            number = data_type.identifier.numeric
+            if number in _STANDARD_ENUMERATION_VALUES:
+                return True, _STANDARD_ENUMERATION_VALUES[number]
+            if number == 29:  # Abstract Enumeration supertype.
+                return True, None
+        visited = set() if seen is None else seen
+        if data_type in visited:
+            return False, None
+        visited.add(data_type)
+        node = self._resolve(data_type)
+        if not isinstance(node, UADataType):
+            return False, None
+        definition = node.definition
+        if definition is not None:
+            if definition.kind == "Enum":
+                return True, frozenset(item.value for item in definition.enum_values)
+            if definition.kind in {"Structure", "Union", "OptionSet"}:
+                return False, None
+        for base in self._bases_of(node):
+            is_enum, values = self._enumeration_info(base, visited)
+            if is_enum:
+                return True, values
+        return False, None
+
+    def _check_enumeration_value(
+        self,
+        node: UANode,
+        data_type: ExpandedNodeId,
+        lexical: str,
+        report: ValidationReport,
+    ) -> None:
+        is_enumeration, values = self._enumeration_info(data_type)
+        if not is_enumeration:
+            return
+        if values is None:
+            report.indeterminate.append(
+                Finding(
+                    "VALUE_ENUMERATION_MEMBERSHIP_INDETERMINATE",
+                    f"cannot check whether {lexical!r} is declared for Enumeration {data_type}",
+                    node.node_id,
+                )
+            )
+            return
+        try:
+            number = int(lexical, 10)
+        except ValueError:
+            return  # The scalar lexical checker reports the malformed integer.
+        if number not in values:
+            report.errors.append(
+                Finding(
+                    "VALUE_ENUMERATION_VALUE_INVALID",
+                    f"Enumeration value {number} is not declared by DataType {data_type}",
+                    node.node_id,
+                )
+            )
+
+    def _check_value_rank_dimensions(self, report: ValidationReport) -> None:
+        """Check ValueRank and ArrayDimensions against Part 3 §5.6.2 declarations."""
+        for node in self._model.iter_nodes():
+            if node.node_class not in {NodeClass.VARIABLE, NodeClass.VARIABLE_TYPE}:
+                continue
+            rank = getattr(node, "value_rank", None)
+            # The pinned NodeSet schema defaults an omitted ValueRank to Scalar (-1).
+            rank = -1 if rank is None else rank
+            dimensions = tuple(getattr(node, "array_dimensions", ()))
+            if rank < -3 or rank > 2_147_483_647:
+                report.errors.append(
+                    Finding(
+                        "VALUE_RANK_INVALID",
+                        f"ValueRank {rank} is outside the Int32 domain starting at -3",
+                        node.node_id,
+                    )
+                )
+                continue
+            if rank == -1 and dimensions:
+                report.errors.append(
+                    Finding(
+                        "ARRAY_DIMENSIONS_SCALAR",
+                        "ArrayDimensions must be absent for a scalar ValueRank",
+                        node.node_id,
+                    )
+                )
+                continue
+            if rank > 0 and dimensions and len(dimensions) != rank:
+                report.errors.append(
+                    Finding(
+                        "ARRAY_DIMENSIONS_RANK_MISMATCH",
+                        f"ValueRank {rank} requires {rank} ArrayDimensions entries, "
+                        f"found {len(dimensions)}",
+                        node.node_id,
+                    )
+                )
+                continue
+            for dimension in dimensions:
+                try:
+                    value = int(dimension)
+                except ValueError:
+                    value = -1
+                if value < 0 or value > 4_294_967_295:
+                    report.errors.append(
+                        Finding(
+                            "ARRAY_DIMENSION_INVALID",
+                            f"ArrayDimensions entry {dimension!r} is not an UInt32",
+                            node.node_id,
+                        )
+                    )
+                    break
+
+    def _check_method_argument_values(self, report: ValidationReport) -> None:
+        """Validate the static Argument records stored on method argument properties."""
+        for node in self._model.iter_nodes():
+            if (
+                node.node_class is not NodeClass.VARIABLE
+                or node.browse_name.name not in {"InputArguments", "OutputArguments"}
+                or node.value_xml is None
+            ):
+                continue
+            try:
+                value = parse_fragment(node.value_xml)
+            except ParseError as exc:
+                report.errors.append(
+                    Finding("METHOD_ARGUMENT_VALUE_INVALID", str(exc), node.node_id)
+                )
+                continue
+            arguments = [item for item in value.iter() if local_name(item.tag) == "Argument"]
+            extension_objects = [
+                item for item in value.iter() if local_name(item.tag) == "ExtensionObject"
+            ]
+            if extension_objects and not arguments:
+                report.indeterminate.append(
+                    Finding(
+                        "METHOD_ARGUMENTS_INDETERMINATE",
+                        f"{node.browse_name.name} contains an unsupported ExtensionObject shape",
+                        node.node_id,
+                    )
+                )
+                continue
+            names: set[str] = set()
+            identifiers = dict(node.value_identifiers)
+            for argument in arguments:
+                fields = {
+                    local_name(child.tag): child
+                    for child in argument
+                }
+                name_element = fields.get("Name")
+                name = (name_element.text or "").strip() if name_element is not None else ""
+                if not name:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_ARGUMENT_NAME_EMPTY",
+                            f"{node.browse_name.name} contains an Argument with no Name",
+                            node.node_id,
+                        )
+                    )
+                elif name in names:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_ARGUMENT_NAME_DUPLICATE",
+                            f"{node.browse_name.name} repeats Argument name {name!r}",
+                            node.node_id,
+                        )
+                    )
+                names.add(name)
+
+                data_type = fields.get("DataType")
+                identifier_element = (
+                    next(
+                        (
+                            item
+                            for item in data_type.iter()
+                            if local_name(item.tag) == "Identifier"
+                        ),
+                        None,
+                    )
+                    if data_type is not None
+                    else None
+                )
+                raw_identifier = (
+                    (identifier_element.text or "").strip()
+                    if identifier_element is not None
+                    else ""
+                )
+                argument_type = identifiers.get(raw_identifier)
+                if argument_type is None:
+                    if data_type is None or identifier_element is None or not raw_identifier:
+                        report.errors.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DATATYPE_MISSING",
+                                f"Argument {name or '<unnamed>'} has no DataType NodeId",
+                                node.node_id,
+                            )
+                        )
+                    else:
+                        report.indeterminate.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DATATYPE_INDETERMINATE",
+                                f"Argument {name or '<unnamed>'} has no resolved "
+                                "DataType identifier",
+                                node.node_id,
+                            )
+                        )
+                    continue
+                target = self._resolve(argument_type)
+                if target is None:
+                    if self._is_external(argument_type):
+                        report.indeterminate.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DATATYPE_INDETERMINATE",
+                                f"Argument {name or '<unnamed>'} DataType {argument_type} "
+                                "is external",
+                                node.node_id,
+                            )
+                        )
+                    elif not (
+                        argument_type.namespace == UA_NAMESPACE_URI
+                        and argument_type.identifier.numeric in _STANDARD_DATA_TYPE_NUMBERS
+                    ):
+                        report.errors.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DATATYPE_MISSING",
+                                f"Argument {name or '<unnamed>'} needs DataType {argument_type}",
+                                node.node_id,
+                            )
+                        )
+                elif target.node_class is not NodeClass.DATA_TYPE:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_ARGUMENT_DATATYPE_CLASS_MISMATCH",
+                            f"Argument {name or '<unnamed>'} DataType resolves to "
+                            f"{target.node_class.value}, not DataType",
+                            node.node_id,
+                        )
+                    )
+
+    def _check_method_declarations(self, report: ValidationReport) -> None:
+        """Check declaration targets and compare locally available method signatures."""
+        for method in self._model.iter_nodes():
+            declaration_id = method.method_declaration_id
+            if method.node_class is not NodeClass.METHOD or declaration_id is None:
+                continue
+            declaration = self._resolve(declaration_id)
+            if declaration is None:
+                if self._is_external(declaration_id):
+                    report.indeterminate.append(
+                        Finding(
+                            "METHOD_DECLARATION_INDETERMINATE",
+                            f"method declaration {declaration_id} is external and unavailable",
+                            method.node_id,
+                        )
+                    )
+                continue  # a missing local target is reported by _check_reference_targets
+            if declaration.node_class is not NodeClass.METHOD:
+                report.errors.append(
+                    Finding(
+                        "METHOD_DECLARATION_CLASS_MISMATCH",
+                        f"MethodDeclarationId {declaration_id} resolves to "
+                        f"{declaration.node_class.value}, not Method",
+                        method.node_id,
+                    )
+                )
+                continue
+
+            for direction in ("InputArguments", "OutputArguments"):
+                actual = self._method_argument_signature(method, direction, report)
+                declared = self._method_argument_signature(declaration, direction, report)
+                if actual is None or declared is None:
+                    continue
+                if actual != declared:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_SIGNATURE_MISMATCH",
+                            f"{direction} on {method.browse_name.name} does not match its "
+                            f"method declaration {declaration.browse_name.name}",
+                            method.node_id,
+                        )
+                    )
+
+    def _method_argument_signature(
+        self, method: UANode, direction: str, report: ValidationReport
+    ) -> tuple[tuple[str, ExpandedNodeId, int, tuple[int, ...]], ...] | None:
+        """Return a normalized method signature, or None when its evidence is unsupported."""
+        cache_key = (method.node_id, direction)
+        if cache_key in self._method_signature_cache:
+            return self._method_signature_cache[cache_key]
+
+        def remember(
+            result: tuple[tuple[str, ExpandedNodeId, int, tuple[int, ...]], ...] | None,
+        ) -> tuple[tuple[str, ExpandedNodeId, int, tuple[int, ...]], ...] | None:
+            self._method_signature_cache[cache_key] = result
+            return result
+
+        property_model = (
+            self._model
+            if method.node_id in self._model.nodes
+            else self._source or self._model
+        )
+        properties = [
+            node
+            for node in property_model.iter_nodes()
+            if node.node_class is NodeClass.VARIABLE
+            and node.browse_name.name == direction
+            and (
+                node.parent_node_id == method.node_id
+                or any(
+                    ref.type_name == "HasProperty"
+                    and not ref.is_forward
+                    and ref.target == method.node_id
+                    for ref in node.references
+                )
+            )
+        ]
+        if not properties:
+            return remember(())
+        if len(properties) > 1:
+            report.errors.append(
+                Finding(
+                    "METHOD_ARGUMENT_PROPERTY_MULTIPLE",
+                    f"{method.browse_name.name} has multiple {direction} properties",
+                    method.node_id,
+                )
+            )
+            return remember(None)
+
+        argument_property = properties[0]
+        if argument_property.value_xml is None:
+            report.indeterminate.append(
+                Finding(
+                    "METHOD_SIGNATURE_INDETERMINATE",
+                    f"{direction} has no serialized Value to compare",
+                    argument_property.node_id,
+                )
+            )
+            return remember(None)
+        try:
+            value = parse_fragment(argument_property.value_xml)
+        except ParseError as exc:
+            report.errors.append(
+                Finding("METHOD_ARGUMENT_VALUE_INVALID", str(exc), argument_property.node_id)
+            )
+            return remember(None)
+
+        argument_elements = [item for item in value.iter() if local_name(item.tag) == "Argument"]
+        extension_objects = [
+            item for item in value.iter() if local_name(item.tag) == "ExtensionObject"
+        ]
+        if extension_objects and not argument_elements:
+            report.indeterminate.append(
+                Finding(
+                    "METHOD_SIGNATURE_INDETERMINATE",
+                    f"{direction} uses an unsupported Argument encoding",
+                    argument_property.node_id,
+                )
+            )
+            return remember(None)
+
+        identifiers = dict(argument_property.value_identifiers)
+        signature: list[tuple[str, ExpandedNodeId, int, tuple[int, ...]]] = []
+        complete = True
+        for argument in argument_elements:
+            fields = {local_name(child.tag): child for child in argument}
+            name_element = fields.get("Name")
+            name = (name_element.text or "").strip() if name_element is not None else ""
+            data_type = fields.get("DataType")
+            identifier_element = (
+                next(
+                    (item for item in data_type.iter() if local_name(item.tag) == "Identifier"),
+                    None,
+                )
+                if data_type is not None
+                else None
+            )
+            raw_identifier = (
+                (identifier_element.text or "").strip()
+                if identifier_element is not None
+                else ""
+            )
+            resolved_type = identifiers.get(raw_identifier)
+            rank_element = fields.get("ValueRank")
+            rank_text = (
+                (rank_element.text or "").strip() if rank_element is not None else "0"
+            )
+            dimensions_element = fields.get("ArrayDimensions")
+            dimensions_text = (
+                [
+                    (item.text or "").strip()
+                    for item in dimensions_element.iter()
+                    if item is not dimensions_element and (item.text or "").strip()
+                ]
+                if dimensions_element is not None
+                else []
+            )
+
+            if not name or resolved_type is None:
+                report.indeterminate.append(
+                    Finding(
+                        "METHOD_SIGNATURE_INDETERMINATE",
+                        f"{direction} contains an incomplete Argument record",
+                        argument_property.node_id,
+                    )
+                )
+                complete = False
+                continue
+            try:
+                rank = int(rank_text)
+                dimensions = tuple(int(item) for item in dimensions_text)
+            except ValueError:
+                report.errors.append(
+                    Finding(
+                        "METHOD_ARGUMENT_RANK_INVALID",
+                        f"{direction} contains an invalid ValueRank or ArrayDimensions",
+                        argument_property.node_id,
+                    )
+                )
+                complete = False
+                continue
+            if rank < -3 or rank > 2_147_483_647:
+                report.errors.append(
+                    Finding(
+                        "METHOD_ARGUMENT_RANK_INVALID",
+                        f"{direction} Argument ValueRank {rank} is outside the Int32 domain",
+                        argument_property.node_id,
+                    )
+                )
+                complete = False
+                continue
+            if (rank > 0 and len(dimensions) != rank) or (rank <= 0 and dimensions):
+                report.errors.append(
+                    Finding(
+                        "METHOD_ARGUMENT_ARRAY_SHAPE_INVALID",
+                        f"{direction} Argument ValueRank {rank} is inconsistent with "
+                        f"ArrayDimensions {dimensions}",
+                        argument_property.node_id,
+                    )
+                )
+                complete = False
+                continue
+            if any(dimension < 0 or dimension > 4_294_967_295 for dimension in dimensions):
+                report.errors.append(
+                    Finding(
+                        "METHOD_ARGUMENT_ARRAY_DIMENSION_INVALID",
+                        f"{direction} Argument ArrayDimensions entries must be UInt32",
+                        argument_property.node_id,
+                    )
+                )
+                complete = False
+                continue
+            signature.append((name, resolved_type, rank, dimensions))
+
+        return remember(tuple(signature) if complete else None)
+
+    def _check_method_argument_descriptions(self, report: ValidationReport) -> None:
+        """Check Part 3 Method argument-description references against Argument records."""
+        description_edges: dict[ExpandedNodeId, set[tuple[ExpandedNodeId, str]]] = {}
+        for owner in self._model.iter_nodes():
+            for reference in owner.references:
+                if reference.type_name not in {
+                    "HasArgumentDescription",
+                    "HasOptionalInputArgumentDescription",
+                }:
+                    continue
+                source_id, target_id = (
+                    (owner.node_id, reference.target)
+                    if reference.is_forward
+                    else (reference.target, owner.node_id)
+                )
+                source = self._resolve(source_id)
+                if source is None:
+                    if self._is_external(source_id):
+                        report.indeterminate.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DESCRIPTION_INDETERMINATE",
+                                f"HasArgumentDescription source {source_id} is external",
+                                owner.node_id,
+                            )
+                        )
+                    else:
+                        report.errors.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DESCRIPTION_SOURCE_MISSING",
+                                f"HasArgumentDescription source {source_id} is missing",
+                                owner.node_id,
+                            )
+                        )
+                    continue
+                if source.node_class is not NodeClass.METHOD:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_ARGUMENT_DESCRIPTION_SOURCE_CLASS_MISMATCH",
+                            f"HasArgumentDescription source {source_id} is "
+                            f"{source.node_class.value}, not Method",
+                            source_id,
+                        )
+                    )
+                    continue
+
+                target = self._resolve(target_id)
+                if target is None:
+                    if self._is_external(target_id):
+                        report.indeterminate.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DESCRIPTION_INDETERMINATE",
+                                f"argument description target {target_id} is external",
+                                source_id,
+                            )
+                        )
+                    else:
+                        report.errors.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DESCRIPTION_TARGET_MISSING",
+                                f"argument description target {target_id} is missing",
+                                source_id,
+                            )
+                        )
+                    continue
+                if target.node_class is not NodeClass.VARIABLE:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_ARGUMENT_DESCRIPTION_CLASS_MISMATCH",
+                            f"HasArgumentDescription target {target_id} is "
+                            f"{target.node_class.value}, not Variable",
+                            source_id,
+                        )
+                    )
+                    continue
+                description_edges.setdefault(source_id, set()).add(
+                    (target_id, reference.type_name)
+                )
+
+        for method in self._model.iter_nodes():
+            if method.node_class is not NodeClass.METHOD:
+                continue
+
+            arguments: dict[str, list[ExpandedNodeId]] = {}
+            argument_directions: dict[str, set[str]] = {}
+            unknown_directions: set[str] = set()
+            for direction in ("InputArguments", "OutputArguments"):
+                signature = self._method_argument_signature(method, direction, report)
+                if signature is None:
+                    unknown_directions.add(direction)
+                    continue
+                for name, data_type, _rank, _dimensions in signature:
+                    arguments.setdefault(name, []).append(data_type)
+                    argument_directions.setdefault(name, set()).add(direction)
+            for name, data_types in arguments.items():
+                if len(data_types) > 1 and len(argument_directions[name]) > 1:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_ARGUMENT_NAME_DUPLICATE",
+                            f"argument name {name!r} is repeated across {method.browse_name.name}",
+                            method.node_id,
+                        )
+                    )
+
+            described: dict[str, list[tuple[UANode, str]]] = {}
+            for target_id, reference_type in description_edges.get(method.node_id, set()):
+                target = self._resolve(target_id)
+                if target is not None:
+                    described.setdefault(target.browse_name.name, []).append(
+                        (target, reference_type)
+                    )
+
+            for name, targets in described.items():
+                if self._method_is_instance_declaration(method):
+                    for target, _reference_type in targets:
+                        if target.modelling_rule is not ModellingRule.MANDATORY:
+                            report.errors.append(
+                                Finding(
+                                    "METHOD_ARGUMENT_DESCRIPTION_MODELLING_RULE",
+                                    "argument-description Variables on a Method "
+                                    "InstanceDeclaration must use the Mandatory ModellingRule",
+                                    target.node_id,
+                                )
+                            )
+                optional_input_reference = any(
+                    reference_type == "HasOptionalInputArgumentDescription"
+                    for _target, reference_type in targets
+                )
+                if optional_input_reference and "InputArguments" in unknown_directions:
+                    report.indeterminate.append(
+                        Finding(
+                            "METHOD_OPTIONAL_INPUT_DESCRIPTION_INDETERMINATE",
+                            f"cannot determine whether description {name!r} names an input "
+                            "Argument because InputArguments are unsupported or incomplete",
+                            method.node_id,
+                        )
+                    )
+                elif (
+                    optional_input_reference
+                    and "InputArguments" not in argument_directions.get(name, set())
+                    and name in arguments
+                ):
+                    report.errors.append(
+                        Finding(
+                            "METHOD_OPTIONAL_INPUT_DESCRIPTION_NOT_INPUT",
+                            f"HasOptionalInputArgumentDescription target {name!r} does not "
+                            "describe an InputArguments entry",
+                            method.node_id,
+                        )
+                    )
+                if name not in arguments:
+                    if unknown_directions:
+                        report.indeterminate.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DESCRIPTION_INDETERMINATE",
+                                f"cannot determine whether description Variable {name!r} "
+                                "matches an Argument because its signature is incomplete",
+                                method.node_id,
+                            )
+                        )
+                    else:
+                        report.errors.append(
+                            Finding(
+                                "METHOD_ARGUMENT_DESCRIPTION_NAME_MISMATCH",
+                                f"description Variable BrowseName {name!r} does not match "
+                                "an Argument",
+                                method.node_id,
+                            )
+                        )
+                    continue
+                if len(targets) > 1:
+                    report.errors.append(
+                        Finding(
+                            "METHOD_ARGUMENT_DESCRIPTION_MULTIPLE",
+                            f"argument {name!r} has multiple description Variables",
+                            method.node_id,
+                        )
+                    )
+                expected_types = arguments[name]
+                target = targets[0][0]
+                actual_type = target.data_type if isinstance(target, UAVariable) else None
+                if actual_type is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "METHOD_ARGUMENT_DESCRIPTION_DATATYPE_INDETERMINATE",
+                            f"description Variable for argument {name!r} has no DataType",
+                            target.node_id,
+                        )
+                    )
+                elif any(data_type != actual_type for data_type in expected_types):
+                    report.errors.append(
+                        Finding(
+                            "METHOD_ARGUMENT_DESCRIPTION_DATATYPE_MISMATCH",
+                            f"description Variable for argument {name!r} has DataType "
+                            f"{actual_type}, expected {expected_types}",
+                            target.node_id,
+                        )
+                    )
+
+    def _method_is_instance_declaration(self, method: UANode) -> bool:
+        """Whether the Method is declared by an ObjectType rather than an Object."""
+        return self._is_instance_declaration(method)
+
+    def _is_instance_declaration(self, node: UANode) -> bool:
+        """Whether a node is anywhere beneath a type declaration, including nested children."""
+        if not self._hierarchical_parents_loaded:
+            parents: dict[ExpandedNodeId, set[ExpandedNodeId]] = {}
+            for child in self._model.iter_nodes():
+                if child.parent_node_id is not None:
+                    parents.setdefault(child.node_id, set()).add(child.parent_node_id)
+                for reference in child.references:
+                    if self._is_hierarchical_reference(reference) is not True:
+                        continue
+                    parent_id, child_id = (
+                        (child.node_id, reference.target)
+                        if reference.is_forward
+                        else (reference.target, child.node_id)
+                    )
+                    parents.setdefault(child_id, set()).add(parent_id)
+            self._hierarchical_parents = parents
+            self._hierarchical_parents_loaded = True
+
+        pending = list(self._hierarchical_parents.get(node.node_id, ()))
+        seen: set[ExpandedNodeId] = set()
+        while pending:
+            parent_id = pending.pop()
+            if parent_id in seen:
+                continue
+            seen.add(parent_id)
+            parent = self._resolve(parent_id)
+            if parent is not None and parent.node_class in {
+                NodeClass.OBJECT_TYPE,
+                NodeClass.VARIABLE_TYPE,
+                NodeClass.INTERFACE,
+            }:
+                return True
+            pending.extend(self._hierarchical_parents.get(parent_id, ()))
+        return False
+
     def _check_reference_type_hierarchy(self, report: ValidationReport) -> None:
+        names: dict[QualifiedName, list[ExpandedNodeId]] = {}
         for node in self._model.iter_nodes():
             if node.node_class is not NodeClass.REFERENCE_TYPE:
                 continue
+            names.setdefault(node.browse_name, []).append(node.node_id)
+            symmetric_raw = node.attributes.get("Symmetric", "false")
+            symmetric = _boolean_attribute(symmetric_raw)
+            if symmetric is None:
+                report.errors.append(
+                    Finding(
+                        "REFTYPE_SYMMETRIC_INVALID",
+                        f"ReferenceType {node.browse_name.name} Symmetric must be Boolean",
+                        node.node_id,
+                    )
+                )
+            elif symmetric is True and node.inverse_name is not None:
+                report.errors.append(
+                    Finding(
+                        "REFTYPE_SYMMETRIC_INVERSE_NAME_FORBIDDEN",
+                        f"symmetric ReferenceType {node.browse_name.name} shall not have an "
+                        "InverseName",
+                        node.node_id,
+                    )
+                )
+            elif symmetric is False and not node.inverse_name:
+                report.errors.append(
+                    Finding(
+                        "REFTYPE_INVERSE_NAME_MISSING",
+                        f"non-symmetric ReferenceType {node.browse_name.name} has no InverseName",
+                        node.node_id,
+                    )
+                )
             bases = self._bases_of(node)
+            base_count = self._subtype_reference_count(node)
+            if node.node_id == REFERENCE_TYPE_ROOT and base_count:
+                report.errors.append(
+                    Finding(
+                        "REFTYPE_ROOT_HAS_SUPERTYPE",
+                        "the References root ReferenceType cannot have a HasSubtype supertype",
+                        node.node_id,
+                    )
+                )
+            if base_count > 1:
+                report.errors.append(
+                    Finding(
+                        "REFTYPE_SUPERTYPE_MULTIPLE",
+                        f"reference type {node.browse_name.name} has multiple "
+                        "HasSubtype supertypes",
+                        node.node_id,
+                    )
+                )
+            if not bases and node.node_id != REFERENCE_TYPE_ROOT:
+                report.errors.append(
+                    Finding(
+                        "REFTYPE_SUPERTYPE_MISSING",
+                        f"reference type {node.browse_name.name} has no HasSubtype supertype",
+                        node.node_id,
+                    )
+                )
             for parent in bases:
                 target = self._resolve(parent)
                 if target is not None and target.node_class is not NodeClass.REFERENCE_TYPE:
@@ -296,14 +3924,36 @@ class SemanticValidator:
                             node.node_id,
                         )
                     )
-            if not bases and node.browse_name.name not in REFERENCE_TYPE_ROOTS:
-                report.errors.append(
-                    Finding(
-                        "REFTYPE_NO_BASE",
-                        f"reference type {node.browse_name.name} has no HasSubtype base",
-                        node.node_id,
+                elif target is not None:
+                    parent_symmetric = _boolean_attribute(target.attributes.get("Symmetric"))
+                    parent_abstract = _boolean_attribute(
+                        target.attributes.get("IsAbstract", "false")
                     )
-                )
+                    if (
+                        not parent_abstract
+                        and
+                        symmetric is not None
+                        and parent_symmetric is not None
+                        and symmetric != parent_symmetric
+                    ):
+                        report.errors.append(
+                            Finding(
+                                "REFTYPE_SYMMETRY_CHANGED",
+                                f"ReferenceType {node.browse_name.name} changes the Symmetric "
+                                f"attribute of {target.browse_name.name}",
+                                node.node_id,
+                            )
+                        )
+        for name, node_ids in names.items():
+            if len(node_ids) > 1:
+                for node_id in node_ids:
+                    report.errors.append(
+                        Finding(
+                            "REFTYPE_BROWSENAME_DUPLICATE",
+                            f"ReferenceType BrowseName {name.name!r} is not unique",
+                            node_id,
+                        )
+                    )
 
     def _bases_of(self, node: UANode) -> list[ExpandedNodeId]:
         """The bases a node names, in the direction official documents write them.
@@ -319,16 +3969,81 @@ class SemanticValidator:
         bases.extend(self._forward_bases.get(node.node_id, []))
         return list(dict.fromkeys(bases))
 
+    def _subtype_reference_count(self, node: UANode) -> int:
+        """Count HasSubtype base declarations without double-counting bidirectional pairs."""
+        local: dict[ExpandedNodeId, int] = {}
+        for reference in node.references:
+            if reference.type_name == "HasSubtype" and not reference.is_forward:
+                local[reference.target] = local.get(reference.target, 0) + 1
+        forward: dict[ExpandedNodeId, int] = {}
+        for base_id in self._forward_bases.get(node.node_id, []):
+            forward[base_id] = forward.get(base_id, 0) + 1
+        return sum(max(local.get(base_id, 0), forward.get(base_id, 0))
+                   for base_id in local.keys() | forward.keys())
+
     def _check_subtype_hierarchy(self, report: ValidationReport) -> None:
         for node in self._model.iter_nodes():
             if not node.node_class.is_type:
                 continue
+            if node.node_class in {NodeClass.OBJECT_TYPE, NodeClass.VARIABLE_TYPE}:
+                abstract_raw = node.attributes.get("IsAbstract", "false")
+                if _boolean_attribute(abstract_raw) is None:
+                    report.errors.append(
+                        Finding(
+                            "TYPE_ABSTRACTNESS_INVALID",
+                            f"{node.node_class.value} {node.browse_name.name} IsAbstract must be "
+                            "Boolean",
+                            node.node_id,
+                        )
+                    )
             bases = self._bases_of(node)
             if node.node_class is NodeClass.INTERFACE and not bases:
                 continue  # interfaces are standalone by definition
+            root = _TYPE_HIERARCHY_ROOTS.get(node.node_class)
+            base_count = self._subtype_reference_count(node)
+            if root is not None and node.node_id == root and base_count:
+                report.errors.append(
+                    Finding(
+                        "TYPE_HIERARCHY_ROOT_HAS_SUPERTYPE",
+                        f"root {node.node_class.value} {node.browse_name.name} cannot have a "
+                        "HasSubtype supertype",
+                        node.node_id,
+                    )
+                )
+            if not bases and root is not None and node.node_id != root:
+                report.errors.append(
+                    Finding(
+                        "SUBTYPE_SUPERTYPE_MISSING",
+                        f"{node.node_class.value} {node.browse_name.name} has no HasSubtype "
+                        "supertype",
+                        node.node_id,
+                    )
+                )
+            if node.node_class in {
+                NodeClass.OBJECT_TYPE,
+                NodeClass.VARIABLE_TYPE,
+                NodeClass.DATA_TYPE,
+            } and base_count > 1:
+                report.errors.append(
+                    Finding(
+                        "SUBTYPE_SUPERTYPE_MULTIPLE",
+                        f"{node.node_class.value} {node.browse_name.name} has multiple "
+                        "HasSubtype supertypes",
+                        node.node_id,
+                    )
+                )
             for base in bases:
                 target = self._resolve(base)
                 if target is None:
+                    if base in _TYPE_HIERARCHY_ROOTS.values():
+                        continue  # Standard hierarchy roots may be omitted from a reduction.
+                    if (
+                        node.node_class is NodeClass.DATA_TYPE
+                        and
+                        base.namespace == UA_NAMESPACE_URI
+                        and base.identifier.numeric in _STANDARD_DATA_TYPE_NUMBERS
+                    ):
+                        continue  # Standard DataTypes may be omitted from a reduced model.
                     if self._is_external(base):
                         continue  # the base comes with the externalized model
                     report.errors.append(
@@ -353,6 +4068,50 @@ class SemanticValidator:
                     Finding(
                         "SUBTYPE_CYCLE",
                         f"inheritance cycle through {node.browse_name.name}",
+                        node.node_id,
+                    )
+                )
+
+    def _check_subtype_participants(self, report: ValidationReport) -> None:
+        """HasSubtype connects type nodes only; instances never participate (§5.3.3.3).
+
+        Subtyping is a relation between types — instances are typed through
+        HasTypeDefinition instead — so a HasSubtype declaration involving an
+        Object/Variable/Method/View misuses the reference in either direction.
+        Unresolvable endpoints are judged by the reference-target validation; the
+        same logical edge declared from both sides is reported once.
+        """
+        seen_pairs: set[frozenset[ExpandedNodeId]] = set()
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                if reference.type_name != "HasSubtype":
+                    continue
+                pair = frozenset((node.node_id, reference.target))
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+                endpoints = (
+                    (node.node_id, reference.target)
+                    if reference.is_forward
+                    else (reference.target, node.node_id)
+                )
+                instances = [
+                    (endpoint_id, endpoint)
+                    for endpoint_id in endpoints
+                    if (endpoint := self._resolve(endpoint_id)) is not None
+                    and endpoint.node_class.is_instance
+                ]
+                if not instances:
+                    continue
+                named = ", ".join(
+                    f"{endpoint.browse_name.name} ({endpoint_id})"
+                    for endpoint_id, endpoint in instances
+                )
+                report.errors.append(
+                    Finding(
+                        "SUBTYPE_INSTANCE_FORBIDDEN",
+                        f"HasSubtype involves instance node(s) {named}; only type nodes "
+                        "can be subtypes",
                         node.node_id,
                     )
                 )
@@ -439,6 +4198,13 @@ class SemanticValidator:
             )
         for info in self._model.models.values():
             for required in info.required_models:
+                if required != UA_NAMESPACE_URI and required not in declared:
+                    report.errors.append(
+                        Finding(
+                            "REQUIRED_MODEL_URI_NOT_DECLARED",
+                            f"RequiredModel URI {required} is not in the NamespaceUris table",
+                        )
+                    )
                 if required not in self._model.models:
                     wording = (
                         "which is externalized and not loaded — the importing application "
@@ -452,6 +4218,53 @@ class SemanticValidator:
                             f"model {info.namespace_uri} requires {required}, {wording}",
                         )
                     )
+
+    def _check_required_model_cycles(self, report: ValidationReport) -> None:
+        """Detect cycles using only explicit RequiredModel metadata, never namespace refs."""
+        models = self._model.models
+        active: list[str] = []
+        active_positions: dict[str, int] = {}
+        visited: set[str] = set()
+        unknown_edges: set[tuple[str, str]] = set()
+        reported_cycles: set[frozenset[str]] = set()
+
+        def visit(uri: str) -> None:
+            visited.add(uri)
+            active_positions[uri] = len(active)
+            active.append(uri)
+            for dependency in sorted(set(models[uri].required_models)):
+                if dependency not in models:
+                    edge = (uri, dependency)
+                    if edge not in unknown_edges:
+                        unknown_edges.add(edge)
+                        report.indeterminate.append(
+                            Finding(
+                                "REQUIRED_MODEL_CYCLE_INDETERMINATE",
+                                f"cannot rule out a RequiredModel cycle through unloaded "
+                                f"dependency {dependency} required by {uri}",
+                            )
+                        )
+                    continue
+                if dependency in active_positions:
+                    cycle = [*active[active_positions[dependency] :], dependency]
+                    cycle_nodes = frozenset(cycle[:-1])
+                    if cycle_nodes not in reported_cycles:
+                        reported_cycles.add(cycle_nodes)
+                        report.errors.append(
+                            Finding(
+                                "REQUIRED_MODEL_CYCLE",
+                                "RequiredModel dependencies form a circular path: "
+                                + " -> ".join(cycle),
+                            )
+                        )
+                elif dependency not in visited:
+                    visit(dependency)
+            active.pop()
+            del active_positions[uri]
+
+        for uri in sorted(models):
+            if uri not in visited:
+                visit(uri)
 
     def _check_external_dependencies(self, report: ValidationReport) -> None:
         """What the document states about the models it does not ship.
@@ -496,13 +4309,13 @@ class SemanticValidator:
                     )
                 )
             if not any(node.node_id.namespace == uri for node in source.iter_nodes()):
-                report.warnings.append(
-                    Finding(
-                        "EXTERNAL_MODEL_NOT_LOADED",
-                        f"external model {uri} was not loaded, so its declarations could not "
-                        "be checked and its nodes are relied on from the consumer",
-                    )
+                finding = Finding(
+                    "EXTERNAL_MODEL_NOT_LOADED",
+                    f"external model {uri} was not loaded, so its declarations could not "
+                    "be checked and its nodes are relied on from the consumer",
                 )
+                report.warnings.append(finding)
+                report.indeterminate.append(finding)
             version, _date = self._known_metadata_for(uri)
             if version is None:
                 report.warnings.append(
@@ -576,11 +4389,18 @@ def declared_external_namespaces(model: SemanticModel) -> ExternalSet:
 
 
 def validate_model(
-    model: SemanticModel, external: ExternalSet = frozenset()
+    model: SemanticModel,
+    external: ExternalSet = frozenset(),
+    *,
+    model_version_required: bool | None = None,
 ) -> ValidationReport:
     """Validate a semantic model (used by CLI and tests).
 
     ``external`` is the set of models the document deliberately does not ship; the CLI
     derives it from the file itself with :func:`declared_external_namespaces`.
     """
-    return SemanticValidator(model, external=external).validate()
+    return SemanticValidator(
+        model,
+        external=external,
+        model_version_required=model_version_required,
+    ).validate()

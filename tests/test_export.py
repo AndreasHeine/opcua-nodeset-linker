@@ -72,7 +72,9 @@ class TestExport:
             for n in model.iter_nodes()
             if n.browse_name.name in {"UnrelatedMachineType", "BaseMachineType", "BaseObjectType"}
         }
-        out = export(model, keep, tmp_path / "reduced.xml")
+        # This low-level serialization test chooses only a few type nodes, so it is
+        # intentionally not a semantically complete ModelTable export.
+        out = export(model, keep, tmp_path / "reduced.xml", validate=False)
         root = root_of(out)
         assert root.tag == f"{{{NODESET_XML_NAMESPACE}}}UANodeSet"
         names = {el.get("BrowseName") for el in root if el.tag.startswith(f"{{{NODESET_XML_NAMESPACE}}}UA")}
@@ -415,6 +417,7 @@ class TestExport:
             browse_name=QualifiedName(name="InvalidMask"),
             node_class=NodeClass.OBJECT,
             role=NodeRole.INSTANCE,
+            references=(Reference(target=node_id(58), type_name="HasTypeDefinition"),),
             attributes={"WriteMask": "not-a-number"},
         )
         out = tmp_path / "invalid-mask.xml"
@@ -576,14 +579,24 @@ class TestExport:
             browse_name=QualifiedName(name="IdleState"),
             node_class=NodeClass.DATA_TYPE,
             role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(24), is_forward=False),),
         )
         choice = UADataType(
             node_id=node_id(3200, Machinery_NS),
             browse_name=QualifiedName(name="Choice"),
             node_class=NodeClass.DATA_TYPE,
             role=NodeRole.UNION,
+            references=(
+                Reference(
+                    reference_type=node_id(45),
+                    type_name="HasSubtype",
+                    target=node_id(22),
+                    is_forward=False,
+                ),
+            ),
             definition=Definition(
                 kind="Union",
+                fields=(StructureField(name="Idle", data_type=alternative.node_id),),
                 union_alternatives=(
                     UnionAlternative(
                         name="Idle",
@@ -599,15 +612,68 @@ class TestExport:
             browse_name=QualifiedName(name="DiagnosticsFlag"),
             node_class=NodeClass.DATA_TYPE,
             role=NodeRole.OPTION_SET,
+            references=(
+                Reference(
+                    reference_type=node_id(45),
+                    type_name="HasSubtype",
+                    target=node_id(7),
+                    is_forward=False,
+                ),
+            ),
             definition=Definition(
                 kind="OptionSet",
                 option_set_values=(OptionSetValue(name="Running", value=1, display_name="Running"),),
             ),
         )
-        model = build_model([alternative, choice, bits])
+        structure_base = UADataType(
+            node_id=node_id(22),
+            browse_name=QualifiedName(name="Structure"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(24), is_forward=False),),
+        )
+        uint32_base = UADataType(
+            node_id=node_id(7),
+            browse_name=QualifiedName(name="UInt32"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(28), is_forward=False),),
+        )
+        uinteger_base = UADataType(
+            node_id=node_id(28),
+            browse_name=QualifiedName(name="UInteger"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(26), is_forward=False),),
+        )
+        number_base = UADataType(
+            node_id=node_id(26),
+            browse_name=QualifiedName(name="Number"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(24), is_forward=False),),
+        )
+        base_data_type = UADataType(
+            node_id=node_id(24),
+            browse_name=QualifiedName(name="BaseDataType"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+        )
+        model = build_model(
+            [alternative, choice, bits, structure_base, uint32_base, uinteger_base, number_base, base_data_type]
+        )
         out = export(
             model,
-            {alternative.node_id, choice.node_id, bits.node_id},
+            {
+                alternative.node_id,
+                choice.node_id,
+                bits.node_id,
+                structure_base.node_id,
+                uint32_base.node_id,
+                uinteger_base.node_id,
+                number_base.node_id,
+                base_data_type.node_id,
+            },
             tmp_path / "union-optionset.xml",
         )
         xml = out.read_text(encoding="utf-8")

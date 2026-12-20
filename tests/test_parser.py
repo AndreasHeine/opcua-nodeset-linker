@@ -19,6 +19,19 @@ class TestParsing:
         info = parser.document_info()
         assert info.namespaces[0].uri == "http://opcfoundation.org/UA/"
 
+    def test_multiple_modelling_rule_references_are_rejected(self, tmp_path) -> None:
+        source = tmp_path / "duplicate-modelling-rules.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UAObject NodeId="i=1" BrowseName="Node"><References>'
+            '<Reference ReferenceType="HasModellingRule">i=78</Reference>'
+            '<Reference ReferenceType="HasModellingRule">i=80</Reference>'
+            '</References></UAObject></UANodeSet>',
+            encoding="utf-8",
+        )
+        with pytest.raises(ParseError, match="more than one HasModellingRule"):
+            parse_nodeset(source)
+
     def test_entity_declarations_are_never_expanded(self, tmp_path) -> None:
         """The hardened parser keeps entity references unresolved, so a bomb cannot expand."""
         bomb = tmp_path / "bomb.xml"
@@ -131,6 +144,8 @@ class TestParsing:
         )
         with pytest.raises(ParseError, match="RequiredModel"):
             parse_nodeset(source)
+        with pytest.raises(ParseError, match="RequiredModel"):
+            parse_nodeset(source, stream=True)
 
     def test_role_permission_id_rejects_expanded_server_qualification(self, tmp_path) -> None:
         source = tmp_path / "server-qualified-role.xml"

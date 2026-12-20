@@ -57,6 +57,7 @@ from nodeset_linker.models.node import (
     referenced_identifiers,
 )
 from nodeset_linker.models.node_class import ModellingRule, NodeClass
+from nodeset_linker.models.standard import STANDARD_DATA_TYPE_IDS
 from nodeset_linker.repository.model import SemanticModel, subset_model
 from nodeset_linker.retention.engine import repair_navigation
 from nodeset_linker.utils.errors import ExportError
@@ -121,6 +122,7 @@ MODELLING_RULE_IDS = {
     ModellingRule.OPTIONAL: 80,
     ModellingRule.MANDATORY_PLACEHOLDER: 11510,
     ModellingRule.OPTIONAL_PLACEHOLDER: 11508,
+    ModellingRule.EXPOSES_ITS_ARRAY: 83,
 }
 MODELLING_RULE_TYPE_ID = 37
 
@@ -319,6 +321,11 @@ class NodeSetExporter:
         models_el = SubElement(root, "Models")
         written = False
         infos = model_infos
+        inferred_required = (
+            self._inferred_required_models()
+            if self._document_namespace is not None
+            else {}
+        )
         for info in sorted(infos, key=lambda m: m.namespace_uri):
             if info.namespace_uri not in namespaces:
                 continue  # a namespace that contributed no node contributes no model entry
@@ -352,18 +359,13 @@ class NodeSetExporter:
                         else {}
                     )
                     SubElement(permissions_el, "RolePermission", **permission_attrs).text = role_id
-            required_models = set(info.required_models)
-            if self._document_namespace is not None:
-                required_models.update(
-                    self._model.namespace_dependencies(self._keep).get(
-                        self._document_namespace, []
-                    )
-                )
-            ordered_required = (
-                info.required_models
-                if self._document_namespace is None else sorted(required_models)
+            required_models = list(info.required_models)
+            required_models.extend(
+                uri
+                for uri in inferred_required.get(info.namespace_uri, ())
+                if uri not in required_models
             )
-            for required in ordered_required:
+            for required in required_models:
                 if required not in namespaces:
                     continue
                 SubElement(model_el, "RequiredModel", **self._required_attrs(info, required))
@@ -419,6 +421,42 @@ class NodeSetExporter:
         serialized = bytes(document)
         validate_nodeset_document(serialized)
         return serialized
+
+    def _inferred_required_models(self) -> dict[str, tuple[str, ...]]:
+        """Infer split-file dependencies without creating RequiredModel cycles.
+
+        Explicit ModelTable edges are authoritative. Cross-namespace references add
+        bundle dependencies, but an inferred reverse edge must not make an otherwise
+        valid source model cyclic; those complete dependency facts remain in the split
+        manifest.
+        """
+        inferred = self._model.namespace_dependencies(self._keep)
+        edges = {
+            uri: set(info.required_models)
+            for uri, info in self._model.models.items()
+        }
+        accepted: dict[str, list[str]] = {}
+
+        def reaches(start: str, target: str) -> bool:
+            pending = [start]
+            seen: set[str] = set()
+            while pending:
+                current = pending.pop()
+                if current == target:
+                    return True
+                if current in seen:
+                    continue
+                seen.add(current)
+                pending.extend(edges.get(current, ()))
+            return False
+
+        for uri, dependencies in sorted(inferred.items()):
+            for dependency in sorted(dependencies):
+                if dependency in edges.setdefault(uri, set()) or reaches(dependency, uri):
+                    continue
+                edges[uri].add(dependency)
+                accepted.setdefault(uri, []).append(dependency)
+        return {uri: tuple(dependencies) for uri, dependencies in accepted.items()}
 
     def _server_table(self) -> dict[str, int]:
         """The ``ServerUris`` table for the servers this subset references.
@@ -509,6 +547,15 @@ class NodeSetExporter:
         mapped = ids.get(node_id)
         if mapped is not None:
             return _id_xml(*mapped)
+        if (
+            node_id.namespace == UA_NAMESPACE
+            and node_id.server_uri is None
+            and node_id.identifier.numeric
+            in {*STANDARD_DATA_TYPE_IDS.values(), 296}
+        ):
+            # Standard namespace-zero DataTypes are known by every conforming server;
+            # reduced files may reference them without declaring their nodes.
+            return _id_xml(assigner.index_of(UA_NAMESPACE), node_id.identifier.as_xml())
         if self._is_external(node_id) or (
             self._document_namespace is not None and node_id in self._keep
         ):
@@ -970,7 +1017,13 @@ class NodeSetExporter:
             attrs["IsOptionSet"] = "true"
         def_el = SubElement(element, "Definition", **attrs)
 
-        for field in definition.fields:
+        fields = definition.fields
+        if definition.kind == "Union" and definition.union_alternatives:
+            # The parser exposes current-schema union members in both collections for
+            # compatibility with structure-oriented consumers. Serialize the canonical
+            # alternatives once, not both views of the same XML fields.
+            fields = ()
+        for field in fields:
             target = self._id_of(field.data_type, ids, assigner)
             if target is None:
                 self._record_drop(node, field.data_type, f"datatype field {field.name}")

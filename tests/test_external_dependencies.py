@@ -47,6 +47,46 @@ DI_FIXTURE = f"""{HEADER}
     <Alias Alias="HasTypeDefinition">i=40</Alias>
     <Alias Alias="HasEncoding">i=38</Alias>
   </Aliases>
+  <UAObject NodeId="ns=1;i=900" BrowseName="1:{DI_NS}" SymbolicName="DI_NamespaceMetadata">
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=11616</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=901</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=902</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=903</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=904</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=905</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=906</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=907</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;i=901" BrowseName="1:NamespaceUri" ParentNodeId="ns=1;i=900" DataType="String">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=900</Reference></References>
+    <Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">{DI_NS}</String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=902" BrowseName="1:NamespaceVersion" ParentNodeId="ns=1;i=900" DataType="String">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=900</Reference></References>
+    <Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">1.0.2</String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=903" BrowseName="1:NamespacePublicationDate" ParentNodeId="ns=1;i=900" DataType="i=13">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=900</Reference></References>
+    <Value><DateTime xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">2024-02-02T00:00:00Z</DateTime></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=904" BrowseName="1:IsNamespaceSubset" ParentNodeId="ns=1;i=900" DataType="i=1">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=900</Reference></References>
+    <Value><Boolean xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">false</Boolean></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=905" BrowseName="1:StaticNodeIdTypes" ParentNodeId="ns=1;i=900" DataType="i=256" ValueRank="1" ArrayDimensions="0">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=900</Reference></References>
+    <Value><ListOfInt32 xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=906" BrowseName="1:StaticNumericNodeIdRange" ParentNodeId="ns=1;i=900" DataType="i=291" ValueRank="1" ArrayDimensions="0">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=900</Reference></References>
+    <Value><ListOfString xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=907" BrowseName="1:StaticStringNodeIdPattern" ParentNodeId="ns=1;i=900" DataType="String">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=900</Reference></References>
+    <Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
+  </UAVariable>
   <UAObjectType NodeId="ns=1;i=1000" BrowseName="1:DeviceType" SymbolicName="DeviceType">
     <DisplayName>DeviceType</DisplayName>
     <References>
@@ -103,6 +143,7 @@ DI_FIXTURE = f"""{HEADER}
   </UADataType>
   <UAReferenceType NodeId="ns=1;i=3000" BrowseName="HasTag">
     <DisplayName>HasTag</DisplayName>
+    <InverseName>Tagged By</InverseName>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=33</Reference>
     </References>
@@ -115,6 +156,7 @@ def alpha_fixture(*, required_models: str = "") -> str:
     return f"""{HEADER}
   <NamespaceUris>
     <Uri>{ALPHA_NS}</Uri>
+    <Uri>{DI_NS}</Uri>
   </NamespaceUris>
   <Models>
     <Model ModelUri="{ALPHA_NS}" XmlSchemaUri="http://opcfoundation.org/UA/Alpha/Types.xsd" Version="2.1.0" PublicationDate="2025-01-01T00:00:00Z" ModelVersion="2.1.0">
@@ -128,6 +170,47 @@ def alpha_fixture(*, required_models: str = "") -> str:
     <Alias Alias="HasComponent">i=47</Alias>
     <Alias Alias="HasTypeDefinition">i=40</Alias>
   </Aliases>
+  <UAObject NodeId="ns=1;i=99" BrowseName="1:{ALPHA_NS}" SymbolicName="AlphaNamespaceMetadata">
+    <DisplayName>Alpha Namespace Metadata</DisplayName>
+    <References>
+      <Reference ReferenceType="HasProperty">ns=1;i=90</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=91</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=92</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=93</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=94</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=95</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=96</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=11616</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;i=90" BrowseName="1:NamespaceUri" ParentNodeId="ns=1;i=99" DataType="String">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=99</Reference></References>
+    <Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">{ALPHA_NS}</String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=91" BrowseName="1:NamespaceVersion" ParentNodeId="ns=1;i=99" DataType="String">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=99</Reference></References>
+    <Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">2.1.0</String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=92" BrowseName="1:NamespacePublicationDate" ParentNodeId="ns=1;i=99" DataType="i=13">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=99</Reference></References>
+    <Value><DateTime xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">2025-01-01T00:00:00Z</DateTime></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=93" BrowseName="1:IsNamespaceSubset" ParentNodeId="ns=1;i=99" DataType="i=1">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=99</Reference></References>
+    <Value><Boolean xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">false</Boolean></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=94" BrowseName="1:StaticNodeIdTypes" ParentNodeId="ns=1;i=99" DataType="i=256" ValueRank="1" ArrayDimensions="0">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=99</Reference></References>
+    <Value><ListOfInt32 xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=95" BrowseName="1:StaticNumericNodeIdRange" ParentNodeId="ns=1;i=99" DataType="i=291" ValueRank="1" ArrayDimensions="0">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=99</Reference></References>
+    <Value><ListOfString xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=96" BrowseName="1:StaticStringNodeIdPattern" ParentNodeId="ns=1;i=99" DataType="String">
+    <References><Reference ReferenceType="HasTypeDefinition">i=68</Reference><Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=99</Reference></References>
+    <Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
+  </UAVariable>
   <UAObjectType NodeId="ns=1;i=100" BrowseName="1:AlphaMachineType" SymbolicName="AlphaMachineType">
     <DisplayName>AlphaMachineType</DisplayName>
     <References>
@@ -182,6 +265,14 @@ REQUIRED_DI_WITH_VERSION = (
 REQUIRED_DI_WITHOUT_VERSION = f'      <RequiredModel ModelUri="{DI_NS}"/>\n'
 
 DI_NODES = {
+    ExpandedNodeId.parse(f"nsu={DI_NS};i=900"),
+    ExpandedNodeId.parse(f"nsu={DI_NS};i=901"),
+    ExpandedNodeId.parse(f"nsu={DI_NS};i=902"),
+    ExpandedNodeId.parse(f"nsu={DI_NS};i=903"),
+    ExpandedNodeId.parse(f"nsu={DI_NS};i=904"),
+    ExpandedNodeId.parse(f"nsu={DI_NS};i=905"),
+    ExpandedNodeId.parse(f"nsu={DI_NS};i=906"),
+    ExpandedNodeId.parse(f"nsu={DI_NS};i=907"),
     ExpandedNodeId.parse(f"nsu={DI_NS};i=1000"),
     ExpandedNodeId.parse(f"nsu={DI_NS};i=1010"),
     ExpandedNodeId.parse(f"nsu={DI_NS};i=1015"),
@@ -458,6 +549,10 @@ class TestCoreNamespace:
         assert result.validation is not None and result.validation.ok
         codes = {finding.code for finding in result.validation.warnings}
         assert "EXTERNAL_MODEL_NOT_LOADED" in codes
+        assert any(
+            finding.code == "EXTERNAL_MODEL_NOT_LOADED"
+            for finding in result.validation.indeterminate
+        )
         assert "EXTERNAL_MODEL_VERSION_UNKNOWN" not in codes
         assert required_without_version(path) is False
 
