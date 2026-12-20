@@ -123,6 +123,17 @@ STANDARD_REFERENCE_TYPE_IDS: Mapping[str, int] = {
     "HasDictionaryEntry": 17597,
     "HasInterface": 17603,
     "HasAddIn": 17604,
+    # OPC 10000-3 1.05 additions: DataTypeRefinement family, IsDeprecated, AssociatedWith.
+    "UsesDataTypeRefinement": 19814,
+    "HasFieldDescription": 19815,
+    "HasFieldDescriptionSetMandatory": 19816,
+    "IsDisabledOptionalField": 19817,
+    "UsesSubtypeRestriction": 19818,
+    "AllowedSubtype": 19819,
+    "HasDataTypeRefinement": 19846,
+    "IsDeprecated": 23562,
+    "HasStructuredComponent": 24136,
+    "AssociatedWith": 24137,
 }
 
 #: Standard datatypes, so ``DataType="String"`` works without an ``Aliases`` table.

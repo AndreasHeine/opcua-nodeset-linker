@@ -383,9 +383,15 @@ no "0:" prefix, and a subtype names its base with a reversed HasSubtype referenc
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=1000</Reference>
       <Reference ReferenceType="HasProperty">i=1010</Reference>
-      <Reference ReferenceType="HasComponent">i=1011</Reference>
+      <Reference ReferenceType="HasComponent">i=1015</Reference>
     </References>
   </UAObjectType>
+  <UAObject NodeId="i=1015" BrowseName="JobManagement" ParentNodeId="i=1001">
+    <DisplayName>JobManagement</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=1011</Reference>
+    </References>
+  </UAObject>
   <UAObjectType NodeId="i=1002" BrowseName="MSSControllerType">
     <DisplayName>MSSControllerType</DisplayName>
     <References>
