@@ -3585,3 +3585,151 @@ class TestRefinementConstraints:
             )
             report = validate_model(build_model([holder]))
             assert not any(f.code.startswith("REFINEMENT") for f in report.errors)
+
+        # Two reversed edges from one holder to the *same* missing source stay
+        # with the reference checks: a nonexistent source has no cardinality.
+        holder = replace(
+            make_object("Holder", 41),
+            references=(
+                Reference(
+                    target=node_id(997),
+                    reference_type=node_id(19814),
+                    is_forward=False,
+                ),
+                Reference(
+                    target=node_id(997),
+                    reference_type=node_id(19814),
+                    is_forward=False,
+                ),
+            ),
+        )
+        report = validate_model(build_model([holder]))
+        assert not any(
+            f.code == "REFINEMENT_SOURCE_CARDINALITY_EXCEEDED" for f in report.errors
+        )
+
+    def test_refinement_source_cardinality(self) -> None:
+        # §7.24/§7.28: each node sources at most one of the two refinement
+        # references — but the same logical edge written from both ends counts
+        # once, as official nodesets write it.
+        refinement_a = replace(
+            make_object("RefinementA", 2),
+            references=(typedef_ref(node_id(19820)),),
+        )
+        refinement_b = replace(
+            make_object("RefinementB", 3),
+            references=(typedef_ref(node_id(19820)),),
+        )
+        twice = replace(
+            make_variable("Setting", 1),
+            references=(std_ref(19814, node_id(2)), std_ref(19814, node_id(3))),
+        )
+        report = validate_model(build_model([twice, refinement_a, refinement_b]))
+        assert any(f.code == "REFINEMENT_SOURCE_CARDINALITY_EXCEEDED" for f in report.errors)
+
+        once = make_variable("Setting", 4, refs=(std_ref(19814, node_id(2)),))
+        report = validate_model(build_model([once, refinement_a]))
+        assert not any(
+            f.code == "REFINEMENT_SOURCE_CARDINALITY_EXCEEDED" for f in report.errors
+        )
+
+        paired_source = make_variable("Setting", 5)
+        paired = replace(
+            refinement_a,
+            references=(
+                *refinement_a.references,
+                Reference(
+                    target=node_id(5),
+                    reference_type=node_id(19814),
+                    is_forward=False,
+                ),
+            ),
+        )
+        forward = replace(paired_source, references=(std_ref(19814, node_id(2)),))
+        report = validate_model(build_model([forward, paired]))
+        assert not any(
+            f.code == "REFINEMENT_SOURCE_CARDINALITY_EXCEEDED" for f in report.errors
+        )
+
+        # UsesSubtypeRestriction carries the same rule under its own clause.
+        restriction_a = replace(
+            make_object("RestrictionA", 7),
+            references=(typedef_ref(node_id(19822)),),
+        )
+        restriction_b = replace(
+            make_object("RestrictionB", 8),
+            references=(typedef_ref(node_id(19822)),),
+        )
+        twice_19818 = replace(
+            make_variable("Setting", 6),
+            references=(std_ref(19818, node_id(7)), std_ref(19818, node_id(8))),
+        )
+        report = validate_model(
+            build_model([twice_19818, restriction_a, restriction_b])
+        )
+        assert any(f.code == "REFINEMENT_SOURCE_CARDINALITY_EXCEEDED" for f in report.errors)
+
+    def test_refinement_target_browsename_duplicate(self) -> None:
+        # §7.25/§7.29: two Variables with the same BrowseName may not be
+        # referenced from one source — HasFieldDescription subtypes share the
+        # duplication namespace with their supertype.
+        refinement = replace(
+            make_object("Refinement", 2),
+            references=(typedef_ref(node_id(19820)),),
+        )
+        field_a = replace(
+            make_variable("<Dup>", 3),
+            references=(typedef_ref(node_id(63)),),
+        )
+        field_b = replace(
+            make_variable("<Dup>", 4),
+            references=(typedef_ref(node_id(63)),),
+        )
+        source = replace(
+            refinement,
+            references=(std_ref(19815, node_id(3)), std_ref(19815, node_id(4))),
+        )
+        report = validate_model(build_model([source, field_a, field_b]))
+        assert any(f.code == "REFINEMENT_TARGET_BROWSENAME_DUPLICATE" for f in report.errors)
+
+        subtype_source = replace(
+            refinement,
+            references=(std_ref(19816, node_id(3)), std_ref(19817, node_id(4))),
+        )
+        report = validate_model(build_model([subtype_source, field_a, field_b]))
+        assert any(f.code == "REFINEMENT_TARGET_BROWSENAME_DUPLICATE" for f in report.errors)
+
+        field_c = replace(
+            make_variable("<Unique>", 5),
+            references=(typedef_ref(node_id(63)),),
+        )
+        distinct = replace(
+            refinement,
+            references=(std_ref(19815, node_id(3)), std_ref(19815, node_id(5))),
+        )
+        report = validate_model(build_model([distinct, field_a, field_c]))
+        assert not any(
+            f.code == "REFINEMENT_TARGET_BROWSENAME_DUPLICATE" for f in report.errors
+        )
+
+        # AllowedSubtype enforces the rule within its own family.
+        restriction = replace(
+            make_object("Restriction", 6),
+            references=(typedef_ref(node_id(19822)),),
+        )
+        allowed_a = replace(
+            make_variable("<Allowed>", 7),
+            references=(typedef_ref(node_id(63)),),
+        )
+        allowed_b = replace(
+            make_variable("<Allowed>", 8),
+            references=(typedef_ref(node_id(63)),),
+        )
+        allowed_source = replace(
+            restriction,
+            references=(std_ref(19819, node_id(7)), std_ref(19819, node_id(8))),
+        )
+        report = validate_model(
+            build_model([allowed_source, allowed_a, allowed_b])
+        )
+        assert any(f.code == "REFINEMENT_TARGET_BROWSENAME_DUPLICATE" for f in report.errors)
