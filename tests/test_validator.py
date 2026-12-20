@@ -62,6 +62,20 @@ def ref(name: str, target: int) -> tuple[Reference, ...]:
     )
 
 
+def std_ref(number: int, target: ExpandedNodeId, *, is_forward: bool = True) -> Reference:
+    """A reference keyed by a standard ReferenceType identifier.
+
+    The Part 3 §7 source/target matrix keys on the resolved namespace-zero
+    identifier, unlike :func:`ref`, which only maps six browse names (everything
+    else would default to i=0).
+    """
+    return Reference(reference_type=node_id(number), target=target, is_forward=is_forward)
+
+
+def make_view(browse: str, number: int, refs: tuple[Reference, ...] = ()) -> UANode:
+    return replace(make_object(browse, number, refs), node_class=NodeClass.VIEW)
+
+
 def test_validation_report_exposes_four_outcomes() -> None:
     report = ValidationReport()
     assert report.state is ValidationState.PASS
@@ -2694,3 +2708,427 @@ class TestReducedModelValidation:
         model = build_model([encoding, structure])
         with pytest.raises(ExportError):
             export(model, {structure.node_id}, "out.xml")
+
+
+class TestReferenceClassConstraints:
+    """Source/target NodeClass constraints of standard ReferenceTypes (Part 3 §7).
+
+    The matrix keys on resolved namespace-zero identifiers, so these tests build
+    references with an explicit ``reference_type`` via :func:`std_ref`.
+    """
+
+    def test_organizes_source_must_be_object_objecttype_or_view(self) -> None:
+        # §7.11: Object, ObjectType or View sources.
+        bad = make_variable("Loose", 1, refs=(std_ref(35, node_id(2)),))
+        report = validate_model(build_model([bad, make_object("Folder", 2)]))
+        assert any(f.code == "ORGANIZES_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        for source in (
+            make_object("ObjectSource", 3),
+            make_object_type("TypeSource", 4),
+            make_view("ViewSource", 5),
+        ):
+            with_refs = replace(source, references=(std_ref(35, node_id(6)),))
+            report = validate_model(build_model([with_refs, make_object("Folder", 6)]))
+            assert not any(
+                f.code == "ORGANIZES_SOURCE_CLASS_MISMATCH" for f in report.errors
+            )
+
+    def test_modelling_rule_source_must_be_object_variable_or_method(self) -> None:
+        # §7.12. The parser folds standard rule references into node attributes,
+        # so only models built outside the parser carry id-keyed rule edges.
+        bad = make_object_type("TypeSource", 1, refs=(std_ref(37, node_id(2)),))
+        report = validate_model(build_model([bad, make_object("Rule", 2)]))
+        assert any(f.code == "MODELLING_RULE_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        method = make_method("Method", 3, refs=(std_ref(37, node_id(2)),))
+        report = validate_model(build_model([method, make_object("Rule", 2)]))
+        assert not any(
+            f.code == "MODELLING_RULE_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+    def test_hasencoding_source_must_be_datatype(self) -> None:
+        # §7.14: a DataType sources its encodings.
+        bad = make_object("Object", 1, refs=(std_ref(38, node_id(2)),))
+        report = validate_model(build_model([bad, make_data_type("Binary", 2)]))
+        assert any(f.code == "HASENCODING_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        good = make_data_type("Structure", 3, refs=(std_ref(38, node_id(2)),))
+        report = validate_model(build_model([good, make_data_type("Binary", 2)]))
+        assert not any(f.code == "HASENCODING_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+    def test_hascomponent_targets_and_sources(self) -> None:
+        # §7.7: targets are Variable, Object or Method; the source rule follows
+        # the target class. Method targets are owned by METHOD_HASCOMPONENT_OWNER_*.
+        bad_target = make_object("Owner", 1, refs=(std_ref(47, node_id(2)),))
+        report = validate_model(build_model([bad_target, make_data_type("Struct", 2)]))
+        assert any(f.code == "HASCOMPONENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        bad_source = make_variable("Var", 3, refs=(std_ref(47, node_id(4)),))
+        report = validate_model(build_model([bad_source, make_object("Obj", 4)]))
+        assert any(f.code == "HASCOMPONENT_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        good = make_variable("Var", 5, refs=(std_ref(47, node_id(6)),))
+        report = validate_model(build_model([good, make_variable("Val", 6)]))
+        assert not any(
+            f.code in {"HASCOMPONENT_TARGET_CLASS_MISMATCH", "HASCOMPONENT_SOURCE_CLASS_MISMATCH"}
+            for f in report.errors
+        )
+
+        method_target = make_variable("Var", 7, refs=(std_ref(47, node_id(8)),))
+        report = validate_model(build_model([method_target, make_method("Run", 8)]))
+        assert not any(
+            f.code == "HASCOMPONENT_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+    def test_has_type_definition_source_must_be_object_or_variable(self) -> None:
+        # §7.13. Type-node sources are owned by TYPEDEF_ON_TYPE_NODE_FORBIDDEN and
+        # Method sources by METHOD_TYPE_DEFINITION_FORBIDDEN; a View source has no
+        # more specific rule and lands here.
+        view = make_view("ViewSource", 1, refs=(std_ref(40, node_id(2)),))
+        report = validate_model(build_model([view, make_object_type("Type", 2)]))
+        assert any(
+            f.code == "HASTYPEDEFINITION_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+        method = replace(
+            make_method("Run", 3),
+            references=(
+                Reference(
+                    target=node_id(4),
+                    reference_type=node_id(40),
+                    type_name="HasTypeDefinition",
+                ),
+            ),
+        )
+        report = validate_model(build_model([method, make_object_type("Type", 4)]))
+        codes = {f.code for f in report.errors}
+        assert "HASTYPEDEFINITION_SOURCE_CLASS_MISMATCH" not in codes
+        assert "METHOD_TYPE_DEFINITION_FORBIDDEN" in codes
+
+    def test_hierarchical_self_reference(self) -> None:
+        # §7.3: no node may reference itself through a hierarchical reference.
+        self_ref = Reference(
+            target=node_id(1), reference_type=node_id(47), type_name="HasComponent"
+        )
+        report = validate_model(build_model([make_object("Loopy", 1, refs=(self_ref,))]))
+        assert any(f.code == "HIERARCHICAL_SELF_REFERENCE" for f in report.errors)
+
+        # A non-hierarchical self reference stays legal.
+        flat = Reference(target=node_id(2), reference_type=node_id(40), type_name="HasTypeDefinition")
+        report = validate_model(build_model([make_object("Self", 1, refs=(flat,))]))
+        assert not any(f.code == "HIERARCHICAL_SELF_REFERENCE" for f in report.errors)
+
+    def test_cyclic_custom_reference_type_does_not_hang_the_hierarchical_walk(self) -> None:
+        vendor = "urn:example:cycle"
+        cycle_id = ExpandedNodeId(NodeId.numeric_id(900), vendor)
+        cycle = replace(
+            make_reference_type("CycleType", 900),
+            node_id=cycle_id,
+            browse_name=QualifiedName(name="CycleType", namespace_uri=vendor),
+            references=(
+                Reference(
+                    target=cycle_id,
+                    reference_type=node_id(45),
+                    type_name="HasSubtype",
+                    is_forward=False,
+                ),
+            ),
+        )
+        loopy = replace(
+            make_object("Loopy", 901),
+            references=(
+                Reference(target=node_id(901), reference_type=cycle_id, type_name="CycleType"),
+                # An unnamed, type-less reference is not a hierarchical candidate.
+                Reference(target=cycle_id),
+            ),
+        )
+        report = validate_model(build_model([cycle, loopy]))
+        assert not any(f.code == "HIERARCHICAL_SELF_REFERENCE" for f in report.errors)
+
+    def test_generates_event_source_warning_and_target_lineage(self) -> None:
+        # §7.15/§7.16: the source rule is a warning — the pinned official
+        # MachineTool corpus itself sources from Objects — while the target must
+        # be the BaseEventType or a fully declared subtype of it.
+        base_event = make_object_type("BaseEventType", 2041)
+        event_type = make_object_type("MyEventType", 500, refs=ref("HasSubtype", 2041))
+
+        method = make_method("Run", 1, refs=(std_ref(41, node_id(500)),))
+        report = validate_model(build_model([method, base_event, event_type]))
+        assert not any(
+            f.code.startswith("GENERATESEVENT")
+            for f in (*report.errors, *report.warnings, *report.indeterminate)
+        )
+
+        object_source = make_object("Messages", 2, refs=(std_ref(41, node_id(500)),))
+        report = validate_model(build_model([object_source, base_event, event_type]))
+        assert any(f.code == "GENERATESEVENT_SOURCE_CLASS_DEVIATION" for f in report.warnings)
+        assert not any(
+            f.code == "GENERATESEVENT_SOURCE_CLASS_DEVIATION" for f in report.errors
+        )
+
+        # The BaseEventType itself is a valid target.
+        direct = make_method("Run", 3, refs=(std_ref(41, node_id(2041)),))
+        report = validate_model(build_model([direct, base_event]))
+        assert not any(f.code.startswith("GENERATESEVENT") for f in report.errors)
+
+        # An ObjectType target outside the lineage is an error.
+        plain = make_object_type("PlainType", 501)
+        bad_lineage = make_method("Run", 4, refs=(std_ref(41, node_id(501)),))
+        report = validate_model(build_model([bad_lineage, base_event, plain]))
+        assert any(f.code == "GENERATESEVENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        # A non-ObjectType target is an error.
+        wrong_class = make_method("Run", 5, refs=(std_ref(41, node_id(6)),))
+        report = validate_model(build_model([wrong_class, base_event, make_variable("Val", 6)]))
+        assert any(f.code == "GENERATESEVENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        # An unresolvable base keeps the lineage verdict open.
+        half = make_object_type("HalfType", 502, refs=ref("HasSubtype", 999))
+        open_lineage = make_method("Run", 7, refs=(std_ref(41, node_id(502)),))
+        report = validate_model(build_model([open_lineage, base_event, half]))
+        assert any(f.code == "GENERATESEVENT_TARGET_INDETERMINATE" for f in report.indeterminate)
+
+        # AlwaysGeneratesEvent expects Method sources only.
+        always_bad = make_object("Messages", 8, refs=(std_ref(3065, node_id(500)),))
+        report = validate_model(build_model([always_bad, base_event, event_type]))
+        assert any(f.code == "GENERATESEVENT_SOURCE_CLASS_DEVIATION" for f in report.warnings)
+
+        # A cyclic base graph terminates with a definitive (not-subtype) verdict.
+        cyclic = make_object_type("CyclicType", 503, refs=ref("HasSubtype", 504))
+        cyclic_base = make_object_type("CyclicBase", 504, refs=ref("HasSubtype", 503))
+        cyclic_source = make_method("Run", 9, refs=(std_ref(41, node_id(503)),))
+        report = validate_model(build_model([cyclic_source, base_event, cyclic, cyclic_base]))
+        assert any(f.code == "GENERATESEVENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+    def test_hasinterface_constraints(self) -> None:
+        # §7.19: Object/ObjectType sources; Interface or BaseInterfaceType-lineage
+        # ObjectTypes as targets. A model that never declares BaseInterfaceType
+        # cannot verify the lineage — it reports INDETERMINATE instead of guessing.
+        bad_source = make_variable("Var", 1, refs=(std_ref(17603, node_id(2)),))
+        report = validate_model(build_model([bad_source, make_object("Iface", 2)]))
+        assert any(f.code == "HASINTERFACE_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        interface_target = replace(make_object("Iface", 3), node_class=NodeClass.INTERFACE)
+        ok = make_object("Owner", 4, refs=(std_ref(17603, node_id(3)),))
+        report = validate_model(build_model([ok, interface_target]))
+        assert not any(
+            f.code.startswith("HASINTERFACE")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        base_iface = make_object_type("BaseInterfaceType", 17602)
+        iface_type = make_object_type("IMyInterface", 600, refs=ref("HasSubtype", 17602))
+        lineage = make_object("Owner", 601, refs=(std_ref(17603, node_id(600)),))
+        report = validate_model(build_model([lineage, base_iface, iface_type]))
+        assert not any(
+            f.code.startswith("HASINTERFACE")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        plain = make_object_type("PlainType", 602)
+        bad_lineage = make_object("Owner", 603, refs=(std_ref(17603, node_id(602)),))
+        report = validate_model(build_model([bad_lineage, base_iface, plain]))
+        assert any(f.code == "HASINTERFACE_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        # Without a declared BaseInterfaceType the verdict stays open.
+        undeclared = make_object("Owner", 604, refs=(std_ref(17603, node_id(600)),))
+        report = validate_model(build_model([undeclared, iface_type]))
+        assert any(f.code == "HASINTERFACE_TARGET_INDETERMINATE" for f in report.indeterminate)
+
+        # A missing base keeps the lineage verdict open.
+        half = make_object_type("HalfInterface", 605, refs=ref("HasSubtype", 998))
+        open_lineage = make_object("Owner", 606, refs=(std_ref(17603, node_id(605)),))
+        report = validate_model(build_model([open_lineage, base_iface, half]))
+        assert any(f.code == "HASINTERFACE_TARGET_INDETERMINATE" for f in report.indeterminate)
+
+        # Non-Interface, non-ObjectType targets are errors.
+        wrong_target = make_object("Owner", 607, refs=(std_ref(17603, node_id(608)),))
+        report = validate_model(build_model([wrong_target, make_variable("Val", 608)]))
+        assert any(f.code == "HASINTERFACE_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+    def test_hasaddin_constraints(self) -> None:
+        # §7.20: Object/ObjectType sources, Object targets.
+        bad_source = make_variable("Var", 1, refs=(std_ref(17604, node_id(2)),))
+        report = validate_model(build_model([bad_source, make_object("AddIn", 2)]))
+        assert any(f.code == "HASADDIN_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        bad_target = make_object("Owner", 3, refs=(std_ref(17604, node_id(4)),))
+        report = validate_model(build_model([bad_target, make_variable("Val", 4)]))
+        assert any(f.code == "HASADDIN_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        good = make_object("Owner", 5, refs=(std_ref(17604, node_id(6)),))
+        report = validate_model(build_model([good, make_object("AddIn", 6)]))
+        assert not any(f.code.startswith("HASADDIN") for f in report.errors)
+
+    def test_isdeprecated_target_must_be_object(self) -> None:
+        # §7.21: IsDeprecated marks deprecated Objects.
+        bad = make_object_type("MachineType", 1, refs=(std_ref(23562, node_id(2)),))
+        report = validate_model(build_model([bad, make_variable("Old", 2)]))
+        assert any(f.code == "ISDEPRECATED_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        good = make_object_type("MachineType", 3, refs=(std_ref(23562, node_id(4)),))
+        report = validate_model(build_model([good, make_object("Old", 4)]))
+        assert not any(f.code == "ISDEPRECATED_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+    def test_associatedwith_endpoints_must_be_objects(self) -> None:
+        # §7.23: both ends are Objects, whichever direction the reference is written.
+        bad_target = make_object("A", 1, refs=(std_ref(24137, node_id(2)),))
+        report = validate_model(build_model([bad_target, make_variable("Val", 2)]))
+        assert any(f.code == "ASSOCIATEDWITH_CLASS_MISMATCH" for f in report.errors)
+
+        bad_source = make_variable("Val", 3, refs=(std_ref(24137, node_id(4)),))
+        report = validate_model(build_model([bad_source, make_object("A", 4)]))
+        assert any(f.code == "ASSOCIATEDWITH_CLASS_MISMATCH" for f in report.errors)
+
+        good = make_object("A", 5, refs=(std_ref(24137, node_id(6)),))
+        report = validate_model(build_model([good, make_object("B", 6)]))
+        assert not any(f.code == "ASSOCIATEDWITH_CLASS_MISMATCH" for f in report.errors)
+
+    def test_has_notifier_target_rules(self) -> None:
+        # §7.18: the target of a HasNotifier reference is an Object with
+        # SubscribeToEvents set.
+        bad_class = make_object("Src", 1, refs=(std_ref(48, node_id(2)),))
+        report = validate_model(build_model([bad_class, make_variable("Val", 2)]))
+        assert any(f.code == "HASNOTIFIER_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        missing_bit = replace(
+            make_object("Src", 3),
+            attributes={"EventNotifier": "1"},
+            references=(std_ref(48, node_id(4)),),
+        )
+        report = validate_model(build_model([missing_bit, make_object("Sub", 4)]))
+        assert any(f.code == "HASNOTIFIER_TARGET_NOTIFIER_MISSING" for f in report.errors)
+
+        subscribed = replace(make_object("Sub", 5), attributes={"EventNotifier": "1"})
+        notifier = replace(
+            make_object("Src", 6),
+            attributes={"EventNotifier": "1"},
+            references=(std_ref(48, node_id(5)),),
+        )
+        report = validate_model(build_model([notifier, subscribed]))
+        assert not any(f.code.startswith("HASNOTIFIER") for f in report.errors)
+
+        # A dangling target is left to the reference checks, not guessed here.
+        dangling = make_object("Src", 7, refs=(std_ref(48, node_id(999)),))
+        report = validate_model(build_model([dangling]))
+        assert not any(f.code.startswith("HASNOTIFIER") for f in report.errors)
+        assert any(f.code == "REF_TARGET_MISSING" for f in report.errors)
+
+    def test_event_notifier_source_check_covers_views(self) -> None:
+        # §7.17: Object or View sources of HasEventSource/HasNotifier need the
+        # SubscribeToEvents bit; the finding codes stay Object-prefixed.
+        view = make_view(
+            "ViewSource",
+            1,
+            refs=(
+                Reference(
+                    target=node_id(2),
+                    reference_type=node_id(36),
+                    type_name="HasEventSource",
+                ),
+            ),
+        )
+        report = validate_model(build_model([view, make_object("Event", 2)]))
+        assert any(
+            f.code == "OBJECT_EVENT_NOTIFIER_REQUIRED" and "View" in f.message
+            for f in report.errors
+        )
+
+        subscribed = replace(view, attributes={"EventNotifier": "1"})
+        report = validate_model(build_model([subscribed, make_object("Event", 2)]))
+        assert not any(f.code == "OBJECT_EVENT_NOTIFIER_REQUIRED" for f in report.errors)
+
+        invalid = replace(view, attributes={"EventNotifier": "lots"})
+        report = validate_model(build_model([invalid, make_object("Event", 2)]))
+        assert any(f.code == "OBJECT_EVENT_NOTIFIER_INVALID" for f in report.errors)
+
+    def test_property_may_not_source_any_hierarchical_reference(self) -> None:
+        # §5.6.2 + §7.3: the ban extends beyond HasProperty/HasComponent to
+        # every HierarchicalReferences subtype.
+        owner = make_object("Owner", 10, refs=ref("HasProperty", 11))
+        property_node = make_variable(
+            "Property",
+            11,
+            refs=(
+                Reference(target=node_id(10), type_name="HasProperty", is_forward=False),
+                Reference(
+                    target=node_id(12),
+                    reference_type=node_id(35),
+                    type_name="Organizes",
+                ),
+                # A name-only reference of unknown type is not a hierarchical
+                # candidate — the walk cannot run without an identifier.
+                Reference(target=node_id(13), type_name="VendorUnknown"),
+            ),
+        )
+        child = make_object("Child", 12)
+        report = validate_model(build_model([owner, property_node, child, make_object("Unknown", 13)]))
+        assert any(
+            f.code == "PROPERTY_HIERARCHICAL_SOURCE_FORBIDDEN" and "Organizes" in f.message
+            for f in report.errors
+        )
+
+    def test_reference_type_sources_are_left_to_reference_type_checks(self) -> None:
+        # REFTYPE_SOURCE_REFERENCE_FORBIDDEN owns ReferenceType sources; the
+        # §7 matrix must not double-report them.
+        source = make_reference_type("VendorOrganizes", 910, refs=(std_ref(35, node_id(911)),))
+        report = validate_model(build_model([source, make_variable("Var", 911)]))
+        codes = {f.code for f in report.errors}
+        assert "ORGANIZES_SOURCE_CLASS_MISMATCH" not in codes
+        assert "REFTYPE_SOURCE_REFERENCE_FORBIDDEN" in codes
+
+    def test_vendor_reference_types_sharing_standard_names_are_not_policed(self) -> None:
+        # The matrix keys on the resolved namespace-zero identifier: a vendor
+        # ReferenceType that merely reuses a standard name stays out of the §7
+        # checks, and a resolved vendor identifier suppresses the name fallback.
+        vendor = "urn:example:vendor-refs"
+        vendor_component = ExpandedNodeId(NodeId.numeric_id(900), vendor)
+        vendor_rule = ExpandedNodeId(NodeId.numeric_id(904), vendor)
+        declared = replace(
+            make_reference_type("HasComponent", 900),
+            node_id=vendor_component,
+            browse_name=QualifiedName(name="HasComponent", namespace_uri=vendor),
+        )
+        declared_rule = replace(
+            make_reference_type("HasModellingRule", 904),
+            node_id=vendor_rule,
+            browse_name=QualifiedName(name="HasModellingRule", namespace_uri=vendor),
+        )
+        owner = replace(
+            make_object("Owner", 901),
+            references=(
+                Reference(
+                    target=node_id(902),
+                    reference_type=vendor_component,
+                    type_name="HasComponent",
+                ),
+                Reference(target=node_id(903), reference_type=vendor_component),
+            ),
+        )
+        report = validate_model(
+            build_model(
+                [
+                    declared,
+                    owner,
+                    make_data_type("Struct", 902),
+                    make_data_type("Other", 903),
+                ]
+            )
+        )
+        assert "HASCOMPONENT_TARGET_CLASS_MISMATCH" not in {f.code for f in report.errors}
+
+        type_source = replace(
+            make_object_type("TypeSource", 905),
+            references=(
+                Reference(
+                    target=node_id(80),
+                    reference_type=vendor_rule,
+                    type_name="HasModellingRule",
+                ),
+            ),
+        )
+        report = validate_model(
+            build_model([declared_rule, type_source, make_object("Rule", 80)])
+        )
+        assert "MODELLING_RULE_SOURCE_CLASS_MISMATCH" not in {f.code for f in report.errors}

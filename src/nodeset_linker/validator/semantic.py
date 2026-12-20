@@ -44,6 +44,7 @@ from nodeset_linker.models.node_class import (
 )
 from nodeset_linker.models.standard import STANDARD_DATA_TYPE_IDS
 from nodeset_linker.models.version import is_semantic, version_precedes
+from nodeset_linker.parser.nodeset import STANDARD_REFERENCE_TYPE_IDS
 from nodeset_linker.repository.model import SemanticModel
 from nodeset_linker.utils.errors import ParseError, ValidationError
 from nodeset_linker.utils.xml import local_name, parse_fragment
@@ -95,7 +96,8 @@ _STANDARD_REFERENCE_TYPE_NUMBERS = frozenset(
     {
         31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 44, 45, 46, 47, 48, 49,
         51, 52, 53, 54, 56, 117, 129, 131, 3065, 9004, 9005, 9006, 15112, 17597,
-        17603, 17604,
+        17603, 17604, 19814, 19815, 19816, 19817, 19818, 19819, 19846, 23562,
+        24136, 24137,
     }
 )
 _ENUMERATION_VALUE_TYPE = ("Int32", -(2**31), 2**31 - 1)
@@ -106,6 +108,10 @@ _STANDARD_MODELLING_RULES = {
     11510: "MandatoryPlaceholder",
     11508: "OptionalPlaceholder",
 }
+#: Lineage anchors of the Part 3 §7 class constraints: GeneratesEvent targets must be
+#: BaseEventType subtypes (§7.15/§7.16), HasInterface targets BaseInterfaceType subtypes.
+_BASE_EVENT_TYPE_ID = 2041
+_BASE_INTERFACE_TYPE_ID = 17602
 #: SymbolicName lexeme shared by OPC 10000-6 F.3 and the pinned UANodeSet XSD
 #: ``SymbolicName`` simpleType: a letter, then letters, digits or underscores.
 _SYMBOLIC_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
@@ -388,6 +394,7 @@ class SemanticValidator:
         self._check_method_declarations(report)
         self._check_method_references(report)
         self._check_property_references(report)
+        self._check_reference_class_constraints(report)
         self._check_method_argument_descriptions(report)
         self._check_cardinality(report)
         self._check_model_metadata(report)
@@ -826,7 +833,11 @@ class SemanticValidator:
                 )
 
     def _check_property_references(self, report: ValidationReport) -> None:
-        """Properties are Variables and cannot source HasProperty/HasComponent (§5.6.2)."""
+        """Properties are Variables and cannot source hierarchical references.
+
+        §5.6.2 names HasProperty/HasComponent explicitly; §7.3 extends the ban to
+        every HierarchicalReferences subtype, which the walk below enforces.
+        """
         property_ids: set[ExpandedNodeId] = set()
         for owner in self._model.iter_nodes():
             for reference in owner.references:
@@ -853,10 +864,9 @@ class SemanticValidator:
             if property_node is None or property_node.node_class is not NodeClass.VARIABLE:
                 continue
             forbidden = [
-                reference.type_name
+                reference.type_name or str(reference.reference_type)
                 for reference in property_node.references
-                if reference.is_forward
-                and reference.type_name in {"HasProperty", "HasComponent"}
+                if reference.is_forward and self._is_hierarchical_reference(reference) is True
             ]
             for reference_type in forbidden:
                 report.errors.append(
@@ -895,6 +905,384 @@ class SemanticValidator:
                 continue
             pending.extend(self._bases_of(reference_type))
         return None if unknown else False
+
+    def _standard_reference_number(self, reference: Reference) -> int | None:
+        """The namespace-zero numeric id of a reference's type, when it is standard.
+
+        Keying on the resolved identifier rather than the browse name keeps vendor
+        ReferenceTypes that merely share a standard name out of the §7 checks; a
+        resolved vendor identifier suppresses the name fallback.
+        """
+        reference_type = reference.reference_type
+        if reference_type is not None:
+            if (
+                reference_type.namespace == UA_NAMESPACE_URI
+                and reference_type.server_uri is None
+                and reference_type.identifier.numeric is not None
+            ):
+                return reference_type.identifier.numeric
+            return None
+        if not reference.type_name:
+            return None
+        return STANDARD_REFERENCE_TYPE_IDS.get(reference.type_name)
+
+    def _is_subtype_of_standard(
+        self, type_id: ExpandedNodeId, standard_number: int
+    ) -> bool | None:
+        """Whether ``type_id`` is the standard type itself or a fully declared subtype.
+
+        ``None`` means the walk cannot finish — a base is missing or external — so
+        the caller must not claim conformance in either direction.
+        """
+
+        def is_standard(candidate: ExpandedNodeId) -> bool:
+            return (
+                candidate.namespace == UA_NAMESPACE_URI
+                and candidate.server_uri is None
+                and candidate.identifier.numeric == standard_number
+            )
+
+        if is_standard(type_id):
+            return True
+        seen: set[ExpandedNodeId] = set()
+        pending = [type_id]
+        unresolved = False
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            node = self._resolve(current)
+            if node is None:
+                unresolved = True
+                continue
+            for base in self._bases_of(node):
+                if is_standard(base):
+                    return True
+                pending.append(base)
+        return None if unresolved else False
+
+    def _check_reference_class_constraints(self, report: ValidationReport) -> None:
+        """Source/target NodeClass constraints of standard ReferenceTypes (Part 3 §7).
+
+        Only the standard types are policed, keyed on their resolved namespace-zero
+        identifier; constraints inherited by custom subtypes are a documented
+        follow-up.  Endpoints that are missing or external are left to the reference
+        checks instead of guessed here.  The GeneratesEvent *source* rule is a
+        warning: the pinned official MachineTool corpus itself sources it from
+        Objects, so such a deviation stays visible without blocking the gate
+        (§7.15, Phase 4 adjudication).
+        """
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                source_id = node.node_id if reference.is_forward else reference.target
+                target_id = reference.target if reference.is_forward else node.node_id
+                # §7.3: no node may reference itself through a hierarchical reference.
+                if source_id == target_id and self._is_hierarchical_reference(reference) is True:
+                    report.errors.append(
+                        Finding(
+                            "HIERARCHICAL_SELF_REFERENCE",
+                            f"{node.browse_name.name} references itself through "
+                            f"{reference.type_name or reference.reference_type}",
+                            node.node_id,
+                        )
+                    )
+                number = self._standard_reference_number(reference)
+                if number is None:
+                    continue
+                source = node if reference.is_forward else self._resolve(source_id)
+                if source is not None and source.node_class is NodeClass.REFERENCE_TYPE:
+                    continue  # REFTYPE_SOURCE_REFERENCE_FORBIDDEN owns ReferenceType sources.
+                target = self._resolve(target_id)
+                type_label = reference.type_name or f"i={number}"
+                match number:
+                    case 35:  # §7.11 Organizes: Object, ObjectType or View sources.
+                        if source is not None and source.node_class not in {
+                            NodeClass.OBJECT,
+                            NodeClass.OBJECT_TYPE,
+                            NodeClass.VIEW,
+                        }:
+                            report.errors.append(
+                                Finding(
+                                    "ORGANIZES_SOURCE_CLASS_MISMATCH",
+                                    f"Organizes source {source.browse_name.name} is "
+                                    f"{source.node_class.value}, not Object, ObjectType or View",
+                                    node.node_id,
+                                )
+                            )
+                    case 37:  # §7.12 HasModellingRule: instances, variables or methods.
+                        # Standard rule references become node attributes in the parser;
+                        # only vendor rule edges reach the graph here.
+                        if source is not None and source.node_class not in {
+                            NodeClass.OBJECT,
+                            NodeClass.VARIABLE,
+                            NodeClass.METHOD,
+                        }:
+                            report.errors.append(
+                                Finding(
+                                    "MODELLING_RULE_SOURCE_CLASS_MISMATCH",
+                                    f"{source.node_class.value} {source.browse_name.name} cannot "
+                                    "source HasModellingRule; only Object, Variable or Method "
+                                    "nodes may",
+                                    node.node_id,
+                                )
+                            )
+                    case 38:  # §7.14 HasEncoding: a DataType sources its encodings.
+                        if source is not None and source.node_class is not NodeClass.DATA_TYPE:
+                            report.errors.append(
+                                Finding(
+                                    "HASENCODING_SOURCE_CLASS_MISMATCH",
+                                    f"HasEncoding source {source.browse_name.name} is "
+                                    f"{source.node_class.value}, not DataType",
+                                    node.node_id,
+                                )
+                            )
+                    case 40:  # §7.13 HasTypeDefinition: Object or Variable sources only.
+                        # Type-node sources are reported by TYPEDEF_ON_TYPE_NODE_FORBIDDEN,
+                        # Method sources by METHOD_TYPE_DEFINITION_FORBIDDEN; the parser
+                        # backfills type names for standard ids, so those checks always own.
+                        if (
+                            source is not None
+                            and source.node_class not in {NodeClass.OBJECT, NodeClass.VARIABLE}
+                            and not source.node_class.is_type
+                            and source.node_class is not NodeClass.METHOD
+                        ):
+                            report.errors.append(
+                                Finding(
+                                    "HASTYPEDEFINITION_SOURCE_CLASS_MISMATCH",
+                                    f"HasTypeDefinition source {source.browse_name.name} is "
+                                    f"{source.node_class.value}; only Object or Variable nodes "
+                                    "may have a type definition",
+                                    node.node_id,
+                                )
+                            )
+                    case 41 | 3065:  # §7.15/§7.16 GeneratesEvent / AlwaysGeneratesEvent.
+                        allowed_sources = (
+                            {NodeClass.OBJECT_TYPE, NodeClass.VARIABLE_TYPE, NodeClass.METHOD}
+                            if number == 41
+                            else {NodeClass.METHOD}
+                        )
+                        if source is not None and source.node_class not in allowed_sources:
+                            report.warnings.append(
+                                Finding(
+                                    "GENERATESEVENT_SOURCE_CLASS_DEVIATION",
+                                    f"{source.node_class.value} {source.browse_name.name} sources "
+                                    f"{type_label}; Part 3 §7.15/§7.16 expect "
+                                    "ObjectType/VariableType/Method, or Method only for "
+                                    "AlwaysGeneratesEvent",
+                                    node.node_id,
+                                )
+                            )
+                        if target is not None:
+                            if target.node_class is not NodeClass.OBJECT_TYPE:
+                                report.errors.append(
+                                    Finding(
+                                        "GENERATESEVENT_TARGET_CLASS_MISMATCH",
+                                        f"{type_label} target {target_id} is "
+                                        f"{target.node_class.value}, not an EventType ObjectType",
+                                        node.node_id,
+                                    )
+                                )
+                            else:
+                                lineage = self._is_subtype_of_standard(
+                                    target.node_id, _BASE_EVENT_TYPE_ID
+                                )
+                                if lineage is None:
+                                    report.indeterminate.append(
+                                        Finding(
+                                            "GENERATESEVENT_TARGET_INDETERMINATE",
+                                            f"cannot determine whether {target_id} is a "
+                                            "BaseEventType subtype",
+                                            node.node_id,
+                                        )
+                                    )
+                                elif not lineage:
+                                    report.errors.append(
+                                        Finding(
+                                            "GENERATESEVENT_TARGET_CLASS_MISMATCH",
+                                            f"{type_label} target {target_id} is neither the "
+                                            "BaseEventType nor a subtype",
+                                            node.node_id,
+                                        )
+                                    )
+                    case 47:  # §7.7 HasComponent composition rules.
+                        if target is not None:
+                            if target.node_class not in {
+                                NodeClass.VARIABLE,
+                                NodeClass.OBJECT,
+                                NodeClass.METHOD,
+                            }:
+                                report.errors.append(
+                                    Finding(
+                                        "HASCOMPONENT_TARGET_CLASS_MISMATCH",
+                                        f"HasComponent target {target_id} is "
+                                        f"{target.node_class.value}, not Variable, Object or "
+                                        "Method",
+                                        node.node_id,
+                                    )
+                                )
+                            elif target.node_class is not NodeClass.METHOD and source is not None:
+                                # Method owners are policed by METHOD_HASCOMPONENT_OWNER_*.
+                                allowed_sources = (
+                                    {
+                                        NodeClass.OBJECT,
+                                        NodeClass.OBJECT_TYPE,
+                                        NodeClass.VARIABLE,
+                                        NodeClass.VARIABLE_TYPE,
+                                    }
+                                    if target.node_class is NodeClass.VARIABLE
+                                    else {NodeClass.OBJECT, NodeClass.OBJECT_TYPE}
+                                )
+                                if source.node_class not in allowed_sources:
+                                    report.errors.append(
+                                        Finding(
+                                            "HASCOMPONENT_SOURCE_CLASS_MISMATCH",
+                                            f"HasComponent source {source.browse_name.name} is "
+                                            f"{source.node_class.value}; a "
+                                            f"{target.node_class.value} target requires "
+                                            "Object/ObjectType/Variable/VariableType sources, "
+                                            "Object/ObjectType sources otherwise",
+                                            node.node_id,
+                                        )
+                                    )
+                    case 48:  # §7.18 HasNotifier targets are subscribing Objects.
+                        if target is not None:
+                            if target.node_class is not NodeClass.OBJECT:
+                                report.errors.append(
+                                    Finding(
+                                        "HASNOTIFIER_TARGET_CLASS_MISMATCH",
+                                        f"HasNotifier target {target_id} is "
+                                        f"{target.node_class.value}, not Object",
+                                        node.node_id,
+                                    )
+                                )
+                            else:
+                                notifier = _unsigned_attribute(
+                                    target.attributes.get("EventNotifier", "0")
+                                )
+                                if notifier is None or not notifier & 1:
+                                    report.errors.append(
+                                        Finding(
+                                            "HASNOTIFIER_TARGET_NOTIFIER_MISSING",
+                                            f"HasNotifier target "
+                                            f"{target.browse_name.name} needs SubscribeToEvents",
+                                            node.node_id,
+                                        )
+                                    )
+                    case 17603:  # §7.19 HasInterface: Object/ObjectType sources, Interface
+                        # or BaseInterfaceType-subtype ObjectTypes as targets.
+                        if source is not None and source.node_class not in {
+                            NodeClass.OBJECT,
+                            NodeClass.OBJECT_TYPE,
+                        }:
+                            report.errors.append(
+                                Finding(
+                                    "HASINTERFACE_SOURCE_CLASS_MISMATCH",
+                                    f"HasInterface source {source.browse_name.name} is "
+                                    f"{source.node_class.value}; only Object or ObjectType nodes "
+                                    "may have interfaces",
+                                    node.node_id,
+                                )
+                            )
+                        if target is not None:
+                            if target.node_class is NodeClass.INTERFACE:
+                                pass
+                            elif target.node_class is NodeClass.OBJECT_TYPE:
+                                base_interface = ExpandedNodeId.local(
+                                    NodeId.numeric_id(_BASE_INTERFACE_TYPE_ID), UA_NAMESPACE_URI
+                                )
+                                if base_interface not in self._model.nodes:
+                                    # The model never acknowledges the interface lineage
+                                    # (no BaseInterfaceType declaration), so it cannot be
+                                    # verified — say so instead of guessing.
+                                    report.indeterminate.append(
+                                        Finding(
+                                            "HASINTERFACE_TARGET_INDETERMINATE",
+                                            f"cannot verify the BaseInterfaceType lineage of "
+                                            f"{target_id}: the model does not declare "
+                                            "BaseInterfaceType",
+                                            node.node_id,
+                                        )
+                                    )
+                                else:
+                                    lineage = self._is_subtype_of_standard(
+                                        target.node_id, _BASE_INTERFACE_TYPE_ID
+                                    )
+                                    if lineage is None:
+                                        report.indeterminate.append(
+                                            Finding(
+                                                "HASINTERFACE_TARGET_INDETERMINATE",
+                                                f"cannot determine whether {target_id} is a "
+                                                "BaseInterfaceType subtype",
+                                                node.node_id,
+                                            )
+                                        )
+                                    elif not lineage:
+                                        report.errors.append(
+                                            Finding(
+                                                "HASINTERFACE_TARGET_CLASS_MISMATCH",
+                                                f"HasInterface target {target_id} is an "
+                                                "ObjectType that is neither the "
+                                                "BaseInterfaceType nor a subtype",
+                                                node.node_id,
+                                            )
+                                        )
+                            else:
+                                report.errors.append(
+                                    Finding(
+                                        "HASINTERFACE_TARGET_CLASS_MISMATCH",
+                                        f"HasInterface target {target_id} is "
+                                        f"{target.node_class.value}, not an Interface",
+                                        node.node_id,
+                                    )
+                                )
+                    case 17604:  # §7.20 HasAddIn: Object/ObjectType sources, Object targets.
+                        if source is not None and source.node_class not in {
+                            NodeClass.OBJECT,
+                            NodeClass.OBJECT_TYPE,
+                        }:
+                            report.errors.append(
+                                Finding(
+                                    "HASADDIN_SOURCE_CLASS_MISMATCH",
+                                    f"HasAddIn source {source.browse_name.name} is "
+                                    f"{source.node_class.value}; only Object or ObjectType nodes "
+                                    "may have add-ins",
+                                    node.node_id,
+                                )
+                            )
+                        if target is not None and target.node_class is not NodeClass.OBJECT:
+                            report.errors.append(
+                                Finding(
+                                    "HASADDIN_TARGET_CLASS_MISMATCH",
+                                    f"HasAddIn target {target_id} is "
+                                    f"{target.node_class.value}, not Object",
+                                    node.node_id,
+                                )
+                            )
+                    case 23562:  # §7.21 IsDeprecated marks Object version markers.
+                        if target is not None and target.node_class is not NodeClass.OBJECT:
+                            report.errors.append(
+                                Finding(
+                                    "ISDEPRECATED_TARGET_CLASS_MISMATCH",
+                                    f"IsDeprecated target {target_id} is "
+                                    f"{target.node_class.value}, not Object",
+                                    node.node_id,
+                                )
+                            )
+                    case 24137:  # §7.23 AssociatedWith is symmetric between Objects.
+                        for endpoint in (source, target):
+                            if (
+                                endpoint is not None
+                                and endpoint.node_class is not NodeClass.OBJECT
+                            ):
+                                report.errors.append(
+                                    Finding(
+                                        "ASSOCIATEDWITH_CLASS_MISMATCH",
+                                        f"AssociatedWith endpoint {endpoint.browse_name.name} is "
+                                        f"{endpoint.node_class.value}; both ends must be Objects",
+                                        node.node_id,
+                                    )
+                                )
 
     def _check_model_metadata(self, report: ValidationReport) -> None:
         """Require the NamespaceMetadataType instance for each shipped Model entry."""
@@ -1211,7 +1599,7 @@ class SemanticValidator:
                         )
                     )
                 if (
-                    node.node_class is NodeClass.OBJECT
+                    node.node_class in {NodeClass.OBJECT, NodeClass.VIEW}
                     and ref.is_forward
                     and ref.type_name in {"HasEventSource", "HasNotifier"}
                 ):
@@ -1221,7 +1609,8 @@ class SemanticValidator:
                         report.errors.append(
                             Finding(
                                 "OBJECT_EVENT_NOTIFIER_INVALID",
-                                f"Object {node.browse_name.name} EventNotifier must be UInt32",
+                                f"{node.node_class.value} {node.browse_name.name} EventNotifier "
+                                "must be UInt32",
                                 node.node_id,
                             )
                         )
@@ -1229,8 +1618,8 @@ class SemanticValidator:
                         report.errors.append(
                             Finding(
                                 "OBJECT_EVENT_NOTIFIER_REQUIRED",
-                                f"Object {node.browse_name.name} needs SubscribeToEvents for "
-                                f"{ref.type_name}",
+                                f"{node.node_class.value} {node.browse_name.name} needs "
+                                f"SubscribeToEvents for {ref.type_name}",
                                 node.node_id,
                             )
                         )
