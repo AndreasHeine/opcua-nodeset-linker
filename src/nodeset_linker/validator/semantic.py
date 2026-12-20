@@ -127,6 +127,16 @@ class SemanticValidator:
                     report.errors.append(
                         Finding("VALUE_DEPENDENCY_MISSING", f"value needs {target}", node.node_id)
                     )
+            for permission in node.role_permissions:
+                target = permission.role_id
+                if target not in self._model.nodes and not self._is_external(target):
+                    report.errors.append(
+                        Finding(
+                            "ROLE_PERMISSION_TARGET_MISSING",
+                            f"RolePermission points to unknown role {target}",
+                            node.node_id,
+                        )
+                    )
             if (
                 node.method_declaration_id is not None
                 and self._resolve(node.method_declaration_id) is None
@@ -139,6 +149,20 @@ class SemanticValidator:
                         node.node_id,
                     )
                 )
+        shipped_namespaces = {node_id.namespace for node_id in self._model.nodes}
+        for info in self._model.models.values():
+            if info.namespace_uri not in shipped_namespaces:
+                continue
+            for permission in info.role_permissions:
+                target = permission.role_id
+                if target not in self._model.nodes and not self._is_external(target):
+                    report.errors.append(
+                        Finding(
+                            "MODEL_ROLE_PERMISSION_TARGET_MISSING",
+                            f"Model {info.namespace_uri} RolePermissions point to unknown "
+                            f"role {target}",
+                        )
+                    )
 
     def _check_reference_type_declarations(self, report: ValidationReport) -> None:
         """A written reference must resolve to a reference type the importer can find.
@@ -445,6 +469,13 @@ class SemanticValidator:
         referenced: set[str] = set()
         for node in self._model.iter_nodes():
             referenced.update(identifier.namespace for identifier in referenced_identifiers(node))
+        shipped_namespaces = {node.node_id.namespace for node in self._model.iter_nodes()}
+        referenced.update(
+            permission.role_id.namespace
+            for info in self._model.models.values()
+            if info.namespace_uri in shipped_namespaces
+            for permission in info.role_permissions
+        )
         for uri in sorted(self._external):
             if uri not in referenced:
                 report.warnings.append(

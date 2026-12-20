@@ -574,6 +574,9 @@ class TestStrictnessStaysStrict:
         with pytest.raises(ValueError, match="not empty"):
             LinkerConfig(**base, external=["  "])  # type: ignore[arg-type]
         assert LinkerConfig(**base, external=[DI_NS, DI_NS]).external == [DI_NS]  # type: ignore[arg-type]
+        assert LinkerConfig(**base, external=["urn:vendor:model"]).external == [
+            "urn:vendor:model"
+        ]  # type: ignore[arg-type]
 
     def test_a_modeluri_without_the_trailing_slash_is_the_same_dependency(self) -> None:
         # OPC 10000-5 writes a namespace URI with a trailing '/'.  A config that leaves it off

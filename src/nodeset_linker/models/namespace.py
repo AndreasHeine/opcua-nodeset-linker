@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from nodeset_linker.models.identifiers import UA_NAMESPACE_URI
+from nodeset_linker.models.identifiers import UA_NAMESPACE_URI, ExpandedNodeId
 
 #: The XML namespace the NodeSet serialization is defined in (OPC 10000-6,
 #: ``UANodeSet.xsd``).  Documents written in the older ``http://opcfoundation.org/UA/``
@@ -23,6 +23,14 @@ class Namespace:
     publication_date: str | None = None
     xml_schema_uri: str | None = None
     model_version: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RolePermission:
+    """One RolePermission entry with a namespace-resolved RoleId."""
+
+    role_id: ExpandedNodeId
+    permissions: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +53,9 @@ class ModelInfo:
     the child entry — not a loaded model — is the only place its version claim lives.
     """
 
+    role_permissions: tuple[RolePermission, ...] = ()
+    access_restrictions: int | None = None
+
 
 @dataclass(frozen=True, slots=True)
 class DocumentInfo:
@@ -55,6 +66,10 @@ class DocumentInfo:
     models: tuple[ModelInfo, ...] = ()
     server_uris: tuple[str, ...] = ()
     """The ``ServerUris`` table: entry *n* (1-based) is the ``ServerIndex`` of ``svr=<n>``."""
+    extensions_xml: tuple[str, ...] = ()
+    """Opaque root-level ``UANodeSet/Extensions`` entries from this source document."""
+    extension_namespaces: tuple[str, ...] = ()
+    """Owned NamespaceUri for each parallel entry in ``extensions_xml``."""
 
 
 def alias_from_uri(uri: str) -> str | None:

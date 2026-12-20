@@ -90,6 +90,30 @@ class TestGraphConstruction:
         graph = graph_of([structure, make_data_type("JobStateEnum", 2002)])
         assert node_id(2002) in [t for t, _ in graph.out_edges(node_id(2001))]
 
+    def test_role_permissions_become_dependency_edges(self) -> None:
+        from dataclasses import replace
+
+        from nodeset_linker.models.namespace import RolePermission
+
+        source = replace(make_object("Source", 1), role_permissions=(RolePermission(node_id(2), 1),))
+        graph = graph_of([source, make_object("CustomRole", 2)])
+
+        targets = {target for target, _ in graph.out_edges(node_id(1))}
+        assert node_id(2) in targets
+
+    def test_model_role_permissions_are_dependencies_of_its_nodes(self) -> None:
+        from nodeset_linker.models.namespace import ModelInfo, RolePermission
+
+        model = build_model([make_object("Source", 1), make_object("CustomRole", 2)])
+        model.models[UA_NS] = ModelInfo(
+            namespace_uri=UA_NS, role_permissions=(RolePermission(node_id(2), 1),)
+        )
+
+        graph = SemanticGraph.from_model(model)
+
+        targets = {target for target, _ in graph.out_edges(node_id(1))}
+        assert node_id(2) in targets
+
     def test_duplicate_node_rejected(self) -> None:
         graph = SemanticGraph()
         graph.add_node(make_object("A", 1))

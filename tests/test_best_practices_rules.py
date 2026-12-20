@@ -655,6 +655,42 @@ class TestNamespaceMetadata:
         assert rules == {"BP-Namespace-MetadataConflict", "BP-Namespace-ModelPrecedence"}
         assert not diff.breaking
 
+    def test_model_role_permission_and_access_conflicts_are_reported(self, tmp_path) -> None:
+        first = tmp_path / "a.xml"
+        second = tmp_path / "b.xml"
+        template = (
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            f'<NamespaceUris><Uri>{Machinery_NS}</Uri></NamespaceUris>'
+            '<Models><Model ModelUri="' + Machinery_NS + '" AccessRestrictions="{access}">'
+            '<RolePermissions><RolePermission Permissions="{permissions}">i=15644'
+            '</RolePermission></RolePermissions></Model></Models></UANodeSet>'
+        )
+        first.write_text(template.format(access=1, permissions=1), encoding="utf-8")
+        second.write_text(template.format(access=2, permissions=2), encoding="utf-8")
+
+        model = load_nodesets([first, second])
+        diff = diff_models(model, model)
+
+        assert {
+            delta.verdict.rule_id for delta in diff.namespaces[0].metadata
+        } == {"BP-Namespace-ModelPrecedence"}
+
+    def test_default_model_access_restrictions_do_not_conflict(self, tmp_path) -> None:
+        first = tmp_path / "without-default.xml"
+        second = tmp_path / "with-default.xml"
+        template = (
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            f'<NamespaceUris><Uri>{Machinery_NS}</Uri></NamespaceUris>'
+            '<Models><Model ModelUri="' + Machinery_NS + '"{attribute}/></Models>'
+            '</UANodeSet>'
+        )
+        first.write_text(template.format(attribute=""), encoding="utf-8")
+        second.write_text(template.format(attribute=' AccessRestrictions="0"'), encoding="utf-8")
+
+        model = load_nodesets([first, second])
+
+        assert not diff_models(model, model).namespaces
+
     def test_namespace_metadata_reaches_the_json_report(self) -> None:
         payload = json.loads(json_text(diff_metadata({"version": "1.0.1"}, {"version": "1.0.2"})))
         entry = payload["namespace_changes"][0]

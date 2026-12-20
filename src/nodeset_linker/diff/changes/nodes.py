@@ -139,14 +139,16 @@ def _node_changes(
                 verdict=verdict("attributes"),
             )
         )
-    if old_node.role_permissions_xml != new_node.role_permissions_xml:
+    old_role_permissions = _role_permission_signature(old_node)
+    new_role_permissions = _role_permission_signature(new_node)
+    if old_role_permissions != new_role_permissions:
         changes.append(
             Change(
                 area="node",
                 kind="attributes",
                 subject="RolePermissions",
-                old=_joined(old_node.role_permissions_xml) or None,
-                new=_joined(new_node.role_permissions_xml) or None,
+                old=_role_permissions_text(old_node),
+                new=_role_permissions_text(new_node),
                 verdict=verdict("role_permissions"),
             )
         )
@@ -407,6 +409,30 @@ def _symmetric_change(old_node: UANode, new_node: UANode) -> Change | None:
         new=new_value,
         verdict=verdict("attributes", RuleContext(symmetric_flip=True)),
     )
+
+def _role_permission_signature(node: UANode) -> tuple[object, ...]:
+    """Use resolved RoleIds so document-local namespace reindexing does not change semantics."""
+    if node.role_permissions:
+        return (
+            "resolved",
+            *sorted(
+                (permission.role_id.as_xml(), permission.permissions)
+                for permission in node.role_permissions
+            ),
+        )
+    return ("serialized", *node.role_permissions_xml)
+
+
+def _role_permissions_text(node: UANode) -> str | None:
+    if node.role_permissions:
+        return _joined(
+            tuple(
+                f"{permission.role_id.as_xml()} ({permission.permissions})"
+                for permission in node.role_permissions
+            )
+        ) or None
+    return _joined(node.role_permissions_xml) or None
+
 
 def _normalized_extension(values: Sequence[str]) -> tuple[str, ...]:
     """Extension content with XML formatting removed (§3.2.17).

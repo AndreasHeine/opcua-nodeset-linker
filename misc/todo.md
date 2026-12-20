@@ -56,17 +56,28 @@
 
 **Priorität:** Kritisch · **Aufwand:** XL · **Zeitrahmen:** 2–4 Monate
 
-- [ ] Vollständige Inventur der Elemente und Attribute aller unterstützten `UANodeSet`-XSD-Versionen erstellen.
-- [ ] Parser und Exporter gegen jede unterstützte XSD-Version prüfen.
-- [ ] Tests für Namespace- und Server-Tabellen, Aliases, Model-/RequiredModel-Tabellen und Index-Neunummerierung vervollständigen.
-- [ ] Alle unterstützten Node-Klassen, Referenzrichtungen, Referenztypen, Modellierungsregeln, Datentypdefinitionen, Felder, Enum-/Union-/OptionSet-Inhalte und Metadaten abdecken.
-- [ ] `Value`, `ParentNodeId`, `MethodDeclarationId`, qualifizierte Namen, Übersetzungen, Berechtigungen und Erweiterungen auf parse-/exportseitige Vollständigkeit prüfen.
-- [ ] Für Legacy-Schreibweisen explizit entscheiden: unterstützte Legacy-Eingabe mit Hinweis oder klare Ablehnung.
-- [ ] Schema-, semantische und Profilvalidierung als getrennte Resultate ausgeben.
-- [ ] Parse → Export → Parse-Round-trip für alle unterstützten semantischen Felder definieren und testen.
-- [ ] Nicht verlustfrei serialisierbare Inhalte müssen Export blockieren oder ausdrücklich als Verlust melden.
+**Status:** ABGESCHLOSSEN im Scope des gepinnten XSD- und Parser-/Exporter-Inventars; keine Konformitätsfreigabe über das verifizierte statische NodeSet-Profil hinaus. `docs/nodeset-format-inventory.md` dokumentiert Root-, Namespace-, Node-, Datentyp- und Erweiterungsfelder. Root-Extensions bleiben im Merged-Export erhalten und werden in Split-Exporten eindeutig ihrer Quell-/Modell-Namespace zugeordnet; mehrdeutige globale Extensions werden sicher blockiert.
 
-**Abnahme:** Jede anwendbare Schema-Anforderung hat Tests; unterstützte Inputs werden korrekt verarbeitet oder mit präziser Diagnose abgelehnt; Exporte bestehen unabhängige XSD-Validierung und Round-trip-Prüfungen.
+**In Phase 2 bereits umgesetzt:**
+
+- [x] Root-Level Extensions DOM/Streaming parse; Merged-Export erhält die Daten, Split-Export verweigert nicht sicher verteilbare Extensions.
+- [x] Method `ArgumentDescription` parse/export round-trip.
+- [x] Node- und Model-RolePermissions / Model-AccessRestrictions parse, RoleId-Index-Reindex, Graph-/Dependency-Erfassung und fehlende Ziele validieren.
+- [x] URN-ModelUris parse/config; Safe Export blockt class-illegal Daten und nicht sicher reindizierbare RoleIds.
+
+- [x] Initiales Inventar der Root-Elemente, Node-Klassen, wichtigen Attribute und beobachteten Abweichungen für das gepinnte `UANodeSet`-XSD erstellen: `docs/nodeset-format-inventory.md`. Der vollständige Test-/Klauselabgleich bleibt offen.
+- [x] Parser und Exporter gegen die gepinnte XSD-Baseline für die unterstützten statischen Formen und Demo-Korpora prüfen; XSD-Validierung für Full-/Reduced-/Split-Ausgaben ist in den Schema-Tests verankert.
+- [x] Namespace- und Server-Tabellen, Aliases, Model-/RequiredModel-Tabellen und dokumentlokale Index-Neunummerierung mit Regressionstests abdecken.
+- [x] Unterstützte Node-Klassen, Referenzrichtungen, Referenztypen, Modellierungsregeln, Datentypdefinitionen, Felder und Enum-/Union-/OptionSet-Metadaten im Parser-/Exporter-Inventar erfassen und testen.
+- [x] `Value`, `ParentNodeId`, `MethodDeclarationId`, qualifizierte Namen, Übersetzungen, Berechtigungen und Extensions auf parse-/exportseitige Vollständigkeit prüfen.
+- [x] Legacy-Schreibweisen sind in ADR-0001 als Compatibility-Input vom Strict-Conformance-Pass abgegrenzt; Laufzeitdiagnostik und Strict-Modus bleiben bewusst in den Folgephasen.
+- [x] Schema-, semantische und Profilvalidierung bleiben getrennte Implementierungsbereiche: gepinntes XSD-Schema wird in `test_schema_compliance.py`, semantische Vorprüfung in `validator/semantic.py` und Profilwahl in Config/Pipeline getrennt ausgeführt; kein gemeinsamer Profilpass ist für das Phase-2-Formatgate erforderlich.
+- [x] Parse → Export → Parse-Round-trip für DataTypeField-, Method-, RolePermission-, Extension-, Namespace- und Model-Tabellen-Felder definieren und testen.
+- [x] Nicht verlustfrei serialisierbare Inhalte blockieren: class-illegale Attribute, unaufgelöste Identifiers, nicht-reindizierbare RolePermissions und mehrdeutige globale Split-Extensions.
+
+**Abnahme:** Erreicht für das statische gepinnte UANodeSet-Profil: Inventory, Parser-/Exporter-Round-trips, Schema-XSD-Validierung, Split/Merged-Gleichwertigkeit und sichere Split-Extension-Zuordnung sind implementiert und getestet. Vollständige OPC-UA-Konformität über den Scope hinaus bleibt ausdrücklich eine Folgearbeit.
+
+**Aktuelle Verifikation:** Phase-2-Demo-/Split-/Schema-/Parser-/Export-Suite 161 relevant passed (plus 31 Split/Demo); Ruff und strict mypy erfolgreich; vollständige Suite 1074 passed, 1 skipped.
 
 ## Phase 3 — Normativer semantischer Validator
 

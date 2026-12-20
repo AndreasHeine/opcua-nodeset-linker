@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from tests.conftest import (
     DATA,
@@ -14,7 +16,7 @@ from tests.conftest import (
 )
 
 from nodeset_linker.models.identifiers import ExpandedNodeId, QualifiedName
-from nodeset_linker.models.namespace import ModelInfo
+from nodeset_linker.models.namespace import ModelInfo, RolePermission
 from nodeset_linker.models.node import Reference, UADataType, UANode
 from nodeset_linker.models.node_class import NodeClass, NodeRole
 from nodeset_linker.repository.model import build_model
@@ -43,6 +45,27 @@ class TestValidation:
         report = validate_model(model)
         assert not report.ok
         assert any(f.code == "REF_TARGET_MISSING" for f in report.errors)
+
+    def test_missing_node_role_permission_target_is_an_error(self) -> None:
+        node = replace(
+            make_object("A", 1), role_permissions=(RolePermission(node_id(999), 1),)
+        )
+        report = validate_model(build_model([node]))
+        assert any(f.code == "ROLE_PERMISSION_TARGET_MISSING" for f in report.errors)
+
+    def test_missing_model_role_permission_target_is_an_error(self) -> None:
+        namespace = UA_NS
+        model = build_model([make_object("A", 1)])
+        model.models[namespace] = ModelInfo(
+            namespace_uri=namespace,
+            role_permissions=(RolePermission(node_id(999), 1),),
+        )
+
+        report = validate_model(model)
+
+        assert any(
+            finding.code == "MODEL_ROLE_PERMISSION_TARGET_MISSING" for finding in report.errors
+        )
 
     def test_type_definition_class_mismatch(self) -> None:
         variable = make_variable("V", 1, refs=ref("HasTypeDefinition", 2))
