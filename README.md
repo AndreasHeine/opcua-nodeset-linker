@@ -16,6 +16,21 @@ Reduced exports can leave declared external models to be supplied by the importi
 signatures — see [Release policy](#release-policy)); verdict severities and the exit-code default can
 still move until `1.0.0`.
 
+## Nodeset Conformance Scope
+
+The bundled `UANodeSet.xsd` identifies itself as Model Version `1.05.04` (PublicationDate
+`2024-12-01`). This is the current schema-validation baseline, not a claim of complete OPC UA
+semantic conformance. Input XSD validation is opt-in; ordinary semantic validation and the
+OPC 11030 best-practice profile are separate checks.
+
+The engineering target for the first full, independently reviewed conformance profile is OPC
+10000-3 `1.05.06`, OPC 10000-5 `1.05.06`, and OPC 10000-6 `1.05.07`. Those editions define the
+planned scope; they do **not** mean the current beta already conforms to every requirement.
+OPC 11030 is treated as non-normative best practice. No blanket Companion Specification
+conformance is claimed; any future profile must be individually named and versioned. This project
+does not claim OPC UA server, client, runtime, or product certification.
+
+See the [conformance scope, clause matrix, and release gates](docs/conformance-scope.md).
 
 For the broader project vision and target users, see the [project exposé](docs/expose.md).
 
