@@ -29,6 +29,7 @@ from nodeset_linker.models.node import (
     StructureField,
     UADataType,
     UANode,
+    UAReferenceType,
     UAVariableType,
     UnionAlternative,
 )
@@ -87,6 +88,20 @@ def notifier_object(browse: str, number: int, refs: tuple[Reference, ...] = ()) 
     """An Object with the SubscribeToEvents bit set (§7.17 event sources)."""
     return replace(
         make_object(browse, number, refs), attributes={"EventNotifier": "1"}
+    )
+
+
+#: A namespace outside zero, for vendor ReferenceType declarations.
+VENDOR_NS = "http://example.org/vendor/"
+
+
+def vendor_reference_type(
+    browse: str, number: int, refs: tuple[Reference, ...] = ()
+) -> UAReferenceType:
+    """A ReferenceType declared in a vendor namespace — not namespace zero."""
+    return replace(
+        make_reference_type(browse, number, refs),
+        node_id=node_id(number, VENDOR_NS),
     )
 
 
@@ -4024,3 +4039,180 @@ class TestEventSourceConstraints:
             f.code == "HASEVENTSOURCE_CYCLE_INDETERMINATE" for f in report.indeterminate
         )
         assert not any(f.code == "HASEVENTSOURCE_CYCLE" for f in report.errors)
+
+
+class TestSubtypeConstraintInheritance:
+    """§5.3.3.3(3): NodeClass constraints are inherited by declared subtypes."""
+
+    def test_vendor_subtype_of_has_component_inherits_rules(self) -> None:
+        vendor = vendor_reference_type("VendorComponent", 9001, ref("HasSubtype", 47))
+        vendor_ref = Reference(reference_type=node_id(9001, VENDOR_NS), target=node_id(2))
+
+        # An ObjectType target violates the inherited HasComponent target rule.
+        holder = replace(make_object("Src", 1), references=(vendor_ref,))
+        report = validate_model(build_model([vendor, holder, make_object_type("Tgt", 2)]))
+        assert any(f.code == "HASCOMPONENT_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        # A Method source toward a Variable target violates the source rule.
+        holder = replace(make_method("Meth", 1), references=(vendor_ref,))
+        report = validate_model(build_model([vendor, holder, make_variable("V", 2)]))
+        assert any(f.code == "HASCOMPONENT_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        # Compliant use stays clean.
+        holder = replace(make_object("Src", 1), references=(vendor_ref,))
+        report = validate_model(build_model([vendor, holder, make_object("Tgt", 2)]))
+        assert not any(f.code.startswith("HASCOMPONENT") for f in report.errors)
+
+    def test_vendor_subtype_of_event_source_family_inherits_rules(self) -> None:
+        event_link = vendor_reference_type("VendorEventLink", 9001, ref("HasSubtype", 36))
+        notifier_link = vendor_reference_type(
+            "VendorNotifierLink", 9002, ref("HasSubtype", 48)
+        )
+        event_ref = Reference(reference_type=node_id(9001, VENDOR_NS), target=node_id(2))
+        notifier_ref = Reference(
+            reference_type=node_id(9002, VENDOR_NS), target=node_id(2)
+        )
+
+        # A Variable source violates the inherited §7.17 source rule.
+        holder = replace(make_variable("V", 1), references=(event_ref,))
+        report = validate_model(build_model([event_link, holder, make_object("T", 2)]))
+        assert any(
+            f.code == "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+        # A subscribed Object source is clean under either family member.
+        holder = replace(
+            notifier_object("Sub", 1), references=(event_ref, notifier_ref)
+        )
+        report = validate_model(
+            build_model(
+                [event_link, notifier_link, holder, notifier_object("T", 2)]
+            )
+        )
+        assert not any(
+            f.code.startswith("HASEVENTSOURCE")
+            or f.code.startswith("HASNOTIFIER")
+            or f.code.startswith("OBJECT_EVENT")
+            for f in report.errors
+        )
+
+        # An unsubscribed Object source reports the notifier bit under the
+        # vendor type's name.
+        holder = replace(make_object("Plain", 1), references=(notifier_ref,))
+        report = validate_model(build_model([notifier_link, holder, make_object("T", 2)]))
+        required = [
+            f
+            for f in report.errors
+            if f.code == "OBJECT_EVENT_NOTIFIER_REQUIRED"
+            and "VendorNotifierLink" in f.message
+        ]
+        assert len(required) == 1
+
+        # §7.18 does not repeat the ObjectType exception — and neither does its
+        # inheritance: an ObjectType may not source a HasNotifier subtype.
+        holder = replace(make_object_type("DeclType", 1), references=(notifier_ref,))
+        report = validate_model(build_model([notifier_link, holder, make_object("T", 2)]))
+        assert any(f.code == "HASNOTIFIER_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        # The HasEventSource exception IS inherited: an ObjectType may source
+        # its subtype toward an InstanceDeclaration it contains.
+        declaration = replace(
+            make_variable("<Decl>", 2),
+            references=(
+                Reference(
+                    target=node_id(1),
+                    reference_type=node_id(47),
+                    type_name="HasComponent",
+                    is_forward=False,
+                ),
+            ),
+        )
+        holder = replace(make_object_type("DeclType", 1), references=(event_ref,))
+        report = validate_model(build_model([event_link, holder, declaration]))
+        assert not any(
+            f.code == "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+    def test_vendor_subtype_lineage_indeterminate(self) -> None:
+        # A base outside namespace zero that the model does not declare leaves
+        # the lineage open: INDETERMINATE instead of a silent pass.  (An
+        # namespace-zero base is the standard space whether or not the document
+        # declares it, mirroring _standard_reference_number.)
+        stray = vendor_reference_type(
+            "StrayLink",
+            9001,
+            (
+                Reference(
+                    target=node_id(999, VENDOR_NS),
+                    type_name="HasSubtype",
+                    is_forward=False,
+                ),
+            ),
+        )
+        stray_ref = Reference(reference_type=node_id(9001, VENDOR_NS), target=node_id(2))
+        first = replace(make_object("A", 1), references=(stray_ref,))
+        second = replace(make_object("B", 3), references=(stray_ref,))
+        report = validate_model(build_model([stray, first, second, make_object("T", 2)]))
+        indeterminate = [
+            f
+            for f in report.indeterminate
+            if f.code == "SUBTYPE_CONSTRAINT_INDETERMINATE"
+        ]
+        # Once per vendor type, not once per use.
+        assert len(indeterminate) == 1
+        assert not any(f.code.endswith("_CLASS_MISMATCH") for f in report.errors)
+
+    def test_vendor_subtype_without_policed_ancestor_is_not_policed(self) -> None:
+        # HierarchicalReferences (i=33) carries no §7 matrix arm of its own,
+        # but the hierarchical classification itself is inherited: a self-loop
+        # through a subtype still trips §7.3.  The standard chain is declared
+        # so the lineage walks finish.
+        references_root = make_reference_type("References", 31)
+        hierarchical = make_reference_type(
+            "HierarchicalReferences", 33, ref("HasSubtype", 31)
+        )
+        hier = vendor_reference_type("VendorHier", 9001, ref("HasSubtype", 33))
+        holder = replace(
+            make_object("A", 1),
+            references=(
+                Reference(reference_type=node_id(9001, VENDOR_NS), target=node_id(1)),
+            ),
+        )
+        report = validate_model(
+            build_model([references_root, hierarchical, hier, holder])
+        )
+        assert any(f.code == "HIERARCHICAL_SELF_REFERENCE" for f in report.errors)
+        assert not any(
+            f.code.endswith("_CLASS_MISMATCH") or "INDETERMINATE" in f.code
+            for f in report.errors + report.indeterminate
+        )
+
+        # A vendor type whose chain ends without reaching namespace zero is an
+        # invalid hierarchy owned by the ReferenceType checks — the matrix does
+        # not guess a rule for it.
+        rootless = vendor_reference_type("Rootless", 9002)
+        holder = replace(
+            make_object("A", 1),
+            references=(
+                Reference(reference_type=node_id(9002, VENDOR_NS), target=node_id(2)),
+            ),
+        )
+        report = validate_model(build_model([rootless, holder, make_object("B", 2)]))
+        assert any(f.code == "REFTYPE_SUPERTYPE_MISSING" for f in report.errors)
+        assert not any(f.code.endswith("_CLASS_MISMATCH") for f in report.errors)
+
+        # A name-only reference to an unknown vendor name stays unguessed.
+        holder = replace(
+            make_object("A", 1),
+            references=(
+                Reference(
+                    reference_type=None, type_name="TotallyVendor", target=node_id(2)
+                ),
+            ),
+        )
+        report = validate_model(build_model([holder, make_object("B", 2)]))
+        assert not any(
+            f.code.endswith("_CLASS_MISMATCH")
+            or f.code == "SUBTYPE_CONSTRAINT_INDETERMINATE"
+            for f in report.errors + report.indeterminate
+        )

@@ -389,9 +389,11 @@ class SemanticValidator:
         ] = {}
         self._hierarchical_parents: dict[ExpandedNodeId, set[ExpandedNodeId]] = {}
         self._hierarchical_parents_loaded = False
+        self._standard_ancestor_cache: dict[ExpandedNodeId, tuple[int | None, bool]] = {}
 
     def validate(self) -> ValidationReport:
         self._method_signature_cache.clear()
+        self._standard_ancestor_cache.clear()
         report = ValidationReport()
         self._check_reference_targets(report)
         self._check_modelling_rules(report)
@@ -980,6 +982,50 @@ class SemanticValidator:
                 pending.append(base)
         return None if unresolved else False
 
+    def _standard_ancestor(self, type_id: ExpandedNodeId) -> tuple[int | None, bool]:
+        """The nearest standard ancestor of a declared ReferenceType, when decidable.
+
+        Returns ``(number, undecidable)``: ``number`` is the namespace-zero numeric
+        id of the nearest standard ancestor along the declared HasSubtype chain —
+        §5.3.3.3(3) inherits NodeClass constraints to subtypes, so the §7 matrix
+        polices a vendor ReferenceType through it.  ``undecidable`` marks a chain
+        that cannot finish (a base is missing or external); a chain that ends at a
+        declared non-standard ReferenceType without reaching namespace zero is an
+        invalid hierarchy owned by the subtype checks and reports ``(None, False)``.
+        """
+        cached = self._standard_ancestor_cache.get(type_id)
+        if cached is not None:
+            return cached
+        node = self._resolve(type_id)
+        if node is None or node.node_class is not NodeClass.REFERENCE_TYPE:
+            result: tuple[int | None, bool] = (None, False)
+            self._standard_ancestor_cache[type_id] = result
+            return result
+        seen: set[ExpandedNodeId] = set()
+        pending: list[ExpandedNodeId] = list(self._bases_of(node))
+        undecidable = False
+        number: int | None = None
+        while pending and number is None:
+            base_id = pending.pop()
+            if base_id in seen:
+                continue
+            seen.add(base_id)
+            if (
+                base_id.namespace == UA_NAMESPACE_URI
+                and base_id.server_uri is None
+                and base_id.identifier.numeric is not None
+            ):
+                number = base_id.identifier.numeric
+                break
+            base = self._resolve(base_id)
+            if base is None:
+                undecidable = True
+                continue
+            pending.extend(self._bases_of(base))
+        result = (number, undecidable and number is None)
+        self._standard_ancestor_cache[type_id] = result
+        return result
+
     def _report_event_notifier_source(
         self, report: ValidationReport, source: UANode, type_label: str
     ) -> None:
@@ -1034,21 +1080,25 @@ class SemanticValidator:
     def _check_reference_class_constraints(self, report: ValidationReport) -> None:
         """Source/target NodeClass constraints of standard ReferenceTypes (Part 3 §7).
 
-        Only the standard types are policed, keyed on their resolved namespace-zero
-        identifier; constraints inherited by custom subtypes are a documented
-        follow-up.  Endpoints that are missing or external are left to the reference
-        checks instead of guessed here.  A class-mismatch finding is reported per
-        written reference, so an edge a document writes from both ends can appear
-        twice; only the attribute-based notifier-bit finding is deduplicated per
-        source node.  The GeneratesEvent *source* rule is a
-        warning: the pinned official MachineTool corpus itself sources it from
-        Objects, so such a deviation stays visible without blocking the gate
-        (§7.15, Phase 4 adjudication).
+        The standard types are policed, keyed on their resolved namespace-zero
+        identifier; §5.3.3.3(3) inherits NodeClass constraints to declared
+        subtypes, so a vendor ReferenceType is policed through its nearest
+        standard ancestor, and an ancestor walk that cannot finish leaves the
+        inherited rules unverified (INDETERMINATE) instead of guessing.  A vendor
+        identifier merely sharing a standard browse name stays out.  Endpoints
+        that are missing or external are left to the reference checks instead of
+        guessed here.  A class-mismatch finding is reported per written
+        reference, so an edge a document writes from both ends can appear twice;
+        only the attribute-based notifier-bit finding is deduplicated per source
+        node.  The GeneratesEvent *source* rule is a warning: the pinned official
+        MachineTool corpus itself sources it from Objects, so such a deviation
+        stays visible without blocking the gate (§7.15, Phase 4 adjudication).
         """
         # The SubscribeToEvents bit is a node attribute, so the §7.17 source-bit
         # finding is reported once per source node and family member even when
         # the same edge is written from both ends.
         reported_notifier_sources: set[tuple[ExpandedNodeId, int]] = set()
+        undecided_inheritance: dict[ExpandedNodeId, UANode] = {}
         for node in self._model.iter_nodes():
             for reference in node.references:
                 source_id = node.node_id if reference.is_forward else reference.target
@@ -1064,13 +1114,37 @@ class SemanticValidator:
                         )
                     )
                 number = self._standard_reference_number(reference)
+                vendor_type_id = reference.reference_type
+                inherited = False
+                if number is None and vendor_type_id is not None:
+                    # §5.3.3.3(3): NodeClass constraints are inherited by declared
+                    # subtypes, so a vendor ReferenceType is policed through its
+                    # nearest standard ancestor.
+                    ancestor, undecidable = self._standard_ancestor(vendor_type_id)
+                    if undecidable:
+                        undecided_inheritance.setdefault(vendor_type_id, node)
+                    elif ancestor is not None:
+                        number, inherited = ancestor, True
                 if number is None:
                     continue
                 source = node if reference.is_forward else self._resolve(source_id)
                 if source is not None and source.node_class is NodeClass.REFERENCE_TYPE:
                     continue  # REFTYPE_SOURCE_REFERENCE_FORBIDDEN owns ReferenceType sources.
                 target = self._resolve(target_id)
-                type_label = reference.type_name or f"i={number}"
+                if inherited and vendor_type_id is not None:
+                    # Name the vendor type in messages; the finding code still
+                    # identifies the inherited standard rule.
+                    vendor = self._resolve(vendor_type_id)
+                    type_label = (
+                        reference.type_name
+                        or (
+                            vendor.browse_name.name
+                            if vendor is not None
+                            else str(vendor_type_id)
+                        )
+                    )
+                else:
+                    type_label = reference.type_name or f"i={number}"
                 match number:
                     case 35:  # §7.11 Organizes: Object, ObjectType or View sources.
                         if source is not None and source.node_class not in {
@@ -1413,6 +1487,16 @@ class SemanticValidator:
                                         node.node_id,
                                     )
                                 )
+        for type_id, holder in undecided_inheritance.items():
+            report.indeterminate.append(
+                Finding(
+                    "SUBTYPE_CONSTRAINT_INDETERMINATE",
+                    f"cannot determine whether {type_id} inherits the source/target class "
+                    "rules of a standard ReferenceType — its HasSubtype lineage does not "
+                    f"finish — so references of {holder.browse_name.name} stay unverified",
+                    holder.node_id,
+                )
+            )
 
     def _check_event_source_cycles(self, report: ValidationReport) -> None:
         """Part 3 §7.17: the HasEventSource family must never loop.
