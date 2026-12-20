@@ -46,6 +46,7 @@
 
 - **Laufzeit/Services/Security** (Part 4, Server-Verhalten): nicht im Kernumfang — keine Regel, keine Diagnose possible; `docs/conformance-scope.md` §3.
 - **„generates events"** (§7.17): statisch nicht entscheidbar — dokumentierte Lücke statt `INDETERMINATE`, weil weder erfüllt noch verletzt entscheidbar.
+- **Refinement-Identitäts- und Feld-Bedingungen** (§7.22/§7.24–§7.29: das „identische DataType" ohne Subtypen, die Optionalitäts-/Strukturtype-Bedingungen der FieldDescription-Familie, die BrowseName-/DataType-/ValueRank-Anpassungen): bewusst nicht erzwungen — die Refinement-Prüfung deckt dafür Quell-/Zielklassen, Kardinalität und Lineage ab, nicht die aufgezeichneten Identitäts-/Feld-Bedingungen; sie gehören zur Value/Structure-Brücke (Strukturmetadaten am Refinement-Ziel, Part-5-Darstellung des verfeinerten DataType). Dokumentierter Follow-up in `misc/todo.md` Zeile 105; ein Report darf nicht als Erfolg dieser Bedingungen gelesen werden.
 - **Nicht geladene externe Modelle**: jede betroffene Prüfung meldet `INDETERMINATE` (Zeilen oben markiert), nie ein stiller PASS.
 - **Vollständige Part-Matrix** (jede Klausel von Part 3/5/6 einzeln): diese Matrix deckt die im Validator implementierten Anforderungen ab; die restlichen Klauseln sind über `docs/conformance-scope.md` als offener Arbeitspunkt geführt (todo.md Zeile 104/119-Restbestand).
 - **Unabhängige Gegenprüfung**: Phase-4-Gate; diese Matrix ist ihr Arbeitsauftrag, kein Ersatz.
