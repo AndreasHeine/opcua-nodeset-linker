@@ -37,6 +37,8 @@ STANDARD_DATA_TYPE_IDS: Mapping[str, int] = {
     "UInteger": 28,
     "Enumeration": 29,
     "Image": 30,
+    "IdType": 256,
+    "NumericRange": 291,
 }
 
 STANDARD_DATA_TYPE_NAMES: Mapping[str, str] = {

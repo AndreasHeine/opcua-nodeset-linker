@@ -112,6 +112,8 @@ def make_reference_type(browse: str, number: int, refs: tuple[Reference, ...] = 
         node_class=NodeClass.REFERENCE_TYPE,
         role=NodeRole.BASE_TYPE,
         references=refs,
+        inverse_name=f"Inverse {browse}",
+        attributes={"Symmetric": "false"},
     )
 
 

@@ -77,6 +77,7 @@ REFERENCE_TYPE_NODE_ID = 37
 # spellings readable as legacy input, but always export the standard identifiers.
 MANDATORY_RULE_IDS = {"78": ModellingRule.MANDATORY, "11510": ModellingRule.MANDATORY_PLACEHOLDER}
 OPTIONAL_RULE_IDS = {"80": ModellingRule.OPTIONAL, "11508": ModellingRule.OPTIONAL_PLACEHOLDER}
+OTHER_RULE_IDS = {"83": ModellingRule.EXPOSES_ITS_ARRAY}
 LEGACY_RULE_IDS = {
     "290": ModellingRule.MANDATORY,
     "387": ModellingRule.OPTIONAL,
@@ -86,6 +87,7 @@ LEGACY_RULE_IDS = {
 RULE_IDS: Mapping[str, ModellingRule] = {
     **MANDATORY_RULE_IDS,
     **OPTIONAL_RULE_IDS,
+    **OTHER_RULE_IDS,
     **LEGACY_RULE_IDS,
 }
 
@@ -755,6 +757,7 @@ class NodeSetParser:
         """
         refs: list[Reference] = []
         rule = ModellingRule.NO_RULE
+        has_rule_reference = False
         for refs_el in _children(element, "References"):
             if refs_el.get("TargetId") or refs_el.get("TypeId") or refs_el.get("ReferenceType"):
                 refs.append(self._legacy_reference(refs_el, resolver))
@@ -770,6 +773,17 @@ class NodeSetParser:
                     raise ParseError(f"Reference {raw_type!r} without target")
                 reference_type, type_name = self._reference_type(raw_type, None, resolver)
                 target = resolver.resolve(target_text)
+                is_modelling_rule_reference = type_name == "HasModellingRule" or (
+                    reference_type is not None
+                    and reference_type.namespace == UA_NAMESPACE_URI
+                    and reference_type.identifier.numeric == REFERENCE_TYPE_NODE_ID
+                )
+                if is_modelling_rule_reference:
+                    if has_rule_reference:
+                        raise ParseError(
+                            "node has more than one HasModellingRule reference"
+                        )
+                    has_rule_reference = True
                 parsed_rule = self._modelling_rule(reference_type, type_name, target)
                 if parsed_rule is not None:
                     rule = parsed_rule

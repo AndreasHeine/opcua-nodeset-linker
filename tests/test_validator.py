@@ -9,33 +9,73 @@ from tests.conftest import (
     DATA,
     UA_NS,
     make_data_type,
+    make_method,
     make_object,
     make_object_type,
+    make_reference_type,
     make_variable,
     node_id,
 )
 
-from nodeset_linker.models.identifiers import ExpandedNodeId, QualifiedName
-from nodeset_linker.models.namespace import ModelInfo, RolePermission
-from nodeset_linker.models.node import Reference, UADataType, UANode
-from nodeset_linker.models.node_class import NodeClass, NodeRole
+from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId, QualifiedName
+from nodeset_linker.models.namespace import ModelInfo, Namespace, RolePermission
+from nodeset_linker.models.node import (
+    Definition,
+    EnumValue,
+    FieldMetadata,
+    LocalizedText,
+    OptionSetValue,
+    Reference,
+    StructureField,
+    UADataType,
+    UANode,
+    UAVariableType,
+    UnionAlternative,
+)
+from nodeset_linker.models.node_class import ModellingRule, NodeClass, NodeRole
 from nodeset_linker.repository.model import build_model
 from nodeset_linker.utils.errors import ValidationError
-from nodeset_linker.validator.semantic import SemanticValidator, validate_model
+from nodeset_linker.validator.semantic import (
+    Finding,
+    SemanticValidator,
+    ValidationReport,
+    ValidationState,
+    validate_model,
+)
 
 
 def ref(name: str, target: int) -> tuple[Reference, ...]:
+    reference_type_id = {
+        "HasSubtype": 45,
+        "HasEncoding": 38,
+        "HasTypeDefinition": 40,
+        "HasComponent": 47,
+        "HasProperty": 46,
+        "HasModellingRule": 37,
+    }.get(name, 0)
     return (
         Reference(
-            reference_type=node_id(0, UA_NS), type_name=name, target=node_id(target),
+            reference_type=node_id(reference_type_id, UA_NS), type_name=name,
+            target=node_id(target),
             is_forward=name != "HasSubtype",
         ),
     )
 
 
+def test_validation_report_exposes_four_outcomes() -> None:
+    report = ValidationReport()
+    assert report.state is ValidationState.PASS
+    report.warnings.append(Finding("NOTICE", "review required"))
+    assert report.state is ValidationState.WARNING
+    report.indeterminate.append(Finding("UNKNOWN", "evidence missing"))
+    assert report.state is ValidationState.INDETERMINATE
+    report.errors.append(Finding("INVALID", "requirement violated"))
+    assert report.state is ValidationState.FAIL
+
+
 class TestValidation:
     def test_clean_model_passes(self) -> None:
-        model = build_model([make_object_type("BaseObjectType", 1000)])
+        model = build_model([make_object_type("BaseObjectType", 58)])
         report = validate_model(model)
         assert report.ok
         assert report.errors == []
@@ -45,6 +85,57 @@ class TestValidation:
         report = validate_model(model)
         assert not report.ok
         assert any(f.code == "REF_TARGET_MISSING" for f in report.errors)
+
+    def test_hasproperty_targets_variables_and_properties_cannot_source_hierarchical_refs(
+        self,
+    ) -> None:
+        wrong_target = make_object(
+            "Owner", 1, refs=ref("HasProperty", 2)
+        )
+        report = validate_model(build_model([wrong_target, make_object("NotVariable", 2)]))
+        assert any(f.code == "HASPROPERTY_TARGET_CLASS_MISMATCH" for f in report.errors)
+
+        owner = make_object("Owner", 10, refs=ref("HasProperty", 11))
+        property_node = make_variable(
+            "Property",
+            11,
+            refs=(
+                Reference(target=node_id(10), type_name="HasProperty", is_forward=False),
+                Reference(target=node_id(12), type_name="HasComponent"),
+            ),
+        )
+        child = make_object("Child", 12)
+        report = validate_model(build_model([owner, property_node, child]))
+        assert any(
+            finding.code == "PROPERTY_HIERARCHICAL_SOURCE_FORBIDDEN"
+            for finding in report.errors
+        )
+
+    def test_reference_type_identifier_must_resolve_to_reference_type(self) -> None:
+        namespace = "http://example.org/References/"
+        source = make_object("Source", 1)
+        source = replace(
+            source,
+            references=(
+                Reference(
+                    target=ExpandedNodeId(NodeId.numeric_id(3), namespace),
+                    reference_type=ExpandedNodeId(NodeId.numeric_id(2), namespace),
+                    type_name="HasCustomReference",
+                ),
+            ),
+        )
+        wrong_class = replace(
+            make_object("NotReferenceType", 2),
+            node_id=ExpandedNodeId(NodeId.numeric_id(2), namespace),
+            browse_name=QualifiedName(name="NotReferenceType", namespace_uri=namespace),
+        )
+        target = replace(
+            make_object("Target", 3),
+            node_id=ExpandedNodeId(NodeId.numeric_id(3), namespace),
+            browse_name=QualifiedName(name="Target", namespace_uri=namespace),
+        )
+        report = validate_model(build_model([source, wrong_class, target]))
+        assert any(f.code == "REFERENCE_TYPE_CLASS_MISMATCH" for f in report.errors)
 
     def test_missing_node_role_permission_target_is_an_error(self) -> None:
         node = replace(
@@ -67,6 +158,978 @@ class TestValidation:
             finding.code == "MODEL_ROLE_PERMISSION_TARGET_MISSING" for finding in report.errors
         )
 
+    def test_variable_requires_exactly_one_type_definition(self) -> None:
+        missing = make_variable("Missing", 1)
+        report = validate_model(build_model([missing]))
+        assert any(f.code == "VARIABLE_TYPE_DEFINITION_MISSING" for f in report.errors)
+
+        one = make_variable("One", 1, refs=ref("HasTypeDefinition", 2))
+        extra = make_variable("Extra", 3, refs=ref("HasTypeDefinition", 2) + ref("HasTypeDefinition", 4))
+        report = validate_model(build_model([one, extra, make_object_type("Type", 2), make_object_type("Other", 4)]))
+        assert any(f.code == "VARIABLE_TYPE_DEFINITION_MULTIPLE" for f in report.errors)
+
+    def test_object_requires_exactly_one_object_type_definition(self) -> None:
+        missing = make_object("Missing", 1)
+        report = validate_model(build_model([missing]))
+        assert any(f.code == "OBJECT_TYPE_DEFINITION_MISSING" for f in report.errors)
+
+        valid = make_object("Valid", 2, refs=ref("HasTypeDefinition", 3))
+        object_type = make_object_type("Type", 3)
+        report = validate_model(build_model([valid, object_type]))
+        assert not any(f.code == "OBJECT_TYPE_DEFINITION_MISSING" for f in report.errors)
+        assert not any(f.code == "TYPEDEF_CLASS_MISMATCH" for f in report.errors)
+
+        multiple = make_object(
+            "Multiple", 4,
+            refs=ref("HasTypeDefinition", 3) + ref("HasTypeDefinition", 5),
+        )
+        report = validate_model(build_model([multiple, object_type, make_object_type("Other", 5)]))
+        assert any(f.code == "OBJECT_TYPE_DEFINITION_MULTIPLE" for f in report.errors)
+
+        wrong_class = make_object("WrongClass", 6, refs=ref("HasTypeDefinition", 7))
+        variable_type = UAVariableType(
+            node_id=node_id(7), browse_name=QualifiedName(name="VariableType")
+        )
+        report = validate_model(build_model([wrong_class, variable_type]))
+        assert any(f.code == "TYPEDEF_CLASS_MISMATCH" for f in report.errors)
+
+        abstract_type = replace(object_type, attributes={"IsAbstract": "true"})
+        instance = make_object("Instance", 8, refs=ref("HasTypeDefinition", 3))
+        report = validate_model(build_model([instance, abstract_type]))
+        assert any(f.code == "TYPEDEF_ABSTRACT_INSTANTIATION" for f in report.errors)
+
+        declaration = make_object_type("DeclarationOwner", 9, refs=ref("HasComponent", 8))
+        report = validate_model(build_model([instance, abstract_type, declaration]))
+        assert not any(f.code == "TYPEDEF_ABSTRACT_INSTANTIATION" for f in report.errors)
+
+    def test_method_cannot_use_has_type_definition(self) -> None:
+        method = replace(
+            make_method("Run", 1),
+            references=ref("HasTypeDefinition", 2),
+        )
+        report = validate_model(build_model([method, make_object_type("Type", 2)]))
+        assert any(f.code == "METHOD_TYPE_DEFINITION_FORBIDDEN" for f in report.errors)
+
+    def test_type_nodes_cannot_use_has_type_definition(self) -> None:
+        object_type = make_object_type("BadType", 55, refs=ref("HasTypeDefinition", 58))
+        report = validate_model(
+            build_model([object_type, make_object_type("BaseObjectType", 58)])
+        )
+        assert any(f.code == "TYPEDEF_ON_TYPE_NODE_FORBIDDEN" for f in report.errors)
+
+        data_type = make_data_type("BadDataType", 200, refs=ref("HasTypeDefinition", 24))
+        data_report = validate_model(
+            build_model([data_type, make_data_type("BaseDataType", 24)])
+        )
+        assert any(f.code == "TYPEDEF_ON_TYPE_NODE_FORBIDDEN" for f in data_report.errors)
+
+        reference_type = make_reference_type(
+            "BadReferenceType", 30, refs=ref("HasTypeDefinition", 31)
+        )
+        ref_report = validate_model(build_model([reference_type]))
+        assert any(f.code == "TYPEDEF_ON_TYPE_NODE_FORBIDDEN" for f in ref_report.errors)
+
+        # HasSubtype remains the valid specialization for type nodes.
+        subtype = make_object_type("GoodType", 56, refs=ref("HasSubtype", 58))
+        subtype_report = validate_model(
+            build_model([subtype, make_object_type("BaseObjectType", 58)])
+        )
+        assert not any(
+            f.code == "TYPEDEF_ON_TYPE_NODE_FORBIDDEN" for f in subtype_report.errors
+        )
+
+    def test_retained_modelling_rule_reference_must_target_a_standard_rule_object(self) -> None:
+        reference = Reference(target=node_id(80), type_name="HasModellingRule")
+        valid = build_model([make_object("Subject", 1, refs=(reference,)), make_object("Optional", 80)])
+        report = validate_model(valid)
+        assert not any(
+            finding.code == "MODELLING_RULE_TARGET_CLASS_MISMATCH" for finding in report.errors
+        )
+
+        exposes_its_array = Reference(
+            target=node_id(83), type_name="HasModellingRule"
+        )
+        exposes_report = validate_model(
+            build_model(
+                [
+                    make_object("Subject", 1, refs=(exposes_its_array,)),
+                    make_object("ExposesItsArray", 83),
+                ]
+            )
+        )
+        assert not any(
+            finding.code == "MODELLING_RULE_TARGET_CLASS_MISMATCH"
+            for finding in exposes_report.errors
+        )
+
+        vendor_uri = "urn:example:modelling-rules"
+        custom_rule_id = ExpandedNodeId(NodeId.numeric_id(1), vendor_uri)
+        custom_rule = replace(
+            make_object(
+                "VendorRule",
+                1,
+                refs=(ref("HasTypeDefinition", 77)),
+            ),
+            node_id=custom_rule_id,
+            browse_name=QualifiedName(name="VendorRule", namespace_uri=vendor_uri),
+        )
+        custom_subject = replace(
+            make_object("Subject", 2),
+            references=(Reference(target=custom_rule_id, type_name="HasModellingRule"),),
+        )
+        report = validate_model(
+            build_model([custom_subject, custom_rule, make_object_type("ModellingRuleType", 77)])
+        )
+        assert not any(
+            finding.code in {
+                "MODELLING_RULE_TARGET_CLASS_MISMATCH",
+                "MODELLING_RULE_TARGET_TYPE_MISMATCH",
+            }
+            for finding in report.errors
+        )
+
+        wrong_class = build_model(
+            [make_object("Subject", 1, refs=(reference,)), make_variable("Optional", 80)]
+        )
+        report = validate_model(wrong_class)
+        assert any(
+            finding.code == "MODELLING_RULE_TARGET_CLASS_MISMATCH" for finding in report.errors
+        )
+
+    def test_modelling_rule_subtype_overrides_only_tighten_constraints(self) -> None:
+        base_type = make_object_type(
+            "BaseType", 100, refs=ref("HasComponent", 101)
+        )
+        derived_type = make_object_type(
+            "DerivedType",
+            102,
+            refs=ref("HasSubtype", 100) + ref("HasComponent", 103),
+        )
+        base_declaration = make_variable("Value", 101, rule=ModellingRule.MANDATORY)
+        loosened = make_variable("Value", 103, rule=ModellingRule.OPTIONAL)
+        report = validate_model(
+            build_model([base_type, derived_type, base_declaration, loosened])
+        )
+        assert any(
+            finding.code == "MODELLING_RULE_OVERRIDE_INVALID" for finding in report.errors
+        )
+
+        tightened = replace(loosened, modelling_rule=ModellingRule.MANDATORY)
+        report = validate_model(
+            build_model([base_type, derived_type, base_declaration, tightened])
+        )
+        assert not any(
+            finding.code == "MODELLING_RULE_OVERRIDE_INVALID" for finding in report.errors
+        )
+
+        optional_base = replace(base_declaration, modelling_rule=ModellingRule.OPTIONAL)
+        report = validate_model(
+            build_model([base_type, derived_type, optional_base, loosened])
+        )
+        assert not any(
+            finding.code == "MODELLING_RULE_OVERRIDE_INVALID" for finding in report.errors
+        )
+
+    def test_reference_type_requires_exactly_one_supertype(self) -> None:
+        custom = make_reference_type("Custom", 30)
+        report = validate_model(build_model([custom]))
+        assert any(f.code == "REFTYPE_SUPERTYPE_MISSING" for f in report.errors)
+
+        one = make_reference_type("One", 30, refs=ref("HasSubtype", 31))
+        base = make_reference_type("References", 31)
+        report = validate_model(build_model([one, base]))
+        assert not any(f.code == "REFTYPE_SUPERTYPE_MISSING" for f in report.errors)
+
+        spoofed_root = make_reference_type("References", 36)
+        report = validate_model(build_model([spoofed_root]))
+        assert any(f.code == "REFTYPE_SUPERTYPE_MISSING" for f in report.errors)
+
+        invalid_root = make_reference_type("References", 31, refs=ref("HasSubtype", 32))
+        report = validate_model(build_model([invalid_root, make_reference_type("Child", 32)]))
+        assert any(f.code == "REFTYPE_ROOT_HAS_SUPERTYPE" for f in report.errors)
+
+        duplicate_base = make_reference_type(
+            "DuplicateBase", 84, refs=(*ref("HasSubtype", 31), *ref("HasSubtype", 31))
+        )
+        report = validate_model(build_model([duplicate_base]))
+        assert any(f.code == "REFTYPE_SUPERTYPE_MULTIPLE" for f in report.errors)
+
+    def test_reference_type_only_sources_subtype_and_property_references(self) -> None:
+        invalid = make_reference_type("Custom", 60, refs=ref("HasComponent", 61))
+        report = validate_model(build_model([invalid, make_object("Target", 61)]))
+        assert any(f.code == "REFTYPE_SOURCE_REFERENCE_FORBIDDEN" for f in report.errors)
+
+        valid = make_reference_type("Custom", 62, refs=ref("HasProperty", 63))
+        property_node = make_variable("Property", 63)
+        report = validate_model(build_model([valid, property_node]))
+        assert not any(f.code == "REFTYPE_SOURCE_REFERENCE_FORBIDDEN" for f in report.errors)
+
+    def test_reference_type_symmetry_and_inverse_name_are_consistent(self) -> None:
+        symmetric_with_inverse = replace(
+            make_reference_type("Symmetric", 70),
+            attributes={"Symmetric": "true"},
+            inverse_name="Inverse",
+        )
+        non_symmetric_without_inverse = replace(
+            make_reference_type("NonSymmetric", 71),
+            attributes={"Symmetric": "false"},
+            inverse_name=None,
+        )
+        parent = replace(
+            make_reference_type("Parent", 72, refs=ref("HasSubtype", 31)),
+            attributes={"Symmetric": "false"},
+            inverse_name="Parent inverse",
+        )
+        changed = replace(
+            make_reference_type("Changed", 73, refs=ref("HasSubtype", 72)),
+            attributes={"Symmetric": "true"},
+            inverse_name=None,
+        )
+        report = validate_model(
+            build_model(
+                [
+                    symmetric_with_inverse,
+                    non_symmetric_without_inverse,
+                    parent,
+                    changed,
+                    replace(
+                        make_reference_type("UnknownSymmetry", 74),
+                        attributes={},
+                        inverse_name=None,
+                    ),
+                ]
+            )
+        )
+        codes_found = {finding.code for finding in report.errors}
+        assert "REFTYPE_SYMMETRIC_INVERSE_NAME_FORBIDDEN" in codes_found
+        assert "REFTYPE_INVERSE_NAME_MISSING" in codes_found
+        assert "REFTYPE_SYMMETRY_CHANGED" in codes_found
+
+        abstract_parent = replace(
+            make_reference_type("AbstractParent", 75, refs=ref("HasSubtype", 31)),
+            attributes={"Symmetric": "true", "IsAbstract": "true"},
+            inverse_name=None,
+        )
+        concrete_child = replace(
+            make_reference_type("ConcreteChild", 76, refs=ref("HasSubtype", 75)),
+            attributes={"Symmetric": "false"},
+        )
+        abstract_report = validate_model(build_model([abstract_parent, concrete_child]))
+        assert not any(
+            finding.code == "REFTYPE_SYMMETRY_CHANGED"
+            for finding in abstract_report.errors
+        )
+        assert "REFTYPE_INVERSE_NAME_MISSING" in codes_found
+
+    def test_reference_type_browse_names_are_unique(self) -> None:
+        duplicate_a = make_reference_type("Duplicate", 80)
+        duplicate_b = make_reference_type("Duplicate", 81)
+        other_namespace = replace(
+            make_reference_type("Duplicate", 82),
+            node_id=ExpandedNodeId.parse("nsu=urn:other;i=82"),
+            browse_name=QualifiedName(name="Duplicate", namespace_uri="urn:other"),
+        )
+        report = validate_model(build_model([duplicate_a, duplicate_b, other_namespace]))
+        duplicate_findings = [
+            finding for finding in report.errors if finding.code == "REFTYPE_BROWSENAME_DUPLICATE"
+        ]
+        assert len(duplicate_findings) == 2
+
+    def test_event_source_references_require_subscribe_to_events(self) -> None:
+        event_source = Reference(
+            target=node_id(3),
+            reference_type=node_id(48),
+            type_name="HasNotifier",
+        )
+        invalid = replace(
+            make_object(
+                "Notifier", 1, refs=(*ref("HasTypeDefinition", 58), event_source)
+            ),
+            attributes={"EventNotifier": "0"},
+        )
+        report = validate_model(build_model([invalid, make_object("Target", 3)]))
+        assert any(f.code == "OBJECT_EVENT_NOTIFIER_REQUIRED" for f in report.errors)
+
+        valid = replace(invalid, attributes={"EventNotifier": "1"})
+        report = validate_model(build_model([valid, make_object("Target", 3)]))
+        assert not any(f.code == "OBJECT_EVENT_NOTIFIER_REQUIRED" for f in report.errors)
+
+        unavailable = replace(invalid, attributes={})
+        report = validate_model(build_model([unavailable, make_object("Target", 3)]))
+        assert any(f.code == "OBJECT_EVENT_NOTIFIER_REQUIRED" for f in report.errors)
+
+    def test_single_inheritance_for_object_variable_and_data_types(self) -> None:
+        object_type = make_object_type(
+            "ObjectChild", 40, refs=ref("HasSubtype", 41) + ref("HasSubtype", 42)
+        )
+        object_bases = [make_object_type("ObjectBaseA", 41), make_object_type("ObjectBaseB", 42)]
+        variable_type = replace(
+            UAVariableType(node_id=node_id(43), browse_name=QualifiedName(name="VariableChild")),
+            references=ref("HasSubtype", 44) + ref("HasSubtype", 45),
+        )
+        variable_bases = [
+            UAVariableType(node_id=node_id(number), browse_name=QualifiedName(name=f"VariableBase{number}"))
+            for number in (44, 45)
+        ]
+        data_type = make_data_type(
+            "DataChild", 46, refs=ref("HasSubtype", 47) + ref("HasSubtype", 48)
+        )
+        data_bases = [make_data_type("DataBaseA", 47), make_data_type("DataBaseB", 48)]
+        report = validate_model(
+            build_model([object_type, *object_bases, variable_type, *variable_bases, data_type, *data_bases])
+        )
+        assert sum(f.code == "SUBTYPE_SUPERTYPE_MULTIPLE" for f in report.errors) == 3
+
+        duplicate_object_base = make_object_type(
+            "DuplicateObjectBase", 52,
+            refs=(*ref("HasSubtype", 58), *ref("HasSubtype", 58)),
+        )
+        duplicate = validate_model(build_model([duplicate_object_base]))
+        assert any(f.code == "SUBTYPE_SUPERTYPE_MULTIPLE" for f in duplicate.errors)
+
+        missing = validate_model(
+            build_model(
+                [
+                    make_object_type("MissingObjectBase", 49),
+                    UAVariableType(
+                        node_id=node_id(50), browse_name=QualifiedName(name="MissingVariableBase")
+                    ),
+                    make_data_type("MissingDataBase", 51),
+                ]
+            )
+        )
+        assert sum(f.code == "SUBTYPE_SUPERTYPE_MISSING" for f in missing.errors) == 3
+
+        roots = validate_model(
+            build_model(
+                [
+                    make_object_type("BaseObjectType", 58),
+                    UAVariableType(
+                        node_id=node_id(62), browse_name=QualifiedName(name="BaseVariableType")
+                    ),
+                    make_data_type("BaseDataType", 24),
+                ]
+            )
+        )
+        assert not any(f.code == "SUBTYPE_SUPERTYPE_MISSING" for f in roots.errors)
+
+        invalid_roots = validate_model(
+            build_model(
+                [
+                    make_object_type("BaseObjectType", 58, refs=ref("HasSubtype", 59)),
+                    UAVariableType(
+                        node_id=node_id(62),
+                        browse_name=QualifiedName(name="BaseVariableType"),
+                        references=ref("HasSubtype", 63),
+                    ),
+                    make_data_type("BaseDataType", 24, refs=ref("HasSubtype", 25)),
+                    make_object_type("ChildObjectType", 59),
+                    UAVariableType(node_id=node_id(63), browse_name=QualifiedName(name="ChildVariableType")),
+                    make_data_type("ChildDataType", 25),
+                ]
+            )
+        )
+        assert sum(
+            f.code == "TYPE_HIERARCHY_ROOT_HAS_SUPERTYPE" for f in invalid_roots.errors
+        ) == 3
+
+    def test_symbolic_name_lexical_errors_and_clean_control(self) -> None:
+        good = replace(make_variable("Good", 91), symbolic_name="Good_2")
+        bad = replace(make_variable("Bad", 92), symbolic_name="1starts-with-digit")
+        report = validate_model(build_model([good, bad]))
+        flagged = {
+            finding.node_id
+            for finding in report.errors
+            if finding.code == "SYMBOLIC_NAME_LEXICAL_INVALID"
+        }
+        assert bad.node_id in flagged
+        assert good.node_id not in flagged
+
+    def test_definition_and_field_symbolic_names_use_the_same_lexeme(self) -> None:
+        from nodeset_linker.models.node import FieldMetadata, StructureField
+
+        bad_def = make_data_type(
+            "BadDef",
+            98,
+            definition=Definition(
+                kind="Structure",
+                name="BadDef",
+                symbolic_name="1bad-definition",
+                fields=(
+                    StructureField(
+                        name="ok",
+                        data_type=node_id(24),
+                        metadata=FieldMetadata(symbolic_name="ok_field"),
+                    ),
+                    StructureField(
+                        name="bad",
+                        data_type=node_id(24),
+                        metadata=FieldMetadata(symbolic_name="9bad-field"),
+                    ),
+                ),
+            ),
+        )
+        report = validate_model(build_model([bad_def]))
+        messages = [
+            f.message
+            for f in report.errors
+            if f.code == "SYMBOLIC_NAME_LEXICAL_INVALID"
+        ]
+        # Both the Definition-level and the offending field-level name are flagged;
+        # the well-formed field name is not.
+        assert any("Definition" in m and "1bad-definition" in m for m in messages)
+        assert any("Field 'bad'" in m and "9bad-field" in m for m in messages)
+        assert not any("ok_field" in m for m in messages)
+
+    def test_duplicate_locale_in_display_name_is_an_error(self) -> None:
+        dup = replace(
+            make_object("DupLocale", 94),
+            display_names=(
+                LocalizedText("DupLocale", "en-US"),
+                LocalizedText("DupLocale again", "en-US"),
+            ),
+        )
+        report = validate_model(build_model([dup]))
+        assert any(
+            finding.code == "LOCALIZED_TEXT_LOCALE_DUPLICATE" for finding in report.errors
+        )
+
+        # Distinct locales are the documented multi-language form and stay clean.
+        other = replace(
+            make_object("OtherLocale", 95),
+            display_names=(
+                LocalizedText("OtherLocale", "en-US"),
+                LocalizedText("OtherLocale", "de-DE"),
+            ),
+        )
+        report = validate_model(build_model([other]))
+        assert not any(
+            finding.code == "LOCALIZED_TEXT_LOCALE_DUPLICATE" for finding in report.errors
+        )
+
+    def test_release_status_on_instance_declaration_is_edition_scoped(self) -> None:
+        decl = replace(
+            make_variable("Decl", 96),
+            modelling_rule=ModellingRule.OPTIONAL,
+            attributes={"ReleaseStatus": "Deprecated"},
+        )
+        # Compatibility edition (no target stated): the official 1.04 corpus still
+        # ships this form, so it stays indeterminate instead of becoming an error.
+        compat = validate_model(build_model([decl]))
+        assert any(
+            finding.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION"
+            for finding in compat.indeterminate
+        )
+        assert not any(
+            finding.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION"
+            for finding in compat.errors
+        )
+
+        # Strict edition: the pinned OPC 10000-6 prohibition becomes an error.
+        strict = validate_model(build_model([decl]), model_version_required=True)
+        assert any(
+            finding.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION"
+            for finding in strict.errors
+        )
+
+        # A rule-carrying instance without the field, and a rule-less instance
+        # with the field (not an InstanceDeclaration), are both clean.
+        clean = replace(
+            make_variable("Clean", 97),
+            attributes={"ReleaseStatus": "Deprecated"},
+        )
+        report = validate_model(build_model([clean]))
+        assert not any(
+            finding.code == "RELEASE_STATUS_ON_INSTANCE_DECLARATION"
+            for finding in report.errors + report.indeterminate
+        )
+
+    def test_subtype_references_never_involve_instances(self) -> None:
+        object_type = make_object_type("SpecializedType", 51)
+
+        # The subtype-side declaration: an instance cannot have a supertype.
+        instance = make_object("Instance", 52, refs=ref("HasSubtype", 51))
+        report = validate_model(build_model([object_type, instance]))
+        assert any(f.code == "SUBTYPE_INSTANCE_FORBIDDEN" for f in report.errors)
+
+        # The base-side declaration direction is judged as well.
+        forward_declaring = make_object(
+            "ForwardSource",
+            53,
+            refs=(Reference(target=node_id(51), type_name="HasSubtype", is_forward=True),),
+        )
+        forward_report = validate_model(build_model([object_type, forward_declaring]))
+        assert any(f.code == "SUBTYPE_INSTANCE_FORBIDDEN" for f in forward_report.errors)
+
+        # One logical edge declared from both sides is reported once.
+        mirrored = validate_model(
+            build_model(
+                [
+                    make_object("InstanceA", 54, refs=ref("HasSubtype", 55)),
+                    make_object(
+                        "InstanceB",
+                        55,
+                        refs=(
+                            Reference(
+                                target=node_id(54), type_name="HasSubtype", is_forward=True
+                            ),
+                        ),
+                    ),
+                ]
+            )
+        )
+        assert sum(f.code == "SUBTYPE_INSTANCE_FORBIDDEN" for f in mirrored.errors) == 1
+
+        # Instances are typed through HasTypeDefinition, which stays valid.
+        typed = make_object("Typed", 56, refs=ref("HasTypeDefinition", 51))
+        typed_report = validate_model(build_model([object_type, typed]))
+        assert not any(f.code == "SUBTYPE_INSTANCE_FORBIDDEN" for f in typed_report.errors)
+
+    def test_type_abstractness_requires_boolean_evidence(self) -> None:
+        missing = validate_model(build_model([make_object_type("MissingFlag", 90)]))
+        assert not any(f.code == "TYPE_ABSTRACTNESS_INVALID" for f in missing.errors)
+
+        invalid_type = replace(
+            make_object_type("InvalidFlag", 91), attributes={"IsAbstract": "sometimes"}
+        )
+        invalid = validate_model(build_model([invalid_type]))
+        assert any(f.code == "TYPE_ABSTRACTNESS_INVALID" for f in invalid.errors)
+
+        abstract_variable_type = replace(
+            UAVariableType(
+                node_id=node_id(92), browse_name=QualifiedName(name="AbstractVariableType")
+            ),
+            attributes={"IsAbstract": True},
+        )
+        variable = make_variable("Variable", 93, refs=ref("HasTypeDefinition", 92))
+        report = validate_model(build_model([abstract_variable_type, variable]))
+        assert any(f.code == "TYPEDEF_ABSTRACT_INSTANTIATION" for f in report.errors)
+
+        multi = make_reference_type("Multi", 33, refs=ref("HasSubtype", 34) + ref("HasSubtype", 35))
+        report = validate_model(build_model([multi, make_reference_type("A", 34), make_reference_type("B", 35)]))
+        assert any(f.code == "REFTYPE_SUPERTYPE_MULTIPLE" for f in report.errors)
+
+    def test_model_uri_must_be_declared_in_namespace_table(self) -> None:
+        model = build_model([make_object("A", 1)])
+        model.models["http://example.com/Missing/"] = ModelInfo(
+            namespace_uri="http://example.com/Missing/"
+        )
+        report = validate_model(model)
+        assert any(f.code == "MODEL_URI_NOT_DECLARED" for f in report.errors)
+
+    def test_required_model_uri_must_be_in_namespace_table(self) -> None:
+        owner_uri = "urn:example:owner"
+        dependency_uri = "urn:example:dependency"
+        model = build_model([])
+        model.models[owner_uri] = ModelInfo(
+            namespace_uri=owner_uri,
+            required_models=(UA_NS, dependency_uri),
+        )
+        report = validate_model(model)
+        assert any(f.code == "REQUIRED_MODEL_URI_NOT_DECLARED" for f in report.errors)
+
+        model.namespaces[dependency_uri] = Namespace(uri=dependency_uri)
+        report = validate_model(model)
+        assert not any(f.code == "REQUIRED_MODEL_URI_NOT_DECLARED" for f in report.errors)
+
+    def test_shipped_model_requires_namespace_metadata_type_instance(self) -> None:
+        metadata_properties = [
+            ("NamespaceUri", 10, 12),
+            ("NamespaceVersion", 11, 12),
+            ("NamespacePublicationDate", 12, 13),
+            ("IsNamespaceSubset", 13, 1),
+            ("StaticNodeIdTypes", 14, 256),
+            ("StaticNumericNodeIdRange", 15, 291),
+            ("StaticStringNodeIdPattern", 16, 12),
+        ]
+
+        def property_nodes(items: list[tuple[str, int, int]]) -> list[UANode]:
+            return [
+                replace(
+                    make_variable(
+                        name,
+                        number,
+                        data_type=node_id(type_number),
+                        refs=ref("HasTypeDefinition", 68),
+                    ),
+                    parent_node_id=node_id(1),
+                    value_xml=(
+                        '<Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">'
+                        f"{UA_NS}</String></Value>"
+                        if name == "NamespaceUri"
+                        else None
+                    ),
+                )
+                for name, number, type_number in items
+            ]
+
+        model = build_model(
+            [
+                make_object(
+                    "UA_Metadata",
+                    1,
+                    refs=ref("HasTypeDefinition", 11616),
+                ),
+                make_object_type(
+                    "NamespaceMetadataType", 11616, refs=ref("HasSubtype", 58)
+                ),
+                *property_nodes(metadata_properties),
+            ]
+        )
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(model)
+        assert not any(
+            finding.code in {"MODEL_METADATA_MISSING", "MODEL_METADATA_TYPE_MISMATCH"}
+            for finding in report.errors
+        )
+
+        mismatched_uri_properties = property_nodes(metadata_properties)
+        mismatched_uri_properties[0] = replace(
+            mismatched_uri_properties[0],
+            value_xml=(
+                '<Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">'
+                "urn:wrong:namespace</String></Value>"
+            ),
+        )
+        mismatched_uri = build_model(
+            [
+                make_object("UA_Metadata", 1, refs=ref("HasTypeDefinition", 11616)),
+                make_object_type("NamespaceMetadataType", 11616),
+                *mismatched_uri_properties,
+            ]
+        )
+        mismatched_uri.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(mismatched_uri)
+        assert any(
+            finding.code == "MODEL_METADATA_NAMESPACE_URI_MISMATCH" for finding in report.errors
+        )
+
+        uri_value_unknown = property_nodes(metadata_properties)
+        uri_value_unknown[0] = replace(uri_value_unknown[0], value_xml=None)
+        unknown_uri = build_model(
+            [
+                make_object("UA_Metadata", 1, refs=ref("HasTypeDefinition", 11616)),
+                make_object_type("NamespaceMetadataType", 11616),
+                *uri_value_unknown,
+            ]
+        )
+        unknown_uri.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(unknown_uri)
+        assert any(
+            finding.code == "MODEL_METADATA_NAMESPACE_URI_INDETERMINATE"
+            for finding in report.indeterminate
+        )
+
+        missing = build_model([make_object("Node", 1)])
+        missing.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(missing)
+        assert any(f.code == "MODEL_METADATA_MISSING" for f in report.errors)
+
+        partial = build_model(
+            [
+                make_object(
+                    "UA_Metadata",
+                    1,
+                    refs=ref("HasTypeDefinition", 11616),
+                ),
+                make_object_type("NamespaceMetadataType", 11616),
+                *property_nodes(metadata_properties[:-1]),
+            ]
+        )
+        partial.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(partial)
+        assert any(f.code == "MODEL_METADATA_PROPERTY_MISSING" for f in report.errors)
+
+        wrong_type = property_nodes(metadata_properties)
+        wrong_type[0] = replace(wrong_type[0], data_type=node_id(6))
+        mistyped_property = build_model(
+            [
+                make_object("UA_Metadata", 1, refs=ref("HasTypeDefinition", 11616)),
+                make_object_type("NamespaceMetadataType", 11616),
+                *wrong_type,
+            ]
+        )
+        mistyped_property.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(mistyped_property)
+        assert any(
+            f.code == "MODEL_METADATA_PROPERTY_DATATYPE_MISMATCH" for f in report.errors
+        )
+
+        duplicate_property = build_model(
+            [
+                make_object("UA_Metadata", 1, refs=ref("HasTypeDefinition", 11616)),
+                make_object_type("NamespaceMetadataType", 11616),
+                *property_nodes(metadata_properties),
+                *property_nodes([("NamespaceUri", 17, 12)]),
+            ]
+        )
+        duplicate_property.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(duplicate_property)
+        assert any(f.code == "MODEL_METADATA_PROPERTY_MULTIPLE" for f in report.errors)
+
+        wrong_class = build_model(
+            [
+                make_object("UA_Metadata", 1, refs=ref("HasTypeDefinition", 11616)),
+                make_object_type("NamespaceMetadataType", 11616),
+                replace(make_object("NamespaceUri", 10), parent_node_id=node_id(1)),
+                *property_nodes(metadata_properties[1:]),
+            ]
+        )
+        wrong_class.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(wrong_class)
+        assert any(
+            f.code == "MODEL_METADATA_PROPERTY_CLASS_MISMATCH" for f in report.errors
+        )
+
+        mistyped = build_model([make_object("UA_NamespaceMetadata", 1)])
+        mistyped.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(mistyped)
+        assert any(f.code == "MODEL_METADATA_TYPE_MISMATCH" for f in report.errors)
+
+    def test_model_version_requires_semantic_version_syntax(self) -> None:
+        model = build_model([make_object("A", 1)])
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS, model_version="01.0.0")
+        report = validate_model(model)
+        assert any(f.code == "MODEL_VERSION_SYNTAX" for f in report.errors)
+
+        invalid_date = build_model([make_object("A", 1)])
+        invalid_date.models[UA_NS] = ModelInfo(
+            namespace_uri=UA_NS,
+            model_version="1.0.0",
+            publication_date="not-a-DateTime",
+        )
+        report = validate_model(invalid_date)
+        assert any(f.code == "MODEL_PUBLICATION_DATE_INVALID" for f in report.errors)
+
+    def test_missing_model_version_is_indeterminate(self) -> None:
+        mandatory_properties = (
+            ("NamespaceUri", 12),
+            ("NamespaceVersion", 12),
+            ("NamespacePublicationDate", 13),
+            ("IsNamespaceSubset", 1),
+            ("StaticNodeIdTypes", 256),
+            ("StaticNumericNodeIdRange", 291),
+            ("StaticStringNodeIdPattern", 12),
+        )
+        model = build_model(
+            [
+                make_object("A", 100, refs=ref("HasTypeDefinition", 58)),
+                make_object("UA_Metadata", 200, refs=ref("HasTypeDefinition", 11616)),
+                make_object_type(
+                    "NamespaceMetadataType", 11616, refs=ref("HasSubtype", 58)
+                ),
+                make_object_type("BaseObjectType", 58),
+                UAVariableType(
+                    node_id=node_id(62), browse_name=QualifiedName(name="BaseVariableType")
+                ),
+                UAVariableType(
+                    node_id=node_id(68),
+                    browse_name=QualifiedName(name="PropertyType"),
+                    references=ref("HasSubtype", 62),
+                ),
+                *[
+                    replace(
+                        make_variable(
+                            name,
+                            number,
+                            data_type=node_id(type_number),
+                            refs=ref("HasTypeDefinition", 68),
+                        ),
+                        parent_node_id=node_id(200),
+                        value_xml=(
+                            '<Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">'
+                            f"{UA_NS}</String></Value>"
+                            if name == "NamespaceUri"
+                            else None
+                        ),
+                    )
+                    for number, (name, type_number) in enumerate(mandatory_properties, 3)
+                ],
+            ]
+        )
+        model.models[UA_NS] = ModelInfo(namespace_uri=UA_NS)
+        report = validate_model(model)
+        assert report.ok
+        assert any(f.code == "MODEL_VERSION_MISSING" for f in report.indeterminate)
+
+        scoped = validate_model(model, model_version_required=True)
+        assert any(f.code == "MODEL_VERSION_MISSING" for f in scoped.errors)
+        assert not any(f.code == "MODEL_VERSION_MISSING" for f in scoped.indeterminate)
+
+        legacy = validate_model(model, model_version_required=False)
+        assert not any(f.code == "MODEL_VERSION_MISSING" for f in legacy.errors)
+        assert not any(f.code == "MODEL_VERSION_MISSING" for f in legacy.indeterminate)
+
+    def test_required_model_cycle_uses_only_declared_dependency_edges(self) -> None:
+        model = build_model([])
+        model.models.update(
+            {
+                "urn:example:a": ModelInfo(
+                    namespace_uri="urn:example:a", required_models=("urn:example:b",)
+                ),
+                "urn:example:b": ModelInfo(
+                    namespace_uri="urn:example:b", required_models=("urn:example:a",)
+                ),
+            }
+        )
+        report = validate_model(model)
+        cycle = next(f for f in report.errors if f.code == "REQUIRED_MODEL_CYCLE")
+        assert "urn:example:a" in cycle.message
+        assert "urn:example:b" in cycle.message
+
+        # A normal dependency edge to UA is not itself a cycle. The old attempt inferred
+        # cycles from broad namespace relationships and incorrectly rejected this shape.
+        valid = build_model([])
+        valid.models.update(
+            {
+                "urn:example:machinery": ModelInfo(
+                    namespace_uri="urn:example:machinery",
+                    required_models=(UA_NS,),
+                ),
+                UA_NS: ModelInfo(namespace_uri=UA_NS),
+            }
+        )
+        report = validate_model(valid)
+        assert not any(f.code == "REQUIRED_MODEL_CYCLE" for f in report.errors)
+
+    def test_required_model_cycle_is_indeterminate_for_unloaded_dependency(self) -> None:
+        model = build_model([])
+        model.models["urn:example:a"] = ModelInfo(
+            namespace_uri="urn:example:a", required_models=("urn:example:external",)
+        )
+        report = validate_model(model)
+        assert not any(f.code == "REQUIRED_MODEL_CYCLE" for f in report.errors)
+        assert any(
+            f.code == "REQUIRED_MODEL_CYCLE_INDETERMINATE" for f in report.indeterminate
+        )
+
+    def test_required_model_minimum_version_needs_semver_and_publication_date(self) -> None:
+        owner_uri = "urn:example:owner"
+        dependency_uri = "urn:example:dependency"
+        model = build_model([])
+        model.models[owner_uri] = ModelInfo(
+            namespace_uri=owner_uri,
+            required_models=(dependency_uri,),
+            required_model_entries=(
+                ModelInfo(namespace_uri=dependency_uri, model_version="1.2.3"),
+            ),
+        )
+        report = validate_model(model)
+        assert any(
+            finding.code == "REQUIRED_MODEL_VERSION_METADATA_INCOMPLETE"
+            for finding in report.errors
+        )
+
+        invalid_version = build_model([])
+        invalid_version.models[owner_uri] = ModelInfo(
+            namespace_uri=owner_uri,
+            required_model_entries=(
+                ModelInfo(
+                    namespace_uri=dependency_uri,
+                    model_version="01.2.3",
+                    publication_date="2025-01-01T00:00:00Z",
+                ),
+            ),
+        )
+        report = validate_model(invalid_version)
+        assert any(
+            finding.code == "REQUIRED_MODEL_VERSION_SYNTAX" for finding in report.errors
+        )
+
+        valid = build_model([])
+        valid.models[owner_uri] = ModelInfo(
+            namespace_uri=owner_uri,
+            required_model_entries=(
+                ModelInfo(
+                    namespace_uri=dependency_uri,
+                    model_version="1.2.3",
+                    publication_date="2025-01-01T00:00:00Z",
+                ),
+            ),
+        )
+        report = validate_model(valid)
+        assert not any(
+            finding.code.startswith("REQUIRED_MODEL_VERSION_") for finding in report.errors
+        )
+
+        invalid_date = build_model([])
+        invalid_date.models[owner_uri] = ModelInfo(
+            namespace_uri=owner_uri,
+            required_model_entries=(
+                ModelInfo(
+                    namespace_uri=dependency_uri,
+                    model_version="1.2.3",
+                    publication_date="not-a-DateTime",
+                ),
+            ),
+        )
+        report = validate_model(invalid_date)
+        assert any(
+            finding.code == "REQUIRED_MODEL_PUBLICATION_DATE_INVALID"
+            for finding in report.errors
+        )
+
+        date_only = build_model([])
+        date_only.models[owner_uri] = ModelInfo(
+            namespace_uri=owner_uri,
+            required_model_entries=(
+                ModelInfo(
+                    namespace_uri=dependency_uri,
+                    publication_date="2025-01-01T00:00:00Z",
+                ),
+            ),
+        )
+        report = validate_model(date_only)
+        assert any(
+            finding.code == "REQUIRED_MODEL_VERSION_APPLICABILITY_INDETERMINATE"
+            for finding in report.indeterminate
+        )
+
+        def dependency_report(actual_version: str | None, actual_date: str | None):
+            dependency_model = build_model(
+                [],
+                namespaces={
+                    owner_uri: Namespace(uri=owner_uri),
+                    dependency_uri: Namespace(uri=dependency_uri),
+                },
+            )
+            dependency_model.models.update(
+                {
+                    owner_uri: ModelInfo(
+                        namespace_uri=owner_uri,
+                        model_version="1.0.0",
+                        required_models=(dependency_uri,),
+                        required_model_entries=(
+                            ModelInfo(
+                                namespace_uri=dependency_uri,
+                                model_version="1.2.3",
+                                publication_date="2025-01-01T00:00:00Z",
+                            ),
+                        ),
+                    ),
+                    dependency_uri: ModelInfo(
+                        namespace_uri=dependency_uri,
+                        model_version=actual_version,
+                        publication_date=actual_date,
+                    ),
+                }
+            )
+            return validate_model(dependency_model)
+
+        newer = dependency_report("1.2.4", "2024-01-01T00:00:00Z")
+        assert not any(
+            finding.code == "REQUIRED_MODEL_VERSION_UNSATISFIED" for finding in newer.errors
+        )
+        older = dependency_report("1.2.2", "2026-01-01T00:00:00Z")
+        assert any(
+            finding.code == "REQUIRED_MODEL_VERSION_UNSATISFIED" for finding in older.errors
+        )
+        same_version_older_date = dependency_report("1.2.3", "2024-12-31T23:59:59Z")
+        assert any(
+            finding.code == "REQUIRED_MODEL_VERSION_UNSATISFIED"
+            for finding in same_version_older_date.errors
+        )
+
     def test_type_definition_class_mismatch(self) -> None:
         variable = make_variable("V", 1, refs=ref("HasTypeDefinition", 2))
         wrong_type = make_object_type("WrongType", 2)
@@ -83,12 +1146,1426 @@ class TestValidation:
         report = validate_model(build_model([variable]))
         assert any(f.code == "DATATYPE_MISSING" for f in report.errors)
 
+    def test_value_rank_and_array_dimensions_constraints(self) -> None:
+        base = make_variable("V", 1, data_type=node_id(6))
+
+        invalid_rank = replace(base, value_rank=-4)
+        report = validate_model(build_model([invalid_rank]))
+        assert any(f.code == "VALUE_RANK_INVALID" for f in report.errors)
+
+        overflowing_rank = replace(base, value_rank=2_147_483_648)
+        report = validate_model(build_model([overflowing_rank]))
+        assert any(f.code == "VALUE_RANK_INVALID" for f in report.errors)
+
+        wrong_count = replace(base, value_rank=2, array_dimensions=("4",))
+        report = validate_model(build_model([wrong_count]))
+        assert any(f.code == "ARRAY_DIMENSIONS_RANK_MISMATCH" for f in report.errors)
+
+        scalar_dimensions = replace(base, array_dimensions=("4",))
+        report = validate_model(build_model([scalar_dimensions]))
+        assert any(f.code == "ARRAY_DIMENSIONS_SCALAR" for f in report.errors)
+
+        invalid_dimension = replace(base, value_rank=1, array_dimensions=("4294967296",))
+        report = validate_model(build_model([invalid_dimension]))
+        assert any(f.code == "ARRAY_DIMENSION_INVALID" for f in report.errors)
+
+        valid_array = replace(base, value_rank=2, array_dimensions=("0", "3"))
+        report = validate_model(build_model([valid_array]))
+        assert not any(
+            finding.code.startswith(("VALUE_RANK_", "ARRAY_DIMENSION"))
+            for finding in report.errors
+        )
+
+    def test_builtin_scalar_value_must_match_declared_datatype(self) -> None:
+        value = replace(
+            make_variable("V", 1, data_type=node_id(6)),
+            value_xml='<Value><String xmlns="urn:test">12</String></Value>',
+        )
+        report = validate_model(build_model([value, make_data_type("Int32", 6)]))
+        assert any(f.code == "VALUE_DATATYPE_MISMATCH" for f in report.errors)
+
+    def test_builtin_scalar_value_lexical_form_is_checked(self) -> None:
+        value = replace(
+            make_variable("V", 1, data_type=node_id(6)),
+            value_xml='<Value><Int32 xmlns="urn:test">not-an-integer</Int32></Value>',
+        )
+        report = validate_model(build_model([value, make_data_type("Int32", 6)]))
+        assert any(f.code == "VALUE_LEXICAL_INVALID" for f in report.errors)
+
+    def test_builtin_one_dimensional_array_value_is_checked(self) -> None:
+        value = replace(
+            replace(make_variable("V", 1, data_type=node_id(6)), value_rank=1),
+            value_xml=(
+                "<Value><ListOfInt32 xmlns=\"urn:test\"><Int32>1</Int32>"
+                "<Int32>2</Int32></ListOfInt32></Value>"
+            ),
+        )
+        report = validate_model(build_model([value, make_data_type("Int32", 6)]))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+        wrong_tag = replace(
+            value,
+            value_xml="<Value><ListOfUInt32 xmlns=\"urn:test\"><UInt32>1</UInt32>"
+            "</ListOfUInt32></Value>",
+        )
+        report = validate_model(build_model([wrong_tag, make_data_type("Int32", 6)]))
+        assert any(f.code == "VALUE_DATATYPE_MISMATCH" for f in report.errors)
+
+        invalid_item = replace(
+            value,
+            value_xml=(
+                "<Value><ListOfInt32 xmlns=\"urn:test\"><Int32>2147483648</Int32>"
+                "</ListOfInt32></Value>"
+            ),
+        )
+        report = validate_model(build_model([invalid_item, make_data_type("Int32", 6)]))
+        assert any(f.code == "VALUE_LEXICAL_INVALID" for f in report.errors)
+
+        bounded = replace(value, array_dimensions=("1",))
+        report = validate_model(build_model([bounded, make_data_type("Int32", 6)]))
+        assert any(f.code == "VALUE_ARRAY_DIMENSION_EXCEEDED" for f in report.errors)
+
+        one_or_more_dimensions = replace(value, value_rank=0)
+        report = validate_model(
+            build_model([one_or_more_dimensions, make_data_type("Int32", 6)])
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+        scalar_or_one_dimension = replace(
+            value,
+            value_rank=-3,
+            value_xml='<Value><Int32 xmlns="urn:test">2</Int32></Value>',
+        )
+        report = validate_model(
+            build_model([scalar_or_one_dimension, make_data_type("Int32", 6)])
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+    def test_builtin_multidimensional_matrix_value_is_checked(self) -> None:
+        value_xml = (
+            "<Value><Matrix><Dimensions><Int32>2</Int32><Int32>2</Int32></Dimensions>"
+            "<Elements><Int32>1</Int32><Int32>2</Int32><Int32>3</Int32><Int32>4</Int32>"
+            "</Elements></Matrix></Value>"
+        )
+        matrix = replace(
+            make_variable("Matrix", 1, data_type=node_id(6)),
+            value_rank=2,
+            array_dimensions=("2", "2"),
+            value_xml=value_xml,
+        )
+        report = validate_model(build_model([matrix, make_data_type("Int32", 6)]))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+        assert not any(f.code == "VALUE_CHECK_INDETERMINATE" for f in report.indeterminate)
+
+        for flexible_rank in (0, -2):
+            flexible_matrix = replace(matrix, value_rank=flexible_rank)
+            report = validate_model(
+                build_model([flexible_matrix, make_data_type("Int32", 6)])
+            )
+            assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+        scalar_or_vector = replace(matrix, value_rank=-3)
+        report = validate_model(
+            build_model([scalar_or_vector, make_data_type("Int32", 6)])
+        )
+        assert any(f.code == "VALUE_DATATYPE_MISMATCH" for f in report.errors)
+
+        wrong_count = replace(
+            matrix,
+            value_xml=value_xml.replace("<Int32>4</Int32>", ""),
+        )
+        report = validate_model(build_model([wrong_count, make_data_type("Int32", 6)]))
+        assert any(f.code == "VALUE_MATRIX_ELEMENT_COUNT_MISMATCH" for f in report.errors)
+
+        wrong_item = replace(
+            matrix,
+            value_xml=value_xml.replace("<Int32>4</Int32>", "<String>4</String>"),
+        )
+        report = validate_model(build_model([wrong_item, make_data_type("Int32", 6)]))
+        assert any(f.code == "VALUE_DATATYPE_MISMATCH" for f in report.errors)
+
+        invalid_matrix_dimension = replace(
+            matrix,
+            value_xml=value_xml.replace("<Int32>2</Int32>", "<Int32>0</Int32>", 1),
+        )
+        report = validate_model(
+            build_model([invalid_matrix_dimension, make_data_type("Int32", 6)])
+        )
+        assert any(f.code == "VALUE_MATRIX_DIMENSION_INVALID" for f in report.errors)
+
+        exceeds_declared = replace(matrix, array_dimensions=("1", "2"))
+        report = validate_model(
+            build_model([exceeds_declared, make_data_type("Int32", 6)])
+        )
+        assert any(f.code == "VALUE_ARRAY_DIMENSION_EXCEEDED" for f in report.errors)
+
+    def test_custom_scalar_value_uses_its_resolved_builtin_base(self) -> None:
+        custom_uri = "http://example.com/Custom/"
+        custom_type_id = ExpandedNodeId.parse(f"nsu={custom_uri};i=20")
+        custom_type = replace(
+            make_data_type("CustomInteger", 20),
+            node_id=custom_type_id,
+            browse_name=QualifiedName(name="CustomInteger", namespace_uri=custom_uri),
+            references=ref("HasSubtype", 6),
+        )
+        value = replace(
+            replace(make_variable("V", 1, data_type=custom_type_id), role=NodeRole.ARGUMENT),
+            value_xml='<Value><Int32 xmlns="urn:test">12</Int32></Value>',
+        )
+        int32 = make_data_type("Int32", 6, refs=ref("HasSubtype", 27))
+        integer = make_data_type("Integer", 27, refs=ref("HasSubtype", 26))
+        number = make_data_type("Number", 26, refs=ref("HasSubtype", 24))
+        base_data_type = make_data_type("BaseDataType", 24)
+        report = validate_model(
+            build_model([value, custom_type, int32, integer, number, base_data_type])
+        )
+        assert report.ok
+        assert not any(finding.code == "VALUE_CHECK_INDETERMINATE" for finding in report.indeterminate)
+
+    def test_simple_and_enum_custom_values_use_builtin_wire_encoding(self) -> None:
+        duration = make_data_type("CustomDuration", 20_000, refs=ref("HasSubtype", 11))
+        double = make_data_type("Double", 11)
+        simple_value = replace(
+            make_variable("Duration", 1, data_type=node_id(20_000)),
+            value_xml='<Value><Double xmlns="urn:test">2.5</Double></Value>',
+        )
+        report = validate_model(build_model([duration, double, simple_value]))
+        assert not any(
+            finding.code.startswith("VALUE_") for finding in report.errors
+        ), report.errors
+        assert not any(
+            finding.code == "VALUE_CHECK_INDETERMINATE" for finding in report.indeterminate
+        )
+
+        wrong_simple_encoding = replace(
+            simple_value,
+            value_xml='<Value><String xmlns="urn:test">2.5</String></Value>',
+        )
+        report = validate_model(build_model([duration, double, wrong_simple_encoding]))
+        assert any(f.code == "VALUE_DATATYPE_MISMATCH" for f in report.errors)
+
+        enumeration = make_data_type(
+            "MachineState",
+            30,
+            refs=ref("HasSubtype", 29),
+            definition=Definition(
+                kind="Enum",
+                enum_values=(EnumValue("Stopped", 0), EnumValue("Running", 1)),
+            ),
+        )
+        enum_base = make_data_type("Enumeration", 29)
+        enum_value = replace(
+            make_variable("State", 2, data_type=node_id(30)),
+            value_xml='<Value><Int32 xmlns="urn:test">1</Int32></Value>',
+        )
+        report = validate_model(build_model([enumeration, enum_base, enum_value]))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+        assert not any(
+            finding.code == "VALUE_CHECK_INDETERMINATE" for finding in report.indeterminate
+        )
+
+        undeclared_enum_value = replace(
+            enum_value,
+            value_xml='<Value><Int32 xmlns="urn:test">2</Int32></Value>',
+        )
+        report = validate_model(
+            build_model([enumeration, enum_base, undeclared_enum_value])
+        )
+        assert any(f.code == "VALUE_ENUMERATION_VALUE_INVALID" for f in report.errors)
+
+        wrong_enum_encoding = replace(
+            enum_value,
+            value_xml='<Value><String xmlns="urn:test">1</String></Value>',
+        )
+        report = validate_model(build_model([enumeration, enum_base, wrong_enum_encoding]))
+        assert any(f.code == "VALUE_DATATYPE_MISMATCH" for f in report.errors)
+
+    def test_datetime_and_bytestring_values_validate_builtin_lexical_forms(self) -> None:
+        datetime_type = make_data_type("DateTime", 13)
+        bytestring_type = make_data_type("ByteString", 15)
+        valid_datetime = replace(
+            make_variable("Timestamp", 1, data_type=node_id(13)),
+            value_xml='<Value><DateTime>2025-01-02T03:04:05Z</DateTime></Value>',
+        )
+        invalid_datetime = replace(
+            make_variable("BadTimestamp", 2, data_type=node_id(13)),
+            value_xml='<Value><DateTime>not-a-date</DateTime></Value>',
+        )
+        valid_bytes = replace(
+            make_variable("Payload", 3, data_type=node_id(15)),
+            value_xml='<Value><ByteString>YWJj</ByteString></Value>',
+        )
+        invalid_bytes = replace(
+            make_variable("BadPayload", 4, data_type=node_id(15)),
+            value_xml='<Value><ByteString>%%%not-base64%%%</ByteString></Value>',
+        )
+        report = validate_model(
+            build_model(
+                [
+                    datetime_type,
+                    bytestring_type,
+                    valid_datetime,
+                    invalid_datetime,
+                    valid_bytes,
+                    invalid_bytes,
+                ]
+            )
+        )
+        lexical_errors = [
+            finding for finding in report.errors if finding.code == "VALUE_LEXICAL_INVALID"
+        ]
+        assert len(lexical_errors) == 2
+        assert {finding.node_id for finding in lexical_errors} == {
+            invalid_datetime.node_id,
+            invalid_bytes.node_id,
+        }
+
+    def test_guid_nodeid_statuscode_qualifiedname_and_localizedtext_values(self) -> None:
+        value_cases = (
+            ("Guid", 14, "<Guid><String>550e8400-e29b-41d4-a716-446655440000</String></Guid>"),
+            ("NodeId", 17, "<NodeId><Identifier>ns=1;i=42</Identifier></NodeId>"),
+            ("StatusCode", 19, "<StatusCode><Code>0</Code></StatusCode>"),
+            (
+                "QualifiedName",
+                20,
+                "<QualifiedName><NamespaceIndex>1</NamespaceIndex><Name>Speed</Name></QualifiedName>",
+            ),
+            (
+                "LocalizedText",
+                21,
+                "<LocalizedText><Locale>en</Locale><Text>Ready</Text></LocalizedText>",
+            ),
+        )
+        nodes = [
+            make_data_type(name, number)
+            for name, number, _xml in value_cases
+        ]
+        nodes.extend(
+            replace(
+                make_variable(name, number + 100, data_type=node_id(number)),
+                value_xml=f"<Value>{xml}</Value>",
+            )
+            for name, number, xml in value_cases
+        )
+        report = validate_model(build_model(nodes))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors), report.errors
+        assert not any(f.code == "VALUE_CHECK_INDETERMINATE" for f in report.indeterminate)
+
+        invalid_guid = replace(
+            nodes[-5],
+            value_xml="<Value><Guid><String>not-a-guid</String></Guid></Value>",
+        )
+        invalid_node_id = replace(
+            nodes[-4],
+            value_xml="<Value><NodeId><Identifier>not-a-nodeid</Identifier></NodeId></Value>",
+        )
+        report = validate_model(build_model([*nodes[:-5], invalid_guid, invalid_node_id]))
+        assert sum(f.code == "VALUE_LEXICAL_INVALID" for f in report.errors) == 2
+
+    def test_datavalue_and_diagnosticinfo_builtin_encodings(self) -> None:
+        data_value_type = make_data_type("DataValue", 23)
+        diagnostic_type = make_data_type("DiagnosticInfo", 25)
+        int32 = make_data_type("Int32", 6)
+        data_value = replace(
+            make_variable("Data", 1, data_type=node_id(23)),
+            value_xml=(
+                "<Value><DataValue><Value><Value><Int32>7</Int32></Value></Value>"
+                "<StatusCode><Code>0</Code></StatusCode>"
+                "<SourceTimestamp>2025-01-02T03:04:05Z</SourceTimestamp>"
+                "<SourcePicoseconds>12</SourcePicoseconds></DataValue></Value>"
+            ),
+        )
+        diagnostic = replace(
+            make_variable("Diagnostic", 2, data_type=node_id(25)),
+            value_xml=(
+                "<Value><DiagnosticInfo><SymbolicId>1</SymbolicId>"
+                "<AdditionalInfo>details</AdditionalInfo>"
+                "<InnerStatusCode><Code>0</Code></InnerStatusCode>"
+                "</DiagnosticInfo></Value>"
+            ),
+        )
+        report = validate_model(
+            build_model([data_value_type, diagnostic_type, int32, data_value, diagnostic])
+        )
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+        assert not any(f.code == "VALUE_CHECK_INDETERMINATE" for f in report.indeterminate)
+
+        malformed = replace(
+            data_value,
+            value_xml=data_value.value_xml.replace(
+                "<SourcePicoseconds>12</SourcePicoseconds>",
+                "<SourcePicoseconds>65536</SourcePicoseconds>",
+            ),
+        )
+        report = validate_model(
+            build_model([data_value_type, diagnostic_type, int32, malformed, diagnostic])
+        )
+        assert any(f.code == "VALUE_LEXICAL_INVALID" for f in report.errors)
+
+    def test_structure_extension_object_value_checks_typeid_and_scalar_fields(self) -> None:
+        structure = make_data_type(
+            "Point",
+            20_020,
+            refs=(
+                Reference(target=node_id(22), type_name="HasSubtype", is_forward=False),
+                Reference(target=node_id(20_021), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="Structure",
+                name="Point",
+                fields=(
+                    StructureField("X", node_id(6)),
+                    StructureField(
+                        "Dimensions",
+                        node_id(7),
+                        metadata=FieldMetadata(value_rank=1),
+                    ),
+                ),
+            ),
+        )
+        structure_base = make_data_type("Structure", 22)
+        encoding = replace(
+            make_data_type("Point_DefaultXml", 20_021),
+            role=NodeRole.ENCODING,
+            is_encoding=True,
+        )
+        variable = replace(
+            make_variable("Position", 1, data_type=node_id(20_020)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20021</Identifier></TypeId>"
+                "<Body><Point><X>42</X><Dimensions><UInt32>2</UInt32>"
+                "</Dimensions></Point></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20021", node_id(20_021)),),
+        )
+        base_nodes = [
+            structure,
+            structure_base,
+            encoding,
+            variable,
+            make_data_type("Int32", 6),
+            make_data_type("UInt32", 7),
+        ]
+        report = validate_model(build_model(base_nodes))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+        assert not any(f.code.startswith("VALUE_") for f in report.indeterminate)
+
+        bad_field = replace(
+            variable,
+            value_xml=variable.value_xml.replace("<X>42</X>", "<X>not-an-integer</X>"),
+        )
+        report = validate_model(
+            build_model([structure, structure_base, encoding, bad_field, *base_nodes[-2:]])
+        )
+        assert any(f.code == "VALUE_LEXICAL_INVALID" for f in report.errors)
+
+        wrong_encoding = replace(
+            variable,
+            value_xml=variable.value_xml.replace(
+                "<Identifier>i=20021</Identifier>", "<Identifier>i=20022</Identifier>"
+            ),
+            value_identifiers=(("i=20022", node_id(20_022)),),
+        )
+        report = validate_model(
+            build_model([*base_nodes[:-3], wrong_encoding, *base_nodes[-2:]])
+        )
+        assert any(f.code == "VALUE_EXTENSIONOBJECT_TYPEID_MISMATCH" for f in report.errors)
+
+    def test_structure_optional_fields_obey_encoding_mask(self) -> None:
+        structure = make_data_type(
+            "OptionalData",
+            20_030,
+            refs=(
+                Reference(target=node_id(22), type_name="HasSubtype", is_forward=False),
+                Reference(target=node_id(20_031), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="Structure",
+                name="OptionalData",
+                fields=(
+                    StructureField("Required", node_id(6)),
+                    StructureField("Optional", node_id(12), is_optional=True),
+                ),
+            ),
+        )
+        base = make_data_type("Structure", 22)
+        encoding = replace(
+            make_data_type("OptionalData_DefaultXml", 20_031), is_encoding=True
+        )
+        variable = replace(
+            make_variable("Value", 1, data_type=node_id(20_030)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20031</Identifier></TypeId>"
+                "<Body><OptionalData><EncodingMask>1</EncodingMask>"
+                "<Required>4</Required><Optional>note</Optional>"
+                "</OptionalData></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20031", node_id(20_031)),),
+        )
+        nodes = [structure, base, encoding, variable, make_data_type("Int32", 6), make_data_type("String", 12)]
+        report = validate_model(build_model(nodes))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors), report.errors
+
+        inconsistent_mask = replace(
+            variable,
+            value_xml=variable.value_xml.replace("<EncodingMask>1</EncodingMask>", "<EncodingMask>0</EncodingMask>"),
+        )
+        report = validate_model(
+            build_model([*nodes[:-3], inconsistent_mask, *nodes[-2:]])
+        )
+        assert any(f.code == "VALUE_STRUCTURE_ENCODING_MASK_MISMATCH" for f in report.errors)
+
+    def test_union_extension_object_obeys_switch_field(self) -> None:
+        union = make_data_type(
+            "ValueUnion",
+            20_040,
+            refs=(
+                Reference(target=node_id(22), type_name="HasSubtype", is_forward=False),
+                Reference(target=node_id(20_041), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="Union",
+                name="ValueUnion",
+                union_alternatives=(
+                    UnionAlternative("Number", node_id(6)),
+                    UnionAlternative("Text", node_id(12)),
+                ),
+            ),
+        )
+        structure_base = make_data_type("Structure", 22)
+        encoding = replace(
+            make_data_type("ValueUnion_DefaultXml", 20_041), is_encoding=True
+        )
+        value = replace(
+            make_variable("UnionValue", 1, data_type=node_id(20_040)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20041</Identifier></TypeId>"
+                "<Body><ValueUnion><SwitchField>1</SwitchField><Number>12</Number>"
+                "</ValueUnion></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20041", node_id(20_041)),),
+        )
+        nodes = [
+            union,
+            structure_base,
+            encoding,
+            value,
+            make_data_type("Int32", 6),
+            make_data_type("String", 12),
+        ]
+        report = validate_model(build_model(nodes))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+        invalid_switch = replace(
+            value,
+            value_xml=value.value_xml.replace("<SwitchField>1</SwitchField>", "<SwitchField>3</SwitchField>"),
+        )
+        report = validate_model(
+            build_model([*nodes[:-3], invalid_switch, *nodes[-2:]])
+        )
+        assert any(f.code == "VALUE_UNION_SWITCH_INVALID" for f in report.errors)
+
+    def test_integer_backed_optionset_uses_its_unsigned_builtin_encoding(self) -> None:
+        option_set = make_data_type(
+            "Flags",
+            40,
+            refs=ref("HasSubtype", 7),
+            definition=Definition(
+                kind="OptionSet",
+                option_set_values=(OptionSetValue("First", 0), OptionSetValue("Second", 1)),
+            ),
+        )
+        uint32 = make_data_type("UInt32", 7)
+        value = replace(
+            make_variable("Flags", 1, data_type=node_id(40)),
+            value_xml='<Value><UInt32 xmlns="urn:test">3</UInt32></Value>',
+        )
+        report = validate_model(build_model([option_set, uint32, value]))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+        assert not any(f.code == "VALUE_CHECK_INDETERMINATE" for f in report.indeterminate)
+
+        wrong_encoding = replace(
+            value,
+            value_xml='<Value><Int32 xmlns="urn:test">3</Int32></Value>',
+        )
+        report = validate_model(build_model([option_set, uint32, wrong_encoding]))
+        assert any(f.code == "VALUE_DATATYPE_MISMATCH" for f in report.errors)
+
+    def test_structured_optionset_validbits_length_matches_value(self) -> None:
+        structure_base = make_data_type("Structure", 22)
+        option_set_base = make_data_type(
+            "OptionSet",
+            12755,
+            refs=ref("HasSubtype", 22),
+            definition=Definition(
+                kind="Structure",
+                name="OptionSet",
+                fields=(
+                    StructureField("Value", node_id(15)),
+                    StructureField("ValidBits", node_id(15)),
+                ),
+            ),
+        )
+        option_set = make_data_type(
+            "LargeFlags",
+            40,
+            refs=(
+                *ref("HasSubtype", 12755),
+                Reference(target=node_id(41), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="OptionSet",
+                name="LargeFlags",
+                option_set_values=(OptionSetValue("HighBit", 64),),
+            ),
+        )
+        encoding = replace(
+            make_data_type("LargeFlags_DefaultXml", 41),
+            role=NodeRole.ENCODING,
+            is_encoding=True,
+        )
+        value = replace(
+            make_variable("Flags", 1, data_type=node_id(40)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=41</Identifier></TypeId>"
+                "<Body><LargeFlags><Value>AQ==</Value><ValidBits>/w==</ValidBits>"
+                "</LargeFlags></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=41", node_id(41)),),
+        )
+        nodes = [
+            structure_base,
+            option_set_base,
+            option_set,
+            encoding,
+            value,
+            make_data_type("ByteString", 15),
+        ]
+        report = validate_model(build_model(nodes))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors)
+
+        wrong_size = replace(
+            value,
+            value_xml=value.value_xml.replace(
+                "<ValidBits>/w==</ValidBits>", "<ValidBits>AQI=</ValidBits>"
+            ),
+        )
+        report = validate_model(build_model([*nodes[:-2], wrong_size, *nodes[-1:]]))
+        assert any(
+            f.code == "VALUE_OPTIONSET_VALIDBITS_LENGTH_MISMATCH" for f in report.errors
+        ), (report.errors, report.indeterminate)
+
+    def test_structured_optionset_repeated_value_field_is_reported(self) -> None:
+        # A duplicated Value/ValidBits element must never pass silently: the
+        # field loop diagnoses it (declared fields → VALUE_STRUCTURE_FIELD_MULTIPLE)
+        # before the OptionSet block stops decoding.
+        structure_base = make_data_type("Structure", 22)
+        option_set_base = make_data_type(
+            "OptionSet",
+            12755,
+            refs=ref("HasSubtype", 22),
+            definition=Definition(
+                kind="Structure",
+                name="OptionSet",
+                fields=(
+                    StructureField("Value", node_id(15)),
+                    StructureField("ValidBits", node_id(15)),
+                ),
+            ),
+        )
+        option_set = make_data_type(
+            "LargeFlags",
+            40,
+            refs=(
+                *ref("HasSubtype", 12755),
+                Reference(target=node_id(41), type_name="HasEncoding"),
+            ),
+            definition=Definition(
+                kind="OptionSet",
+                name="LargeFlags",
+                option_set_values=(OptionSetValue("HighBit", 64),),
+            ),
+        )
+        encoding = replace(
+            make_data_type("LargeFlags_DefaultXml", 41),
+            role=NodeRole.ENCODING,
+            is_encoding=True,
+        )
+        value = replace(
+            make_variable("Flags", 1, data_type=node_id(40)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=41</Identifier></TypeId>"
+                "<Body><LargeFlags><Value>AQ==</Value><Value>AQ==</Value>"
+                "<ValidBits>/w==</ValidBits></LargeFlags></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=41", node_id(41)),),
+        )
+        nodes = [
+            structure_base,
+            option_set_base,
+            option_set,
+            encoding,
+            value,
+            make_data_type("ByteString", 15),
+        ]
+        report = validate_model(build_model(nodes))
+        assert any(f.code == "VALUE_STRUCTURE_FIELD_MULTIPLE" for f in report.errors), (
+            report.errors,
+            report.indeterminate,
+        )
+
+    def test_method_argument_names_and_datatypes_are_checked(self) -> None:
+        value = (
+            "<Value><ListOfExtensionObject>"
+            "<ExtensionObject><Body><Argument><Name>item</Name>"
+            "<DataType><Identifier>i=6</Identifier></DataType></Argument></Body></ExtensionObject>"
+            "<ExtensionObject><Body><Argument><Name>item</Name>"
+            "<DataType><Identifier>i=6</Identifier></DataType></Argument></Body></ExtensionObject>"
+            "</ListOfExtensionObject></Value>"
+        )
+        arguments = replace(
+            make_variable("InputArguments", 1, data_type=node_id(296)),
+            role=NodeRole.ARGUMENT,
+            value_xml=value,
+            value_identifiers=(("i=6", node_id(6)),),
+        )
+        report = validate_model(
+            build_model([arguments, make_data_type("Argument", 296), make_data_type("Int32", 6)])
+        )
+        assert any(f.code == "METHOD_ARGUMENT_NAME_DUPLICATE" for f in report.errors)
+
+        missing_data_type = replace(
+            arguments,
+            value_xml=value.replace(
+                "<DataType><Identifier>i=6</Identifier></DataType>", ""
+            ),
+            value_identifiers=(),
+        )
+        report = validate_model(
+            build_model([missing_data_type, make_data_type("Argument", 296)])
+        )
+        assert any(
+            finding.code == "METHOD_ARGUMENT_DATATYPE_MISSING" for finding in report.errors
+        )
+
+        wrong_type = replace(
+            arguments,
+            value_xml=value.replace("i=6", "i=2"),
+            value_identifiers=(("i=2", node_id(2)),),
+        )
+        report = validate_model(
+            build_model(
+                [wrong_type, make_data_type("Argument", 296), make_object("NotDataType", 2)]
+            )
+        )
+        assert any(
+            f.code == "METHOD_ARGUMENT_DATATYPE_CLASS_MISMATCH" for f in report.errors
+        )
+
+    def test_method_declaration_target_must_be_a_method(self) -> None:
+        instance = replace(make_method("Run", 1), method_declaration_id=node_id(2))
+        report = validate_model(build_model([instance, make_object("NotAMethod", 2)]))
+        assert any(f.code == "METHOD_DECLARATION_CLASS_MISMATCH" for f in report.errors)
+
+    def test_user_executable_cannot_exceed_executable(self) -> None:
+        invalid = replace(
+            make_method("Run", 1),
+            attributes={"Executable": "false", "UserExecutable": "true"},
+        )
+        report = validate_model(build_model([invalid]))
+        assert any(
+            finding.code == "METHOD_USER_EXECUTABLE_EXCEEDS_EXECUTABLE"
+            for finding in report.errors
+        )
+
+        malformed = replace(
+            invalid,
+            attributes={"Executable": "no", "UserExecutable": "false"},
+        )
+        report = validate_model(build_model([malformed]))
+        assert any(
+            finding.code == "METHOD_EXECUTABLE_ATTRIBUTE_INVALID" for finding in report.errors
+        )
+
+        native_booleans = replace(
+            make_method("Run", 2),
+            attributes={"Executable": False, "UserExecutable": False},
+        )
+        report = validate_model(build_model([native_booleans]))
+        assert not any(
+            finding.code.startswith("METHOD_EXECUTABLE")
+            or finding.code == "METHOD_USER_EXECUTABLE_EXCEEDS_EXECUTABLE"
+            for finding in report.errors
+        )
+
+    def test_user_access_level_cannot_exceed_access_level(self) -> None:
+        valid = replace(
+            make_variable("Value", 1),
+            attributes={"AccessLevel": "3", "UserAccessLevel": "1"},
+        )
+        report = validate_model(build_model([valid]))
+        assert not any(
+            finding.code.startswith("USER_ACCESS_LEVEL_")
+            or finding.code == "VARIABLE_ACCESS_LEVEL_INVALID"
+            for finding in report.errors
+        )
+
+        integer_lexemes = replace(
+            valid, attributes={"AccessLevel": 3, "UserAccessLevel": 1}
+        )
+        report = validate_model(build_model([integer_lexemes]))
+        assert not any(
+            finding.code in {
+                "VARIABLE_ACCESS_LEVEL_INVALID",
+                "USER_ACCESS_LEVEL_EXCEEDS_ACCESS_LEVEL",
+            }
+            for finding in report.errors
+        )
+
+        invalid = replace(valid, attributes={"AccessLevel": "3", "UserAccessLevel": "5"})
+        report = validate_model(build_model([invalid]))
+        assert any(
+            finding.code == "USER_ACCESS_LEVEL_EXCEEDS_ACCESS_LEVEL"
+            for finding in report.errors
+        )
+
+        malformed = replace(valid, attributes={"AccessLevel": "read", "UserAccessLevel": "1"})
+        report = validate_model(build_model([malformed]))
+        assert any(f.code == "VARIABLE_ACCESS_LEVEL_INVALID" for f in report.errors)
+
+        bool_not_uint32 = replace(
+            valid, attributes={"AccessLevel": True, "UserAccessLevel": False}
+        )
+        report = validate_model(build_model([bool_not_uint32]))
+        assert any(f.code == "VARIABLE_ACCESS_LEVEL_INVALID" for f in report.errors)
+
+    def test_method_requires_object_owner_and_unique_declaration_children(self) -> None:
+        unowned = make_method("Unowned", 1)
+        report = validate_model(build_model([unowned]))
+        assert any(f.code == "METHOD_HASCOMPONENT_OWNER_MISSING" for f in report.errors)
+
+        method = make_method(
+            "Run",
+            10,
+            refs=(
+                Reference(target=node_id(11), type_name="HasComponent"),
+                Reference(target=node_id(12), type_name="HasComponent"),
+            ),
+        )
+        owner_type = make_object_type(
+            "MachineType",
+            20,
+            refs=(Reference(target=node_id(10), type_name="HasComponent"),),
+        )
+        first = make_object("Duplicate", 11)
+        second = make_object("Duplicate", 12)
+        report = validate_model(build_model([owner_type, method, first, second]))
+        assert not any(f.code == "METHOD_HASCOMPONENT_OWNER_MISSING" for f in report.errors)
+        assert any(
+            f.code == "METHOD_INSTANCE_DECLARATION_BROWSENAME_DUPLICATE"
+            for f in report.errors
+        )
+
+        wrong_owner = make_variable(
+            "NotAnObject",
+            30,
+            refs=(Reference(target=node_id(10), type_name="HasComponent"),),
+        )
+        report = validate_model(build_model([wrong_owner, method]))
+        assert any(
+            f.code == "METHOD_HASCOMPONENT_OWNER_CLASS_MISMATCH" for f in report.errors
+        )
+
+    def test_method_signature_must_match_declaration(self) -> None:
+        method_args_xml = (
+            "<Value><ListOfExtensionObject><ExtensionObject><Body><Argument>"
+            "<Name>count</Name><DataType><Identifier>i=6</Identifier></DataType>"
+            "<ValueRank>-1</ValueRank><ArrayDimensions />"
+            "</Argument></Body></ExtensionObject></ListOfExtensionObject></Value>"
+        )
+
+        def argument_property(number: int, parent: int, rank: int) -> UANode:
+            xml = method_args_xml.replace(
+                "<ValueRank>-1</ValueRank>", f"<ValueRank>{rank}</ValueRank>"
+            )
+            if rank > 0:
+                xml = xml.replace(
+                    "<ArrayDimensions />",
+                    "<ArrayDimensions><UInt32>0</UInt32></ArrayDimensions>",
+                )
+            return replace(
+                make_variable("InputArguments", number, data_type=node_id(296)),
+                role=NodeRole.ARGUMENT,
+                parent_node_id=node_id(parent),
+                value_xml=xml,
+                value_identifiers=(("i=6", node_id(6)),),
+            )
+
+        declaration = make_method("RunDeclaration", 10)
+        instance = replace(make_method("Run", 11), method_declaration_id=node_id(10))
+        report = validate_model(
+            build_model(
+                [
+                    declaration,
+                    instance,
+                    argument_property(12, 10, -1),
+                    argument_property(13, 11, -1),
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert not any(f.code == "METHOD_SIGNATURE_MISMATCH" for f in report.errors)
+
+        report = validate_model(
+            build_model(
+                [
+                    declaration,
+                    instance,
+                    argument_property(12, 10, -1),
+                    argument_property(13, 11, 1),
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert any(f.code == "METHOD_SIGNATURE_MISMATCH" for f in report.errors)
+
+        invalid_dimensions = method_args_xml.replace(
+            "<ArrayDimensions />", "<ArrayDimensions><UInt32>2</UInt32></ArrayDimensions>"
+        )
+        bad_property = replace(
+            argument_property(14, 11, -1),
+            value_xml=invalid_dimensions,
+        )
+        report = validate_model(
+            build_model(
+                [
+                    declaration,
+                    instance,
+                    argument_property(12, 10, -1),
+                    bad_property,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert any(f.code == "METHOD_ARGUMENT_ARRAY_SHAPE_INVALID" for f in report.errors)
+
+        overflowing_rank = replace(
+            argument_property(15, 11, -1),
+            value_xml=method_args_xml.replace(
+                "<ValueRank>-1</ValueRank>", "<ValueRank>2147483648</ValueRank>"
+            ),
+        )
+        report = validate_model(
+            build_model(
+                [
+                    instance,
+                    overflowing_rank,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert any(f.code == "METHOD_ARGUMENT_RANK_INVALID" for f in report.errors), report.errors
+
+        overflowing_dimension = replace(
+            argument_property(16, 11, 1),
+            value_xml=method_args_xml.replace(
+                "<ArrayDimensions />",
+                "<ArrayDimensions><UInt32>4294967296</UInt32></ArrayDimensions>",
+            ).replace("<ValueRank>-1</ValueRank>", "<ValueRank>1</ValueRank>"),
+        )
+        report = validate_model(
+            build_model(
+                [
+                    instance,
+                    overflowing_dimension,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert any(
+            f.code == "METHOD_ARGUMENT_ARRAY_DIMENSION_INVALID" for f in report.errors
+        )
+
+    def test_missing_argument_value_rank_uses_int32_structure_default(self) -> None:
+        value_xml = (
+            "<Value><ListOfExtensionObject><ExtensionObject><Body><Argument>"
+            "<Name>count</Name><DataType><Identifier>i=6</Identifier></DataType>"
+            "<ArrayDimensions />"
+            "</Argument></Body></ExtensionObject></ListOfExtensionObject></Value>"
+        )
+        declaration = make_method("RunDeclaration", 10)
+        instance = replace(make_method("Run", 11), method_declaration_id=node_id(10))
+        properties = [
+            replace(
+                make_variable("InputArguments", 12, data_type=node_id(296)),
+                role=NodeRole.ARGUMENT,
+                parent_node_id=node_id(10),
+                value_xml=value_xml,
+                value_identifiers=(("i=6", node_id(6)),),
+            ),
+            replace(
+                make_variable("InputArguments", 13, data_type=node_id(296)),
+                role=NodeRole.ARGUMENT,
+                parent_node_id=node_id(11),
+                value_xml=value_xml.replace(
+                    "<Name>count</Name>", "<Name>count</Name><ValueRank>0</ValueRank>"
+                ),
+                value_identifiers=(("i=6", node_id(6)),),
+            ),
+        ]
+        report = validate_model(
+            build_model(
+                [
+                    declaration,
+                    instance,
+                    *properties,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert not any(f.code == "METHOD_SIGNATURE_MISMATCH" for f in report.errors)
+
+    def test_method_argument_description_matches_name_and_datatype(self) -> None:
+        args_value = (
+            "<Value><ListOfExtensionObject><ExtensionObject><Body><Argument>"
+            "<Name>count</Name><DataType><Identifier>i=6</Identifier></DataType>"
+            "<ValueRank>-1</ValueRank><ArrayDimensions />"
+            "</Argument></Body></ExtensionObject></ListOfExtensionObject></Value>"
+        )
+        arg_property = replace(
+            make_variable("InputArguments", 20, data_type=node_id(296)),
+            role=NodeRole.ARGUMENT,
+            parent_node_id=node_id(10),
+            value_xml=args_value,
+            value_identifiers=(("i=6", node_id(6)),),
+        )
+        description = make_variable("count", 21, data_type=node_id(6))
+        method = make_method(
+            "Run",
+            10,
+            refs=(Reference(target=node_id(21), type_name="HasArgumentDescription"),),
+        )
+        report = validate_model(
+            build_model(
+                [method, arg_property, description, make_data_type("Argument", 296), make_data_type("Int32", 6)]
+            )
+        )
+        assert not any(
+            f.code.startswith("METHOD_ARGUMENT_DESCRIPTION_") for f in report.errors
+        )
+
+        optional_method = make_method(
+            "Run",
+            10,
+            refs=(
+                Reference(
+                    target=node_id(21),
+                    type_name="HasOptionalInputArgumentDescription",
+                ),
+            ),
+        )
+        optional_report = validate_model(
+            build_model(
+                [
+                    optional_method,
+                    arg_property,
+                    description,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert not any(
+            finding.code.startswith(("METHOD_ARGUMENT_DESCRIPTION_", "METHOD_OPTIONAL_INPUT_"))
+            for finding in optional_report.errors
+        )
+
+        optional_output_method = make_method(
+            "Run",
+            10,
+            refs=(
+                Reference(
+                    target=node_id(21),
+                    type_name="HasOptionalInputArgumentDescription",
+                ),
+            ),
+        )
+        optional_output_report = validate_model(
+            build_model(
+                [
+                    optional_output_method,
+                    replace(
+                        arg_property,
+                        node_id=node_id(22),
+                        browse_name=QualifiedName(name="OutputArguments"),
+                    ),
+                    description,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert any(
+            finding.code == "METHOD_OPTIONAL_INPUT_DESCRIPTION_NOT_INPUT"
+            for finding in optional_output_report.errors
+        )
+
+        unknown_input = replace(
+            arg_property,
+            value_xml=(
+                "<Value><ListOfExtensionObject><ExtensionObject>"
+                "<Body><UnsupportedArgument /></Body></ExtensionObject>"
+                "</ListOfExtensionObject></Value>"
+            ),
+        )
+        unknown_report = validate_model(
+            build_model(
+                [
+                    optional_method,
+                    unknown_input,
+                    description,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert any(
+            finding.code == "METHOD_OPTIONAL_INPUT_DESCRIPTION_INDETERMINATE"
+            for finding in unknown_report.indeterminate
+        )
+        assert not any(
+            finding.code == "METHOD_OPTIONAL_INPUT_DESCRIPTION_NOT_INPUT"
+            for finding in unknown_report.errors
+        )
+
+        duplicate_output = replace(
+            arg_property,
+            node_id=node_id(22),
+            browse_name=QualifiedName(name="OutputArguments"),
+        )
+        duplicate_report = validate_model(
+            build_model(
+                [
+                    method,
+                    arg_property,
+                    duplicate_output,
+                    description,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert any(
+            f.code == "METHOD_ARGUMENT_NAME_DUPLICATE" for f in duplicate_report.errors
+        )
+
+        wrong_name = replace(description, browse_name=QualifiedName(name="other"))
+        report = validate_model(
+            build_model(
+                [method, arg_property, wrong_name, make_data_type("Argument", 296), make_data_type("Int32", 6)]
+            )
+        )
+        assert any(
+            f.code == "METHOD_ARGUMENT_DESCRIPTION_NAME_MISMATCH" for f in report.errors
+        )
+
+        wrong_type = replace(description, data_type=node_id(7))
+        report = validate_model(
+            build_model(
+                [method, arg_property, wrong_type, make_data_type("Argument", 296), make_data_type("Int32", 6), make_data_type("UInt32", 7)]
+            )
+        )
+        assert any(
+            f.code == "METHOD_ARGUMENT_DESCRIPTION_DATATYPE_MISMATCH"
+            for f in report.errors
+        )
+
+        declared_method = make_method(
+            "Run",
+            10,
+            refs=(
+                Reference(target=node_id(30), type_name="HasComponent", is_forward=False),
+                Reference(target=node_id(21), type_name="HasArgumentDescription"),
+            ),
+        )
+        declaring_type = make_object_type("RunType", 30)
+        declaration_nodes = [
+            declaring_type,
+            declared_method,
+            arg_property,
+            description,
+            make_data_type("Argument", 296),
+            make_data_type("Int32", 6),
+        ]
+        report = validate_model(build_model(declaration_nodes))
+        assert any(
+            finding.code == "METHOD_ARGUMENT_DESCRIPTION_MODELLING_RULE"
+            for finding in report.errors
+        )
+
+        mandatory_description = replace(
+            description,
+            modelling_rule=ModellingRule.MANDATORY,
+        )
+        declaration_nodes[3] = mandatory_description
+        report = validate_model(build_model(declaration_nodes))
+        assert not any(
+            finding.code == "METHOD_ARGUMENT_DESCRIPTION_MODELLING_RULE"
+            for finding in report.errors
+        )
+
+        inverse_description = replace(
+            description,
+            references=(
+                Reference(
+                    target=node_id(10),
+                    type_name="HasArgumentDescription",
+                    is_forward=False,
+                ),
+            ),
+        )
+        inverse_method = make_method("Run", 10)
+        report = validate_model(
+            build_model(
+                [
+                    inverse_method,
+                    arg_property,
+                    inverse_description,
+                    make_data_type("Argument", 296),
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert not any(
+            f.code.startswith("METHOD_ARGUMENT_DESCRIPTION_") for f in report.errors
+        )
+
+        wrong_source = make_object(
+            "NotMethod",
+            30,
+            refs=(
+                Reference(target=node_id(21), type_name="HasArgumentDescription"),
+            ),
+        )
+        report = validate_model(
+            build_model(
+                [
+                    wrong_source,
+                    description,
+                    make_data_type("Int32", 6),
+                ]
+            )
+        )
+        assert any(
+            f.code == "METHOD_ARGUMENT_DESCRIPTION_SOURCE_CLASS_MISMATCH"
+            for f in report.errors
+        )
+
     def test_structure_field_datatype_missing(self) -> None:
         from tests.conftest import structure_definition
 
         structure = make_data_type("S", 1, definition=structure_definition((("f", node_id(999)),)))
         report = validate_model(build_model([structure]))
         assert any(f.code == "STRUCT_FIELD_DATATYPE_MISSING" for f in report.errors)
+
+    def test_structure_and_union_members_require_unique_names_and_datatypes(self) -> None:
+        invalid_structure = make_data_type(
+            "S",
+            1,
+            definition=Definition(
+                kind="Structure",
+                fields=(
+                    StructureField("Value", node_id(2)),
+                    StructureField("Value", node_id(2)),
+                ),
+            ),
+        )
+        invalid_union = make_data_type(
+            "U",
+            3,
+            definition=Definition(
+                kind="Union",
+                fields=(StructureField("Item", node_id(2)),),
+                union_alternatives=(UnionAlternative("Item", node_id(2)),),
+            ),
+        )
+        report = validate_model(
+            build_model([invalid_structure, invalid_union, make_object("NotDataType", 2)])
+        )
+        codes_found = {finding.code for finding in report.errors}
+        assert "STRUCT_FIELD_DUPLICATE_NAME" in codes_found
+        assert "STRUCT_FIELD_DATATYPE_CLASS_MISMATCH" in codes_found
+        assert "UNION_ALTERNATIVE_DATATYPE_CLASS_MISMATCH" in codes_found
+
+    def test_enum_duplicate_values_are_rejected(self) -> None:
+        definition = Definition(
+            kind="Enum",
+            enum_values=(EnumValue("Off", 0), EnumValue("Stopped", 0)),
+        )
+        report = validate_model(build_model([make_data_type("State", 1, definition=definition)]))
+        assert any(f.code == "ENUM_DUPLICATE_VALUE" for f in report.errors)
+
+    def test_enum_definition_requires_enumeration_supertype(self) -> None:
+        invalid = make_data_type(
+            "State",
+            20_000,
+            refs=ref("HasSubtype", 12),
+            definition=Definition(
+                kind="Enum",
+                enum_values=(EnumValue("Off", 0), EnumValue("On", 1)),
+            ),
+        )
+        report = validate_model(build_model([invalid, make_data_type("String", 12)]))
+        assert any(
+            finding.code == "DATATYPE_DEFINITION_BASE_MISMATCH" for finding in report.errors
+        )
+
+    def test_enum_subtypes_only_restrict_values_and_preserve_text(self) -> None:
+        base = make_data_type(
+            "BaseState",
+            20_000,
+            refs=ref("HasSubtype", 29),
+            definition=Definition(
+                kind="Enum",
+                enum_values=(
+                    EnumValue("Off", 0, display_name="Off"),
+                    EnumValue("On", 1, display_name="On"),
+                ),
+            ),
+        )
+        valid = make_data_type(
+            "WorkState",
+            20_001,
+            refs=ref("HasSubtype", 20_000),
+            definition=Definition(
+                kind="Enum",
+                enum_values=(EnumValue("Off", 0, display_name="Off"),),
+            ),
+        )
+        report = validate_model(build_model([base, valid]))
+        assert not any(f.code.startswith("ENUM_SUBTYPE_") for f in report.errors)
+
+        added = replace(
+            valid,
+            definition=Definition(
+                kind="Enum",
+                enum_values=(
+                    EnumValue("Off", 0, display_name="Off"),
+                    EnumValue("Paused", 2, display_name="Paused"),
+                ),
+            ),
+        )
+        report = validate_model(build_model([base, added]))
+        assert any(f.code == "ENUM_SUBTYPE_VALUE_ADDED" for f in report.errors)
+
+        changed_text = replace(
+            valid,
+            definition=Definition(
+                kind="Enum",
+                enum_values=(EnumValue("Stopped", 0, display_name="Stopped"),),
+            ),
+        )
+        report = validate_model(build_model([base, changed_text]))
+        assert any(f.code == "ENUM_SUBTYPE_TEXT_CHANGED" for f in report.errors)
+
+    def test_enum_empty_or_duplicate_names_are_rejected(self) -> None:
+        definition = Definition(
+            kind="Enum",
+            enum_values=(EnumValue("", 0), EnumValue("Off", 1), EnumValue("Off", 2)),
+        )
+        report = validate_model(build_model([make_data_type("State", 1, definition=definition)]))
+        assert any(f.code == "ENUM_NAME_EMPTY" for f in report.errors)
+        assert any(f.code == "ENUM_DUPLICATE_NAME" for f in report.errors)
+
+    def test_option_set_duplicate_values_are_rejected(self) -> None:
+        definition = Definition(
+            kind="OptionSet",
+            option_set_values=(OptionSetValue("Fast", 1), OptionSetValue("Turbo", 1)),
+        )
+        report = validate_model(build_model([make_data_type("Modes", 1, definition=definition)]))
+        assert any(f.code == "OPTIONSET_DUPLICATE_VALUE" for f in report.errors)
+
+    def test_union_alternative_names_must_be_unique(self) -> None:
+        definition = Definition(
+            kind="Union",
+            union_alternatives=(
+                UnionAlternative("Value", node_id(1)),
+                UnionAlternative("Value", node_id(2)),
+            ),
+        )
+        report = validate_model(build_model([make_data_type("Payload", 1, definition=definition)]))
+        assert any(f.code == "UNION_DUPLICATE_NAME" for f in report.errors)
+
+    def test_union_parser_representation_is_valid(self) -> None:
+        alternative = UnionAlternative("Value", node_id(2))
+        definition = Definition(
+            kind="Union",
+            fields=(StructureField("Value", node_id(2)),),
+            union_alternatives=(alternative,),
+        )
+        report = validate_model(
+            build_model([make_data_type("Payload", 1, definition=definition), make_data_type("Value", 2)])
+        )
+        assert not any(
+            finding.code == "DATATYPE_DEFINITION_SHAPE_MISMATCH" for finding in report.errors
+        )
+
+        inconsistent = Definition(
+            kind="Union",
+            fields=(StructureField("Value", node_id(2)),),
+            union_alternatives=(UnionAlternative("Value", node_id(3)),),
+        )
+        mismatch = validate_model(
+            build_model(
+                [
+                    make_data_type("Payload", 4, definition=inconsistent),
+                    make_data_type("Int32", 2),
+                    make_data_type("String", 3),
+                ]
+            )
+        )
+        assert any(f.code == "UNION_FIELD_METADATA_MISMATCH" for f in mismatch.errors)
+
+    def test_union_alternative_may_use_an_omitted_standard_datatype(self) -> None:
+        union = make_data_type(
+            "Payload",
+            42,
+            refs=ref("HasSubtype", 22),
+            definition=Definition(
+                kind="Union",
+                union_alternatives=(UnionAlternative("Number", node_id(6)),),
+            ),
+        )
+        structure_base = make_data_type("Structure", 22, refs=ref("HasSubtype", 24))
+        report = validate_model(build_model([union, structure_base]))
+        assert not any(
+            finding.code == "UNION_ALTERNATIVE_DATATYPE_MISSING" for finding in report.errors
+        )
+
+    def test_modelling_rule_on_type_is_rejected(self) -> None:
+        type_node = replace(make_object_type("Type", 1), modelling_rule=ModellingRule.MANDATORY)
+        report = validate_model(build_model([type_node]))
+        assert any(f.code == "MODELLING_RULE_TYPE_NODE" for f in report.errors)
+
+    def test_unknown_definition_kind_is_rejected(self) -> None:
+        definition = Definition(kind="Opaque", fields=(StructureField("x", node_id(1)),))
+        report = validate_model(build_model([make_data_type("OpaqueType", 1, definition=definition)]))
+        assert any(f.code == "DATATYPE_DEFINITION_KIND_UNKNOWN" for f in report.errors)
+
+    def test_mismatched_definition_collections_are_rejected(self) -> None:
+        definition = Definition(
+            kind="Enum",
+            fields=(StructureField("not_an_enum", node_id(1)),),
+            enum_values=(EnumValue("Off", 0),),
+        )
+        report = validate_model(build_model([make_data_type("State", 1, definition=definition)]))
+        assert any(f.code == "DATATYPE_DEFINITION_SHAPE_MISMATCH" for f in report.errors)
 
     def test_subtype_base_missing(self) -> None:
         derived = make_object_type("Derived", 2, refs=ref("HasSubtype", 1))
@@ -131,7 +2608,7 @@ class TestValidation:
             role=NodeRole.BASE_TYPE,
         )
         report = validate_model(build_model([custom]))
-        assert any(f.code == "REFTYPE_NO_BASE" for f in report.errors)
+        assert any(f.code == "REFTYPE_SUPERTYPE_MISSING" for f in report.errors)
 
     def test_encoding_must_be_present(self) -> None:
         structure = make_data_type("JobDataType", 2001, refs=ref("HasEncoding", 2010))
@@ -172,8 +2649,9 @@ class TestValidation:
             browse_name=QualifiedName(name="Foreign"),
             node_class=NodeClass.OBJECT,
             role=NodeRole.INSTANCE,
+            references=ref("HasTypeDefinition", 58),
         )
-        report = validate_model(build_model([foreign]))
+        report = validate_model(build_model([foreign, make_object_type("BaseObjectType", 58)]))
         assert report.ok  # warnings only
         assert any(f.code == "NAMESPACE_NOT_DECLARED" for f in report.warnings)
 

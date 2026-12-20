@@ -90,6 +90,7 @@ from nodeset_linker.utils.xml import parse_xml
 from nodeset_linker.validator.instances import InstanceFinding, validate_instances
 from nodeset_linker.validator.semantic import (
     ValidationReport,
+    ValidationState,
     declared_external_namespaces,
     validate_model,
 )
@@ -458,7 +459,12 @@ def validate(
             failures += _validate_schema(path, schema)
     validation_model = instance_model if context_paths else model
     report = validate_model(
-        validation_model, external=declared_external_namespaces(validation_model)
+        validation_model,
+        external=declared_external_namespaces(validation_model),
+        # The strict validator targets the pinned OPC 10000-6 1.05.07 scope, whose
+        # ModelVersion requirement applies. Compatibility validation lacks source-edition
+        # evidence and therefore keeps missing values indeterminate.
+        model_version_required=True if strict else None,
     )
     _render_validation(report)
     if instance_conformance:
@@ -486,13 +492,13 @@ def validate(
         _render_lint(lint_report)
     if not report.ok:
         failures += len(report.errors)
-    if strict and report.ok and report.warnings:
+    if strict and report.ok and (report.warnings or report.indeterminate):
         click.echo(
-            f"Returning exit code 1: --strict treats {len(report.warnings)} warning(s) "
+            "Returning exit code 1: --strict treats warnings and indeterminate checks "
             "as failures.",
             err=True,
         )
-        failures += len(report.warnings)
+        failures += len(report.warnings) + len(report.indeterminate)
     if fail_on_best_practices and lint_report is not None and lint_report.findings:
         click.echo("Returning exit code 1: best-practice authoring findings found.", err=True)
         failures += len(lint_report.findings)
@@ -1134,13 +1140,20 @@ def _render_validation(report: ValidationReport) -> None:
         plain.append(f"errors: {len(report.errors)}")
     if report.warnings:
         plain.append(f"warnings: {len(report.warnings)}")
+    if report.indeterminate:
+        plain.append(f"indeterminate checks: {len(report.indeterminate)}")
     if not plain:
         plain.append("validation passed - no findings")
     section("Validation", plain)
     if report.errors:
         findings([str(finding) for finding in report.errors], colour=BREAKING)
     if report.warnings:
-        findings([str(finding) for finding in report.warnings], colour=ADVISORY)
+        findings(
+            [str(finding) for finding in report.warnings if finding not in report.indeterminate],
+            colour=ADVISORY,
+        )
+    if report.indeterminate:
+        findings([str(finding) for finding in report.indeterminate], colour=ADVISORY)
 
 
 def _render_lint(report: LintReport) -> None:
@@ -1162,10 +1175,13 @@ def _render_status(state: str) -> None:
 
 
 def _validation_status(report: ValidationReport) -> str:
-    """The closing state of a validation pass: errors fail, warnings only qualify the pass."""
-    if report.errors:
-        return "FAILED"
-    return "PASSED WITH WARNINGS" if report.warnings else "PASSED"
+    """Errors fail; missing evidence is indeterminate, never a successful validation."""
+    return {
+        ValidationState.PASS: "PASSED",
+        ValidationState.FAIL: "FAILED",
+        ValidationState.WARNING: "PASSED WITH WARNINGS",
+        ValidationState.INDETERMINATE: "INDETERMINATE",
+    }[report.state]
 
 
 def _fail(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import Enum
 
 
@@ -90,4 +91,25 @@ class ModellingRule(Enum):
     MANDATORY_PLACEHOLDER = "MandatoryPlaceholder"
     OPTIONAL = "Optional"
     OPTIONAL_PLACEHOLDER = "OptionalPlaceholder"
+    EXPOSES_ITS_ARRAY = "ExposesItsArray"
     NO_RULE = None
+
+
+#: Table 21 of OPC 10000-3 §6.4.4.2: the ModellingRule an override may carry, given the
+#: rule it overrides.  Constraints tighten, never loosen.  The same table governs a subtype
+#: re-declaring an InstanceDeclaration (§6.4.4.2) and an instance used as an
+#: InstanceDeclaration keeping or updating its declarations' rules (§6.4.4.3, Case 2).
+#: Rules absent from this table (``NO_RULE``, ``ExposesItsArray``, vendor-defined rules) are
+#: not decidable from it and must stay indeterminate rather than silently pass.
+MODELLING_RULE_TIGHTENING: Mapping[ModellingRule, frozenset[ModellingRule]] = {
+    ModellingRule.MANDATORY: frozenset({ModellingRule.MANDATORY}),
+    ModellingRule.OPTIONAL: frozenset(
+        {ModellingRule.OPTIONAL, ModellingRule.MANDATORY}
+    ),
+    ModellingRule.MANDATORY_PLACEHOLDER: frozenset(
+        {ModellingRule.MANDATORY_PLACEHOLDER}
+    ),
+    ModellingRule.OPTIONAL_PLACEHOLDER: frozenset(
+        {ModellingRule.OPTIONAL_PLACEHOLDER, ModellingRule.MANDATORY_PLACEHOLDER}
+    ),
+}

@@ -58,6 +58,7 @@ SUBTYPE = """  <UADataType NodeId="ns=1;i=2800" BrowseName="1:MachineStatusExten
 DIAGNOSTICS_OBJECT = """  <UAObject NodeId="ns=1;i=2300" BrowseName="1:MachineDiagnostics" ParentNodeId="ns=1;i=2200">
     <DisplayName>MachineDiagnostics</DisplayName>
     <References>
+      <Reference ReferenceType="HasTypeDefinition">i=58</Reference>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2200</Reference>
     </References>
@@ -153,7 +154,9 @@ BREAKING_CASES = [
         ),
         "BP-StructureField-Added",
     ),
-    ("method signature change", BASE, edit(BASE, 'ArrayDimensions="0"', 'ArrayDimensions="1"'),
+    ("method signature change", BASE,
+     edit(BASE, 'BrowseName="InputArguments" ParentNodeId="ns=1;i=2201" DataType="Argument" ValueRank="1" ArrayDimensions="0"',
+          'BrowseName="InputArguments" ParentNodeId="ns=1;i=2201" DataType="Argument" ValueRank="1" ArrayDimensions="1"'),
      "BP-MethodSignature-Immutable"),
     ("Symmetric change",
      add(BASE, REFERENCE_TYPE.replace("{symmetric}", "true")),

@@ -47,9 +47,24 @@ def run_examples(
             results[f"{demo} link original"] = _run(
                 ["link", f"examples/{demo}/config_original.yaml", "-o", original.as_posix()]
             ) == 0
-            results[f"{demo} link modified"] = _run(
-                ["link", f"examples/{demo}/config_modified.yaml", "-o", modified.as_posix()]
-            ) == 0
+            if demo == "demo3":
+                # The fixture deliberately changes ProductInstanceUri from String to Double
+                # without changing its String Value. Semantic validation must refuse this
+                # invalid NodeSet; use the committed historical output for the diff example.
+                rejected = _run(
+                    [
+                        "link",
+                        f"examples/{demo}/config_modified.yaml",
+                        "-o",
+                        modified.as_posix(),
+                    ]
+                )
+                results[f"{demo} link modified"] = rejected == 1 and not modified.exists()
+                modified = root / "examples" / demo / "modified.xml"
+            else:
+                results[f"{demo} link modified"] = _run(
+                    ["link", f"examples/{demo}/config_modified.yaml", "-o", modified.as_posix()]
+                ) == 0
             results[f"{demo} diff"] = _run(
                 ["diff", original.as_posix(), modified.as_posix(), "--impact"]
             ) == 0

@@ -62,15 +62,17 @@ def test_shared_type_does_not_pull_other_instances(name: str) -> None:
 
 @pytest.mark.parametrize("forward_only", [False, True])
 def test_datatype_inheritance_keeps_bases_not_siblings(forward_only: bool) -> None:
-    base = make_data_type("Base", 1, refs=ref("HasSubtype", 2) if forward_only else ())
-    derived = make_data_type("Derived", 2, refs=() if forward_only else ref("HasSubtype", 1, False))
-    sibling = make_data_type("Sibling", 3, refs=ref("HasSubtype", 1, False))
+    base = make_data_type("BaseDataType", 24, refs=ref("HasSubtype", 2) if forward_only else ())
+    derived = make_data_type(
+        "Derived", 2, refs=() if forward_only else ref("HasSubtype", 24, False)
+    )
+    sibling = make_data_type("Sibling", 3, refs=ref("HasSubtype", 24, False))
     nodes = [base, derived, sibling]
-    assert closure(nodes, 2).ids() == {node_id(1), node_id(2)}
-    assert closure(nodes, 1).ids() == {node_id(1)}
+    assert closure(nodes, 2).ids() == {node_id(24), node_id(2)}
+    assert closure(nodes, 24).ids() == {node_id(24)}
     model = build_model(nodes)
     graph = SemanticGraph.from_model(model)
-    prepared = repair_navigation(model, graph, {node_id(1), node_id(2)})
+    prepared = repair_navigation(model, graph, {node_id(24), node_id(2)})
     prepared.nodes = {nid: n for nid, n in prepared.nodes.items() if nid != node_id(3)}
     assert SemanticValidator(prepared).validate().ok
 
@@ -248,10 +250,19 @@ def test_argument_datatypes_and_encoding_ids_survive_namespace_remapping(tmp_pat
     namespace = "http://example.org/Argument/"
     xml = f'''<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
       <NamespaceUris><Uri>http://unused.example/</Uri><Uri>{namespace}</Uri></NamespaceUris>
+      <UAObject NodeId="ns=2;i=99" BrowseName="2:Owner">
+        <References>
+          <Reference ReferenceType="i=40">i=58</Reference>
+          <Reference ReferenceType="i=47">ns=2;i=100</Reference>
+        </References>
+      </UAObject>
       <UAMethod NodeId="ns=2;i=100" BrowseName="2:Method">
-        <References><Reference ReferenceType="i=46">ns=2;i=101</Reference></References>
+        <References>
+          <Reference ReferenceType="i=47" IsForward="false">ns=2;i=99</Reference>
+          <Reference ReferenceType="i=46">ns=2;i=101</Reference>
+        </References>
       </UAMethod>
-      <UAVariable NodeId="ns=2;i=101" BrowseName="InputArguments" DataType="i=24136">
+      <UAVariable NodeId="ns=2;i=101" BrowseName="InputArguments" DataType="i=24136" ValueRank="1" ArrayDimensions="1">
         <Value><ListOfExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">
           <ExtensionObject><TypeId><Identifier>i=298</Identifier></TypeId>
             <Body><Argument><Name>Job</Name><DataType><Identifier>ns=2;i=102</Identifier></DataType>
@@ -262,14 +273,16 @@ def test_argument_datatypes_and_encoding_ids_survive_namespace_remapping(tmp_pat
       <UADataType NodeId="ns=2;i=102" BrowseName="2:Job">
         <References><Reference ReferenceType="i=45" IsForward="false">i=22</Reference></References>
       </UADataType>
-      <UAObject NodeId="i=298" BrowseName="Default Binary"/>
+      <UAObject NodeId="i=298" BrowseName="Default Binary">
+        <References><Reference ReferenceType="i=40">i=58</Reference></References>
+      </UAObject>
     </UANodeSet>'''
     source = tmp_path / "arguments.xml"
     source.write_text(xml, encoding="utf-8")
     output = tmp_path / "out.xml"
     result = LinkerPipeline(LinkerConfig(
         nodesets=[str(DATA / "ua_base.xml"), str(source)],
-        roots=[f"nsu={namespace};i=100"], output=str(output),
+        roots=[f"nsu={namespace};i=99"], output=str(output),
     )).run()
     assert node_id(102, namespace) in result.retained
     assert node_id(298) in result.retained

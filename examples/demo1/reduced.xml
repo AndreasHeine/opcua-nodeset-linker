@@ -66,6 +66,26 @@
     <Alias Alias="HasAddIn">i=17604</Alias>
     <Alias Alias="IsDeprecated">i=23562</Alias>
   </Aliases>
+  <Extensions>
+    <Extension xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <ua:ModelInfo xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" Tool="UaModeler" Hash="EbxPvdtIUR7EwJg1K9xqEA==" Version="1.6.6"/>
+    </Extension>
+    <Extension xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <ua:ModelInfo xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" Version="1.7.1" Hash="7+JOdkqACBqDe3KmOgNbPw==" Tool="UaModeler"/>
+    </Extension>
+    <Extension xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <ua:ModelInfo xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" Tool="UaModeler" Hash="NAaWSXYmKrAdj/r1NydBhQ==" Version="1.6.12"/>
+    </Extension>
+    <Extension xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd" xmlns:s4="http://opcfoundation.org/UA/DI/Types.xsd" xmlns:s1="http://umati.org/UA/ShowCaseMachineTool/Types.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:s3="http://opcfoundation.org/UA/Machinery/Types.xsd" xmlns:s5="http://opcfoundation.org/UA/IA/Types.xsd" xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:s2="http://opcfoundation.org/UA/MachineTool/Types.xsd">
+      <ua:ModelInfo Version="1.8.2" Tool="UaModeler" Hash="KvH0MQcFw4mckWWhqWMDgw=="/>
+    </Extension>
+    <Extension xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <ua:ModelInfo xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" Tool="UaModeler" Hash="eQty9nui6pS5LrcfloOi1A==" Version="1.6.11"/>
+    </Extension>
+    <Extension xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <ua:ModelInfo xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" Tool="UaModeler" Hash="jNdKpj0zZThg1RJpgLCkIg==" Version="1.6.11"/>
+    </Extension>
+  </Extensions>
   <UAObjectType NodeId="ns=1;i=1005" BrowseName="1:FunctionalGroupType">
     <DisplayName>FunctionalGroupType</DisplayName>
     <Description>FolderType is used to organize the Parameters and Methods from the complete set (ParameterSet, MethodSet) with regard to their application</Description>
@@ -395,8 +415,8 @@
     <References>
       <Reference ReferenceType="HasComponent">ns=1;i=6242</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=1;i=1005</Reference>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1005</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
     </References>
   </UAObject>
   <UAVariable NodeId="ns=1;i=6242" BrowseName="1:UIElement" ParentNodeId="ns=1;i=6027">
@@ -428,7 +448,7 @@
   </UAVariableType>
   <UAObjectType NodeId="ns=2;i=1002" BrowseName="2:BasicStacklightType">
     <DisplayName>BasicStacklightType</DisplayName>
-    <Description>Entry point to a stacklight containing elements of the stacklight as well as additional information valid for the whole unit.</Description>
+    <Description Locale="en">Entry point to a stacklight containing elements of the stacklight as well as additional information valid for the whole unit.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.2.1</Documentation>
     <References>
       <Reference ReferenceType="HasOrderedComponent">ns=2;i=5006</Reference>
@@ -440,7 +460,7 @@
   </UAObjectType>
   <UAObjectType NodeId="ns=2;i=1003" BrowseName="2:StackLevelType">
     <DisplayName>StackLevelType</DisplayName>
-    <Description>Contains information relevant to a stacklight operating as a level meter. The whole stack is controlled by a percentual value.</Description>
+    <Description Locale="en">Contains information relevant to a stacklight operating as a level meter. The whole stack is controlled by a percentual value.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.2.3</Documentation>
     <References>
       <Reference ReferenceType="HasComponent">ns=2;i=6012</Reference>
@@ -450,7 +470,7 @@
   </UAObjectType>
   <UAObjectType NodeId="ns=2;i=1004" BrowseName="2:StackRunningType">
     <DisplayName>StackRunningType</DisplayName>
-    <Description>Contains information relevant to a stacklight operating as a running light. This base type does not define any specific information, but can be extended.</Description>
+    <Description Locale="en">Contains information relevant to a stacklight operating as a running light. This base type does not define any specific information, but can be extended.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.2.4</Documentation>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
@@ -458,7 +478,7 @@
   </UAObjectType>
   <UAObjectType NodeId="ns=2;i=1005" BrowseName="2:StackElementType" IsAbstract="true">
     <DisplayName>StackElementType</DisplayName>
-    <Description>Base class for elements in a stacklight.</Description>
+    <Description Locale="en">Base class for elements in a stacklight.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.2.5</Documentation>
     <References>
       <Reference ReferenceType="HasInterface">i=23513</Reference>
@@ -470,7 +490,7 @@
   </UAObjectType>
   <UAObjectType NodeId="ns=2;i=1006" BrowseName="2:StackElementLightType">
     <DisplayName>StackElementLightType</DisplayName>
-    <Description>Represents a lamp element in a stacklight.</Description>
+    <Description Locale="en">Represents a lamp element in a stacklight.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.2.6</Documentation>
     <References>
       <Reference ReferenceType="HasComponent">ns=2;i=5002</Reference>
@@ -482,7 +502,7 @@
   </UAObjectType>
   <UAObjectType NodeId="ns=2;i=1008" BrowseName="2:ControlChannelType">
     <DisplayName>ControlChannelType</DisplayName>
-    <Description>Used for control channels of single colour elements within a stack element (e.g. RGB elements would use three ControlChannels, one for each controllable colour).</Description>
+    <Description Locale="en">Used for control channels of single colour elements within a stack element (e.g. RGB elements would use three ControlChannels, one for each controllable colour).</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.2.8</Documentation>
     <References>
       <Reference ReferenceType="HasComponent">ns=2;i=6024</Reference>
@@ -494,108 +514,108 @@
   </UAObjectType>
   <UADataType NodeId="ns=2;i=3002" BrowseName="2:StacklightOperationMode">
     <DisplayName>StacklightOperationMode</DisplayName>
-    <Description>Contains the values used to indicate how a stacklight (as a whole unit) is used.</Description>
+    <Description Locale="en">Contains the values used to indicate how a stacklight (as a whole unit) is used.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.3.1</Documentation>
     <References>
       <Reference ReferenceType="HasProperty">ns=2;i=6006</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:StacklightOperationMode">
+    <Definition Name="2:StacklightOperationMode">
       <Field Name="Segmented" Value="0">
-        <Description>Stacklight is used as stack of individual lights</Description>
+        <Description Locale="en">Stacklight is used as stack of individual lights</Description>
       </Field>
       <Field Name="Levelmeter" Value="1">
-        <Description>Stacklight is used as level meter</Description>
+        <Description Locale="en">Stacklight is used as level meter</Description>
       </Field>
       <Field Name="Running_Light" Value="2">
-        <Description>The whole stack acts as a running light</Description>
+        <Description Locale="en">The whole stack acts as a running light</Description>
       </Field>
       <Field Name="Other" Value="3">
-        <Description>Stacklight is used in a way not defined in this version of the specification</Description>
+        <Description Locale="en">Stacklight is used in a way not defined in this version of the specification</Description>
       </Field>
     </Definition>
   </UADataType>
   <UADataType NodeId="ns=2;i=3003" BrowseName="2:LevelDisplayMode">
     <DisplayName>LevelDisplayMode</DisplayName>
-    <Description>Contains the values used to indicate how a percentual value is displayed if the stacklight unit works in Levelmeter mode.</Description>
+    <Description Locale="en">Contains the values used to indicate how a percentual value is displayed if the stacklight unit works in Levelmeter mode.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.3.2</Documentation>
     <References>
       <Reference ReferenceType="HasProperty">ns=2;i=6001</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:LevelDisplayMode">
+    <Definition Name="2:LevelDisplayMode">
       <Field Name="Dimmed" Value="0">
-        <Description>Uses dimming to display fractions.</Description>
+        <Description Locale="en">Uses dimming to display fractions.</Description>
       </Field>
       <Field Name="Blinking" Value="1">
-        <Description>Uses blinking to display fractions.</Description>
+        <Description Locale="en">Uses blinking to display fractions.</Description>
       </Field>
       <Field Name="Other" Value="2">
-        <Description>Display fractions in a way not defined in this version of the specification.</Description>
+        <Description Locale="en">Display fractions in a way not defined in this version of the specification.</Description>
       </Field>
     </Definition>
   </UADataType>
   <UADataType NodeId="ns=2;i=3004" BrowseName="2:SignalColor">
     <DisplayName>SignalColor</DisplayName>
-    <Description>Holds the possible colour values for stacklight lamps.</Description>
+    <Description Locale="en">Holds the possible colour values for stacklight lamps.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.3.3</Documentation>
     <References>
       <Reference ReferenceType="HasProperty">ns=2;i=6007</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:SignalColor">
+    <Definition Name="2:SignalColor">
       <Field Name="Off" Value="0">
-        <Description>Element is disabled.</Description>
+        <Description Locale="en">Element is disabled.</Description>
       </Field>
       <Field Name="Red" Value="1">
-        <Description>This value indicates a red lamp colour.</Description>
+        <Description Locale="en">This value indicates a red lamp colour.</Description>
       </Field>
       <Field Name="Green" Value="2">
-        <Description>This value indicates a green lamp colour.</Description>
+        <Description Locale="en">This value indicates a green lamp colour.</Description>
       </Field>
       <Field Name="Blue" Value="3">
-        <Description>This value indicates a blue lamp colour.</Description>
+        <Description Locale="en">This value indicates a blue lamp colour.</Description>
       </Field>
       <Field Name="Yellow" Value="4">
-        <Description>This value indicates a yellow lamp colour (R+G).</Description>
+        <Description Locale="en">This value indicates a yellow lamp colour (R+G).</Description>
       </Field>
       <Field Name="Purple" Value="5">
-        <Description>This value indicates a purple lamp colour (R+B).</Description>
+        <Description Locale="en">This value indicates a purple lamp colour (R+B).</Description>
       </Field>
       <Field Name="Cyan" Value="6">
-        <Description>This value indicates a cyan lamp colour (G+B).</Description>
+        <Description Locale="en">This value indicates a cyan lamp colour (G+B).</Description>
       </Field>
       <Field Name="White" Value="7">
-        <Description>This value indicates a white lamp colour (R+G+B).</Description>
+        <Description Locale="en">This value indicates a white lamp colour (R+G+B).</Description>
       </Field>
     </Definition>
   </UADataType>
   <UADataType NodeId="ns=2;i=3005" BrowseName="2:SignalModeLight">
     <DisplayName>SignalModeLight</DisplayName>
-    <Description>Contains the values used to indicate in what way a lamp behaves when switched on.</Description>
+    <Description Locale="en">Contains the values used to indicate in what way a lamp behaves when switched on.</Description>
     <Documentation>https://reference.opcfoundation.org/IA/v101/docs/5.3.4</Documentation>
     <References>
       <Reference ReferenceType="HasProperty">ns=2;i=6008</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:SignalModeLight">
+    <Definition Name="2:SignalModeLight">
       <Field Name="Continuous" Value="0">
-        <Description>This value indicates a continuous light.</Description>
+        <Description Locale="en">This value indicates a continuous light.</Description>
       </Field>
       <Field Name="Blinking" Value="1">
-        <Description>This value indicates a blinking light (blinking in regular intervals with equally long on and off times).</Description>
+        <Description Locale="en">This value indicates a blinking light (blinking in regular intervals with equally long on and off times).</Description>
       </Field>
       <Field Name="Flashing" Value="2">
-        <Description>This value indicates a flashing light (blinking in intervals with longer off times than on times, per interval multiple on times are possible).</Description>
+        <Description Locale="en">This value indicates a flashing light (blinking in intervals with longer off times than on times, per interval multiple on times are possible).</Description>
       </Field>
       <Field Name="Other" Value="3">
-        <Description>The light is handled in a way not defined in this version of the specification.</Description>
+        <Description Locale="en">The light is handled in a way not defined in this version of the specification.</Description>
       </Field>
     </Definition>
   </UADataType>
   <UAObject NodeId="ns=2;i=5001" BrowseName="2:StackLevel" ParentNodeId="ns=2;i=1002">
     <DisplayName>StackLevel</DisplayName>
-    <Description>Valid if the stacklight is used in “Levelmeter” StacklightMode. If so, the whole stack is controlled by a single percentual value. In this case, the SignalOn parameter of any stack element of StackElementLightType has no meaning.</Description>
+    <Description Locale="en">Valid if the stacklight is used in “Levelmeter” StacklightMode. If so, the whole stack is controlled by a single percentual value. In this case, the SignalOn parameter of any stack element of StackElementLightType has no meaning.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">ns=2;i=1003</Reference>
       <Reference ReferenceType="HasComponent">ns=2;i=6034</Reference>
@@ -606,19 +626,19 @@
   </UAObject>
   <UAObject NodeId="ns=2;i=5002" BrowseName="2:&lt;ControlChannel&gt;" SymbolicName="ControlChannel" ParentNodeId="ns=2;i=1006">
     <DisplayName>&lt;ControlChannel&gt;</DisplayName>
-    <Description>The list of &lt;ControlChannel&gt; instances shows the control information for each independent colour channel of the stacked element.</Description>
+    <Description Locale="en">The list of &lt;ControlChannel&gt; instances shows the control information for each independent colour channel of the stacked element.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=2;i=1008</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=1006</Reference>
       <Reference ReferenceType="HasComponent">ns=2;i=6031</Reference>
       <Reference ReferenceType="HasComponent">ns=2;i=6032</Reference>
       <Reference ReferenceType="HasProperty">ns=2;i=6033</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=2;i=5005" BrowseName="2:StackRunning" ParentNodeId="ns=2;i=1002">
     <DisplayName>StackRunning</DisplayName>
-    <Description>Valid if the stacklight is used in “Running_Light” StacklightMode.</Description>
+    <Description Locale="en">Valid if the stacklight is used in “Running_Light” StacklightMode.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">ns=2;i=1004</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=1002</Reference>
@@ -627,12 +647,12 @@
   </UAObject>
   <UAObject NodeId="ns=2;i=5006" BrowseName="&lt;OrderedObject&gt;" SymbolicName="OrderedObject_Placeholder" ParentNodeId="ns=2;i=1002">
     <DisplayName>&lt;OrderedObject&gt;</DisplayName>
-    <Description>Represent the stack elements (lamps and acoustic elements) the stacklight is composed of. The HasOrderedComponent Reference shall represent the ordering from the base of the stacklight.</Description>
+    <Description Locale="en">Represent the stack elements (lamps and acoustic elements) the stacklight is composed of. The HasOrderedComponent Reference shall represent the ordering from the base of the stacklight.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=2;i=1005</Reference>
       <Reference ReferenceType="HasOrderedComponent" IsForward="false">ns=2;i=1002</Reference>
       <Reference ReferenceType="HasProperty">ns=2;i=6037</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=2;i=5008" BrowseName="2:http://opcfoundation.org/UA/IA/" SymbolicName="http___opcfoundation_org_UA_IA_">
@@ -1023,7 +1043,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6009" BrowseName="2:StacklightMode" DataType="ns=2;i=3002" ParentNodeId="ns=2;i=1002" AccessLevel="3">
     <DisplayName>StacklightMode</DisplayName>
-    <Description>Shows in what way (stack of individual lights, level meter, running light) the stacklight unit is used.</Description>
+    <Description Locale="en">Shows in what way (stack of individual lights, level meter, running light) the stacklight unit is used.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=2;i=1002</Reference>
@@ -1032,7 +1052,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6010" BrowseName="2:LevelPercent" DataType="i=10" ParentNodeId="ns=2;i=1003" AccessLevel="3">
     <DisplayName>LevelPercent</DisplayName>
-    <Description>Shows the percentual value the stacklight is representing. The mandatory EURange Property of the Variable indicates the lowest and highest value and thereby allows to calculate the percentage represented by the value. The lowest value is interpreted as 0 percent, the highest is interpreted as 100 percent.</Description>
+    <Description Locale="en">Shows the percentual value the stacklight is representing. The mandatory EURange Property of the Variable indicates the lowest and highest value and thereby allows to calculate the percentage represented by the value. The lowest value is interpreted as 0 percent, the highest is interpreted as 100 percent.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=2368</Reference>
       <Reference ReferenceType="HasProperty">ns=2;i=6011</Reference>
@@ -1050,7 +1070,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6012" BrowseName="2:DisplayMode" DataType="ns=2;i=3003" ParentNodeId="ns=2;i=1003" AccessLevel="3">
     <DisplayName>DisplayMode</DisplayName>
-    <Description>Indicates in what way the percentual value is displayed with the stacklight.</Description>
+    <Description Locale="en">Indicates in what way the percentual value is displayed with the stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=1003</Reference>
@@ -1059,7 +1079,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6013" BrowseName="2:SignalOn" DataType="i=1" ParentNodeId="ns=2;i=1005" AccessLevel="3">
     <DisplayName>SignalOn</DisplayName>
-    <Description>Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
+    <Description Locale="en">Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=2;i=1005</Reference>
@@ -1068,7 +1088,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6014" BrowseName="2:IsPartOfBase" DataType="i=1" ParentNodeId="ns=2;i=1005" AccessLevel="3">
     <DisplayName>IsPartOfBase</DisplayName>
-    <Description>Indicates, if the element is contained in the mounting base of the stacklight. All elements contained in the mounting base shall be at the beginning of the list of stack elements.</Description>
+    <Description Locale="en">Indicates, if the element is contained in the mounting base of the stacklight. All elements contained in the mounting base shall be at the beginning of the list of stack elements.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=2;i=1005</Reference>
@@ -1077,7 +1097,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6015" BrowseName="NumberInList" DataType="i=28" ParentNodeId="ns=2;i=1005">
     <DisplayName>NumberInList</DisplayName>
-    <Description>Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
+    <Description Locale="en">Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=2;i=1005</Reference>
@@ -1086,7 +1106,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6016" BrowseName="2:SignalColor" DataType="ns=2;i=3004" ParentNodeId="ns=2;i=1006" AccessLevel="3">
     <DisplayName>SignalColor</DisplayName>
-    <Description>Indicates the colour the lamp element has when switched on.</Description>
+    <Description Locale="en">Indicates the colour the lamp element has when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=1006</Reference>
@@ -1095,7 +1115,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6017" BrowseName="2:SignalMode" DataType="ns=2;i=3005" ParentNodeId="ns=2;i=1006" AccessLevel="3">
     <DisplayName>SignalMode</DisplayName>
-    <Description>Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
+    <Description Locale="en">Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=1006</Reference>
@@ -1104,7 +1124,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6018" BrowseName="2:Intensity" DataType="i=10" ParentNodeId="ns=2;i=1006" AccessLevel="3">
     <DisplayName>Intensity</DisplayName>
-    <Description>Intensity of the lamp, thus its brightness. The mandatory EURange Property of the Variable indicates the lowest and highest value and thereby allows to calculate the percentage represented by the value. The lowest value is interpreted as 0 percent, the highest is interpreted as 100 percent.</Description>
+    <Description Locale="en">Intensity of the lamp, thus its brightness. The mandatory EURange Property of the Variable indicates the lowest and highest value and thereby allows to calculate the percentage represented by the value. The lowest value is interpreted as 0 percent, the highest is interpreted as 100 percent.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=2368</Reference>
       <Reference ReferenceType="HasProperty">ns=2;i=6019</Reference>
@@ -1122,7 +1142,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6023" BrowseName="2:SignalOn" DataType="i=1" ParentNodeId="ns=2;i=1008" AccessLevel="3">
     <DisplayName>SignalOn</DisplayName>
-    <Description>Indicates if the colour is switched on.</Description>
+    <Description Locale="en">Indicates if the colour is switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=2;i=1008</Reference>
@@ -1131,7 +1151,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6024" BrowseName="2:ChannelColor" DataType="ns=2;i=3004" ParentNodeId="ns=2;i=1008" AccessLevel="3">
     <DisplayName>ChannelColor</DisplayName>
-    <Description>Indicates in what mode (continuously on, blinking, flashing) the channel operates when switched on.</Description>
+    <Description Locale="en">Indicates in what mode (continuously on, blinking, flashing) the channel operates when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=1008</Reference>
@@ -1140,7 +1160,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6025" BrowseName="2:SignalMode" DataType="ns=2;i=3005" ParentNodeId="ns=2;i=1008" AccessLevel="3">
     <DisplayName>SignalMode</DisplayName>
-    <Description>Contains a list of audio signals used by this acoustic stacklight element.</Description>
+    <Description Locale="en">Contains a list of audio signals used by this acoustic stacklight element.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=1008</Reference>
@@ -1149,7 +1169,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6026" BrowseName="2:Intensity" DataType="i=10" ParentNodeId="ns=2;i=1008" AccessLevel="3">
     <DisplayName>Intensity</DisplayName>
-    <Description>Shows the channel’s intensity, thus its brightness. The mandatory EURange Property of the Variable indicates the lowest and highest value and thereby allows to calculate the percentage represented by the value. The lowest value is interpreted as 0 percent, the highest is interpreted as 100 percent.</Description>
+    <Description Locale="en">Shows the channel’s intensity, thus its brightness. The mandatory EURange Property of the Variable indicates the lowest and highest value and thereby allows to calculate the percentage represented by the value. The lowest value is interpreted as 0 percent, the highest is interpreted as 100 percent.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=2368</Reference>
       <Reference ReferenceType="HasProperty">ns=2;i=6027</Reference>
@@ -1167,7 +1187,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6031" BrowseName="2:ChannelColor" DataType="ns=2;i=3004" ParentNodeId="ns=2;i=5002" AccessLevel="3">
     <DisplayName>ChannelColor</DisplayName>
-    <Description>Indicates in what mode (continuously on, blinking, flashing) the channel operates when switched on.</Description>
+    <Description Locale="en">Indicates in what mode (continuously on, blinking, flashing) the channel operates when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=5002</Reference>
@@ -1176,7 +1196,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6032" BrowseName="2:SignalMode" DataType="ns=2;i=3005" ParentNodeId="ns=2;i=5002" AccessLevel="3">
     <DisplayName>SignalMode</DisplayName>
-    <Description>Contains a list of audio signals used by this acoustic stacklight element.</Description>
+    <Description Locale="en">Contains a list of audio signals used by this acoustic stacklight element.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=5002</Reference>
@@ -1185,7 +1205,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6033" BrowseName="2:SignalOn" DataType="i=1" ParentNodeId="ns=2;i=5002" AccessLevel="3">
     <DisplayName>SignalOn</DisplayName>
-    <Description>Indicates if the colour is switched on.</Description>
+    <Description Locale="en">Indicates if the colour is switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=2;i=5002</Reference>
@@ -1194,7 +1214,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6034" BrowseName="2:DisplayMode" DataType="ns=2;i=3003" ParentNodeId="ns=2;i=5001" AccessLevel="3">
     <DisplayName>DisplayMode</DisplayName>
-    <Description>Indicates in what way the percentual value is displayed with the stacklight.</Description>
+    <Description Locale="en">Indicates in what way the percentual value is displayed with the stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=2;i=5001</Reference>
@@ -1203,7 +1223,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6035" BrowseName="2:LevelPercent" DataType="i=10" ParentNodeId="ns=2;i=5001" AccessLevel="3">
     <DisplayName>LevelPercent</DisplayName>
-    <Description>Shows the percentual value the stacklight is representing. The mandatory EURange Property of the Variable indicates the lowest and highest value and thereby allows to calculate the percentage represented by the value. The lowest value is interpreted as 0 percent, the highest is interpreted as 100 percent.</Description>
+    <Description Locale="en">Shows the percentual value the stacklight is representing. The mandatory EURange Property of the Variable indicates the lowest and highest value and thereby allows to calculate the percentage represented by the value. The lowest value is interpreted as 0 percent, the highest is interpreted as 100 percent.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=2368</Reference>
       <Reference ReferenceType="HasProperty">ns=2;i=6036</Reference>
@@ -1221,7 +1241,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=2;i=6037" BrowseName="NumberInList" DataType="i=28" ParentNodeId="ns=2;i=5006">
     <DisplayName>NumberInList</DisplayName>
-    <Description>Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
+    <Description Locale="en">Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=2;i=5006</Reference>
@@ -1475,7 +1495,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5003</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95PropertyDataType">
+    <Definition Name="3:ISA95PropertyDataType">
       <Field Name="ID" DataType="i=12">
         <Description>Unique identifier for a property within the scope of the associated resource</Description>
       </Field>
@@ -1504,7 +1524,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5006</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95ParameterDataType">
+    <Definition Name="3:ISA95ParameterDataType">
       <Field Name="ID" DataType="i=12">
         <Description>A unique identifier for a parameter</Description>
       </Field>
@@ -1533,7 +1553,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5009</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95EquipmentDataType">
+    <Definition Name="3:ISA95EquipmentDataType">
       <Field Name="ID" DataType="i=12">
         <Description>An identification of an EquipmentClass or Equipment.</Description>
       </Field>
@@ -1567,7 +1587,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5030</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95StateDataType">
+    <Definition Name="3:ISA95StateDataType">
       <Field Name="BrowsePath" DataType="i=540">
         <Description>The browse path of substates. Shall be null when the top-level state is represented.</Description>
       </Field>
@@ -1590,7 +1610,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5012</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95WorkMasterDataType">
+    <Definition Name="3:ISA95WorkMasterDataType">
       <Field Name="ID" DataType="i=12">
         <Description>An identification of the Work Master.</Description>
       </Field>
@@ -1613,7 +1633,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5015</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95JobOrderDataType">
+    <Definition Name="3:ISA95JobOrderDataType">
       <Field Name="JobOrderID" DataType="i=12">
         <Description>An identification of the Job Order.</Description>
       </Field>
@@ -1662,7 +1682,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5018</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95MaterialDataType">
+    <Definition Name="3:ISA95MaterialDataType">
       <Field Name="MaterialClassID" DataType="i=12" IsOptional="true">
         <Description>An identification of the resource, or null if the Material Class is not used to identify the material.</Description>
       </Field>
@@ -1705,7 +1725,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5021</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95PersonnelDataType">
+    <Definition Name="3:ISA95PersonnelDataType">
       <Field Name="ID" DataType="i=12">
         <Description>An identification of a Personnel Class or Person.</Description>
       </Field>
@@ -1739,7 +1759,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5024</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95PhysicalAssetDataType">
+    <Definition Name="3:ISA95PhysicalAssetDataType">
       <Field Name="ID" DataType="i=12">
         <Description>An identification of a Physical Asset Class or Physical Asset.</Description>
       </Field>
@@ -1772,7 +1792,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5027</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95JobResponseDataType">
+    <Definition Name="3:ISA95JobResponseDataType">
       <Field Name="JobResponseID" DataType="i=12">
         <Description>An identification of the Job Response</Description>
       </Field>
@@ -1819,7 +1839,7 @@
       <Reference ReferenceType="HasEncoding">ns=3;i=5033</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
     </References>
-    <Definition Name="1:ISA95JobOrderAndStateDataType">
+    <Definition Name="3:ISA95JobOrderAndStateDataType">
       <Field Name="JobOrder" DataType="ns=3;i=3008">
         <Description>The job order</Description>
       </Field>
@@ -5787,11 +5807,11 @@
   <UAObject NodeId="ns=4;i=103" BrowseName="4:&lt;SoftwareItem&gt;" SymbolicName="SoftwareItem" ParentNodeId="ns=4;i=85">
     <DisplayName>&lt;SoftwareItem&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=43</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=85</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=205</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=187</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=104" BrowseName="4:InitializingToAborted" ParentNodeId="ns=4;i=15">
@@ -5882,12 +5902,12 @@
   <UAObject NodeId="ns=4;i=112" BrowseName="4:&lt;Part&gt;" SymbolicName="Part" ParentNodeId="ns=4;i=111">
     <DisplayName>&lt;Part&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=56</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=111</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=164</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=168</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=257</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=113" BrowseName="4:ChannelModifiers" ParentNodeId="ns=4;i=16">
@@ -5937,12 +5957,12 @@
     <DisplayName>&lt;OrderedObject&gt;</DisplayName>
     <References>
       <Reference ReferenceType="HasTypeDefinition">ns=2;i=1006</Reference>
-      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=226</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=290</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=303</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=310</Reference>
       <Reference ReferenceType="HasOrderedComponent" IsForward="false">ns=4;i=121</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=118" BrowseName="4:Location" ParentNodeId="ns=4;i=49">
@@ -5986,7 +6006,14 @@
     <Documentation>https://reference.opcfoundation.org/MachineTool/v102/docs/15.1</Documentation>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=11616</Reference>
+      <Reference ReferenceType="HasProperty">ns=4;i=396</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=5077</Reference>
+      <Reference ReferenceType="HasProperty">ns=4;i=397</Reference>
+      <Reference ReferenceType="HasProperty">ns=4;i=398</Reference>
+      <Reference ReferenceType="HasProperty">ns=4;i=399</Reference>
+      <Reference ReferenceType="HasProperty">ns=4;i=400</Reference>
+      <Reference ReferenceType="HasProperty">ns=4;i=406</Reference>
+      <Reference ReferenceType="HasProperty">ns=4;i=407</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">i=11715</Reference>
     </References>
   </UAObject>
@@ -6046,10 +6073,10 @@
   <UAObject NodeId="ns=4;i=126" BrowseName="4:&lt;MonitoredElement&gt;" SymbolicName="MonitoredElement" ParentNodeId="ns=4;i=14">
     <DisplayName>&lt;MonitoredElement&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=23</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=14</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=284</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=127" BrowseName="4:RunningToInterrupted" ParentNodeId="ns=4;i=40">
@@ -6921,7 +6948,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=4;i=226" BrowseName="NumberInList" DataType="i=28" ParentNodeId="ns=4;i=117" AccessLevel="3">
     <DisplayName>NumberInList</DisplayName>
-    <Description>Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
+    <Description Locale="en">Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=117</Reference>
@@ -7653,11 +7680,11 @@
     <DisplayName>&lt;ToolLifeEntry&gt;</DisplayName>
     <References>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=61</Reference>
-      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=88</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=307</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=388</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=413</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
     </References>
   </UAVariable>
   <UAVariable NodeId="ns=4;i=284" BrowseName="4:Name" DataType="i=12" ParentNodeId="ns=4;i=126">
@@ -7870,7 +7897,7 @@
   </UAObjectType>
   <UAVariable NodeId="ns=4;i=290" BrowseName="2:SignalColor" DataType="ns=2;i=3004" ParentNodeId="ns=4;i=117">
     <DisplayName>SignalColor</DisplayName>
-    <Description>Indicates the colour the lamp element has when switched on.</Description>
+    <Description Locale="en">Indicates the colour the lamp element has when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=117</Reference>
@@ -8134,7 +8161,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=4;i=303" BrowseName="2:SignalMode" DataType="ns=2;i=3005" ParentNodeId="ns=4;i=117">
     <DisplayName>SignalMode</DisplayName>
-    <Description>Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
+    <Description Locale="en">Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=117</Reference>
@@ -8312,7 +8339,7 @@
   </UAObjectType>
   <UAVariable NodeId="ns=4;i=310" BrowseName="2:SignalOn" DataType="i=1" ParentNodeId="ns=4;i=117">
     <DisplayName>SignalOn</DisplayName>
-    <Description>Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
+    <Description Locale="en">Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=117</Reference>
@@ -9226,6 +9253,46 @@
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
     </References>
   </UAVariable>
+  <UAVariable NodeId="ns=4;i=396" BrowseName="IsNamespaceSubset" DataType="i=1" ParentNodeId="ns=4;i=120">
+    <DisplayName>IsNamespaceSubset</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=120</Reference>
+    </References>
+    <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <Boolean xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">true</Boolean>
+    </Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=4;i=397" BrowseName="NamespacePublicationDate" DataType="i=13" ParentNodeId="ns=4;i=120">
+    <DisplayName>NamespacePublicationDate</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=120</Reference>
+    </References>
+    <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <uax:DateTime xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">2024-11-01T00:00:00Z</uax:DateTime>
+    </Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=4;i=398" BrowseName="NamespaceUri" DataType="i=12" ParentNodeId="ns=4;i=120">
+    <DisplayName>NamespaceUri</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=120</Reference>
+    </References>
+    <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <uax:String xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">http://opcfoundation.org/UA/MachineTool/</uax:String>
+    </Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=4;i=399" BrowseName="NamespaceVersion" DataType="i=12" ParentNodeId="ns=4;i=120">
+    <DisplayName>NamespaceVersion</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=120</Reference>
+    </References>
+    <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <uax:String xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">1.02.0</uax:String>
+    </Value>
+  </UAVariable>
   <UAObjectType NodeId="ns=4;i=40" BrowseName="4:ProductionPartStateMachineType">
     <DisplayName>ProductionPartStateMachineType</DisplayName>
     <Category>MachineTool Production ProductionPartStateMachineType</Category>
@@ -9250,6 +9317,18 @@
       <Reference ReferenceType="HasComponent">ns=4;i=161</Reference>
     </References>
   </UAObjectType>
+  <UAVariable NodeId="ns=4;i=400" BrowseName="StaticNodeIdTypes" DataType="i=256" ValueRank="1" ArrayDimensions="0" ParentNodeId="ns=4;i=120">
+    <DisplayName>StaticNodeIdTypes</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=120</Reference>
+    </References>
+    <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <uax:ListOfInt32 xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
+        <uax:Int32>0</uax:Int32>
+      </uax:ListOfInt32>
+    </Value>
+  </UAVariable>
   <UAVariable NodeId="ns=4;i=401" BrowseName="4:PartNodeId" DataType="i=17" ParentNodeId="ns=4;i=1">
     <DisplayName>PartNodeId</DisplayName>
     <References>
@@ -9285,6 +9364,20 @@
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:UInt32 xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">0</uax:UInt32>
     </Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=4;i=406" BrowseName="StaticNumericNodeIdRange" DataType="i=291" ValueRank="1" ArrayDimensions="0" ParentNodeId="ns=4;i=120">
+    <DisplayName>StaticNumericNodeIdRange</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=120</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=4;i=407" BrowseName="StaticStringNodeIdPattern" DataType="i=12" ParentNodeId="ns=4;i=120">
+    <DisplayName>StaticStringNodeIdPattern</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=120</Reference>
+    </References>
   </UAVariable>
   <UAObjectType NodeId="ns=4;i=41" BrowseName="4:WorkingUnitMonitoringType" IsAbstract="true">
     <DisplayName>WorkingUnitMonitoringType</DisplayName>
@@ -9340,7 +9433,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=4;i=415" BrowseName="2:StacklightMode" DataType="ns=2;i=3002" ParentNodeId="ns=4;i=121" AccessLevel="3">
     <DisplayName>StacklightMode</DisplayName>
-    <Description>Shows in what way (stack of individual lights, level meter, running light) the stacklight unit is used.</Description>
+    <Description Locale="en">Shows in what way (stack of individual lights, level meter, running light) the stacklight unit is used.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=4;i=121</Reference>
@@ -10160,7 +10253,7 @@
   </UAObject>
   <UAObject NodeId="ns=4;i=5077" BrowseName="4:MachineTool_v102">
     <DisplayName>MachineTool_v102</DisplayName>
-    <Description>Machine Tool Version 1.02 deprecates objects referencing here.</Description>
+    <Description Locale="en">Machine Tool Version 1.02 deprecates objects referencing here.</Description>
     <Documentation>https://reference.opcfoundation.org/MachineTool/v102/docs/16</Documentation>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=58</Reference>
@@ -10840,7 +10933,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
-        <uax:NamespaceIndex>2</uax:NamespaceIndex>
+        <uax:NamespaceIndex>5</uax:NamespaceIndex>
         <uax:Name>MachineryOperationMode</uax:Name>
       </uax:QualifiedName>
     </Value>
@@ -11934,18 +12027,18 @@
       <Reference ReferenceType="HasProperty">ns=4;i=190</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:ProcessIrregularity">
+    <Definition Name="4:ProcessIrregularity">
       <Field Name="CapabilityUnavailable" Value="0">
-        <Description>The machine tool is not able to give a statement about process irregularities.</Description>
+        <Description Locale="en">The machine tool is not able to give a statement about process irregularities.</Description>
       </Field>
       <Field Name="Detected" Value="1">
-        <Description>A process irregularity has been detected.</Description>
+        <Description Locale="en">A process irregularity has been detected.</Description>
       </Field>
       <Field Name="NotDetected" Value="2">
-        <Description>There was no process irregularity detected.</Description>
+        <Description Locale="en">There was no process irregularity detected.</Description>
       </Field>
       <Field Name="NotYetDetermined" Value="3">
-        <Description>A statement about the process irregularity is to be expected.</Description>
+        <Description Locale="en">A statement about the process irregularity is to be expected.</Description>
       </Field>
     </Definition>
   </UADataType>
@@ -11957,21 +12050,21 @@
       <Reference ReferenceType="HasProperty">ns=4;i=227</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:PartQuality">
+    <Definition Name="4:PartQuality">
       <Field Name="CapabilityUnavailable" Value="0">
-        <Description>The machine tool is not able to give a statement about the part quality.</Description>
+        <Description Locale="en">The machine tool is not able to give a statement about the part quality.</Description>
       </Field>
       <Field Name="Good" Value="1">
-        <Description>The part quality is determined good.</Description>
+        <Description Locale="en">The part quality is determined good.</Description>
       </Field>
       <Field Name="Bad" Value="2">
-        <Description>The part quality is determined bad.</Description>
+        <Description Locale="en">The part quality is determined bad.</Description>
       </Field>
       <Field Name="NotYetMeasured" Value="3">
-        <Description>The PartQuality will still be determined in the machine tool to be either Good or Bad.</Description>
+        <Description Locale="en">The PartQuality will still be determined in the machine tool to be either Good or Bad.</Description>
       </Field>
       <Field Name="WillNotBeMeasured" Value="4">
-        <Description>The machine tool will not give a statement about the part quality.</Description>
+        <Description Locale="en">The machine tool will not give a statement about the part quality.</Description>
       </Field>
     </Definition>
   </UADataType>
@@ -11983,15 +12076,15 @@
       <Reference ReferenceType="HasProperty">ns=4;i=266</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:ChannelState">
+    <Definition Name="4:ChannelState">
       <Field Name="Active" Value="0">
-        <Description>There is an active command being executed by the NC channel.</Description>
+        <Description Locale="en">There is an active command being executed by the NC channel.</Description>
       </Field>
       <Field Name="Interrupted" Value="1">
-        <Description>The NC execution is interrupted. Execution of a program in the channel can be restarted.</Description>
+        <Description Locale="en">The NC execution is interrupted. Execution of a program in the channel can be restarted.</Description>
       </Field>
       <Field Name="Reset" Value="2">
-        <Description>No NC command is active in the NC channel. E.g. channel is idle.</Description>
+        <Description Locale="en">No NC command is active in the NC channel. E.g. channel is idle.</Description>
       </Field>
     </Definition>
   </UADataType>
@@ -12003,24 +12096,24 @@
       <Reference ReferenceType="HasProperty">ns=4;i=320</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:MachineOperationMode">
+    <Definition Name="4:MachineOperationMode">
       <Field Name="Manual" Value="0">
-        <Description>The machine tool is controlled manually, by the operator. Depending on technology specific norms, the maximum axis movement speeds of the machine tool are limited.</Description>
+        <Description Locale="en">The machine tool is controlled manually, by the operator. Depending on technology specific norms, the maximum axis movement speeds of the machine tool are limited.</Description>
       </Field>
       <Field Name="Automatic" Value="1">
-        <Description>Operating mode for the automatic, programmed and continuous operation of the machine. Manual loading and unloading workpieces are possible when the automatic program is stopped. Axis movement speeds are fully available to the machine tool’s ability.</Description>
+        <Description Locale="en">Operating mode for the automatic, programmed and continuous operation of the machine. Manual loading and unloading workpieces are possible when the automatic program is stopped. Axis movement speeds are fully available to the machine tool’s ability.</Description>
       </Field>
       <Field Name="Setup" Value="2">
-        <Description>Depending on technology specific norms, the maximum axis movement speeds of the machine tool are limited. In this mode, the operator can make settings for the subsequent work processes.</Description>
+        <Description Locale="en">Depending on technology specific norms, the maximum axis movement speeds of the machine tool are limited. In this mode, the operator can make settings for the subsequent work processes.</Description>
       </Field>
       <Field Name="AutoWithManualIntervention" Value="3">
-        <Description>Operating mode with the possibility of manual interventions in the machining process as well as limited automatic operation started by the operator. Depending on technology specific norms, the maximum axis movement speeds of the machine tool are limited.</Description>
+        <Description Locale="en">Operating mode with the possibility of manual interventions in the machining process as well as limited automatic operation started by the operator. Depending on technology specific norms, the maximum axis movement speeds of the machine tool are limited.</Description>
       </Field>
       <Field Name="Service" Value="4">
-        <Description>Operating mode for service purposes. This mode shall not be used for manufacturing any parts. This mode shall only be used by authorized personnel.</Description>
+        <Description Locale="en">Operating mode for service purposes. This mode shall not be used for manufacturing any parts. This mode shall only be used by authorized personnel.</Description>
       </Field>
       <Field Name="Other" Value="5">
-        <Description>The machine operation mode is different from the values defined in this enumeration.</Description>
+        <Description Locale="en">The machine operation mode is different from the values defined in this enumeration.</Description>
       </Field>
     </Definition>
   </UADataType>
@@ -12033,24 +12126,24 @@
       <Reference ReferenceType="HasProperty">ns=4;i=309</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:ToolLocked">
+    <Definition Name="4:ToolLocked">
       <Field Name="CapabilityUnavailable" Value="0">
-        <Description>The reason for locking the tool cannot be given.</Description>
+        <Description Locale="en">The reason for locking the tool cannot be given.</Description>
       </Field>
       <Field Name="ByOperator" Value="1">
-        <Description>The tool is locked by an operator.</Description>
+        <Description Locale="en">The tool is locked by an operator.</Description>
       </Field>
       <Field Name="ToolBreak" Value="2">
-        <Description>The tool is locked because a tool break has been detected.</Description>
+        <Description Locale="en">The tool is locked because a tool break has been detected.</Description>
       </Field>
       <Field Name="ToolLife" Value="3">
-        <Description>The tool is locked because it reached a tool life limit.</Description>
+        <Description Locale="en">The tool is locked because it reached a tool life limit.</Description>
       </Field>
       <Field Name="MeasurementError" Value="4">
-        <Description>The tool is locked due to a measurement error of the tool.</Description>
+        <Description Locale="en">The tool is locked due to a measurement error of the tool.</Description>
       </Field>
       <Field Name="Other" Value="5">
-        <Description>The tool is locked for another reason.</Description>
+        <Description Locale="en">The tool is locked for another reason.</Description>
       </Field>
     </Definition>
   </UADataType>
@@ -12062,30 +12155,30 @@
       <Reference ReferenceType="HasProperty">ns=4;i=288</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:ChannelMode">
+    <Definition Name="4:ChannelMode">
       <Field Name="Automatic" Value="0">
-        <Description>NC channel mode Automatic – execute CNC part programs.</Description>
+        <Description Locale="en">NC channel mode Automatic – execute CNC part programs.</Description>
       </Field>
       <Field Name="MdaMdi" Value="1">
-        <Description>NC channel mode Mda/Mdi – manual data input and execution.</Description>
+        <Description Locale="en">NC channel mode Mda/Mdi – manual data input and execution.</Description>
       </Field>
       <Field Name="JogManual" Value="2">
-        <Description>NC channel mode Jog Manual – axis movement triggered by user.</Description>
+        <Description Locale="en">NC channel mode Jog Manual – axis movement triggered by user.</Description>
       </Field>
       <Field Name="JogIncrement" Value="3">
-        <Description>NC channel mode Jog Increment – incremental axis movement triggered by user.</Description>
+        <Description Locale="en">NC channel mode Jog Increment – incremental axis movement triggered by user.</Description>
       </Field>
       <Field Name="TeachingHandle" Value="4">
-        <Description>NC channel mode Teaching Handle – teaching a machine tool by moving axes of the machine tool by hand.</Description>
+        <Description Locale="en">NC channel mode Teaching Handle – teaching a machine tool by moving axes of the machine tool by hand.</Description>
       </Field>
       <Field Name="Remote" Value="5">
-        <Description>NC channel mode Remote – the machine tool can receive CNC files via a remote access mechanism.</Description>
+        <Description Locale="en">NC channel mode Remote – the machine tool can receive CNC files via a remote access mechanism.</Description>
       </Field>
       <Field Name="Reference" Value="6">
-        <Description>NC channel mode Reference – The machine tool returns to its reference point/ zero position.</Description>
+        <Description Locale="en">NC channel mode Reference – The machine tool returns to its reference point/ zero position.</Description>
       </Field>
       <Field Name="Other" Value="7">
-        <Description>NC channel mode is different from the values defined in this enumeration.</Description>
+        <Description Locale="en">NC channel mode is different from the values defined in this enumeration.</Description>
       </Field>
     </Definition>
   </UADataType>
@@ -12097,30 +12190,30 @@
       <Reference ReferenceType="HasProperty">ns=4;i=295</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:ToolLifeIndication">
+    <Definition Name="4:ToolLifeIndication">
       <Field Name="Time" Value="0">
-        <Description>The tool life indicates the time the tool has been in use or can still be used. The value shall be given in hours (decimal value).</Description>
+        <Description Locale="en">The tool life indicates the time the tool has been in use or can still be used. The value shall be given in hours (decimal value).</Description>
       </Field>
       <Field Name="NumberOfParts" Value="1">
-        <Description>The tool life indicates the total number of parts that have been produced or can still be produced using the tool. The unit shall be “one”.</Description>
+        <Description Locale="en">The tool life indicates the total number of parts that have been produced or can still be produced using the tool. The unit shall be “one”.</Description>
       </Field>
       <Field Name="NumberOfUsages" Value="2">
-        <Description>The tool life indicates counting the process steps this tool has been used or can still be used (for example usages of a punching tool). The unit shall be “one”.</Description>
+        <Description Locale="en">The tool life indicates counting the process steps this tool has been used or can still be used (for example usages of a punching tool). The unit shall be “one”.</Description>
       </Field>
       <Field Name="Feed_Distance" Value="3">
-        <Description>The tool life indicates the sum of the feed path covered by the tool and the workpiece relative to each other during machining. This value shall be given in one of the following units: millimetres, metres, kilometres.</Description>
+        <Description Locale="en">The tool life indicates the sum of the feed path covered by the tool and the workpiece relative to each other during machining. This value shall be given in one of the following units: millimetres, metres, kilometres.</Description>
       </Field>
       <Field Name="Cutting_Distance" Value="4">
-        <Description>The tool life indicates the sum of the lengths that the cutting knife works in the workpiece. If the knife is not fixed, this includes the lengths of the arc segments of the knife path. This value shall be given in one of the following units: millimetres, metres, kilometres. This value is likely only available for serial production with clearly defined machining conditions.</Description>
+        <Description Locale="en">The tool life indicates the sum of the lengths that the cutting knife works in the workpiece. If the knife is not fixed, this includes the lengths of the arc segments of the knife path. This value shall be given in one of the following units: millimetres, metres, kilometres. This value is likely only available for serial production with clearly defined machining conditions.</Description>
       </Field>
       <Field Name="Length" Value="5">
-        <Description>The tool life indicates the abraded length of the tool. This value shall be given in one of the following units: micrometres, millimetres, metres, kilometres.</Description>
+        <Description Locale="en">The tool life indicates the abraded length of the tool. This value shall be given in one of the following units: micrometres, millimetres, metres, kilometres.</Description>
       </Field>
       <Field Name="Diameter" Value="6">
-        <Description>The tool life indicates the abraded diameter of the tool. This value shall be given in one of the following units: micrometres, millimetres, metres, kilometres.</Description>
+        <Description Locale="en">The tool life indicates the abraded diameter of the tool. This value shall be given in one of the following units: micrometres, millimetres, metres, kilometres.</Description>
       </Field>
       <Field Name="Other" Value="7">
-        <Description>The tool life is indicated in a way not covered by the remaining enum values.</Description>
+        <Description Locale="en">The tool life is indicated in a way not covered by the remaining enum values.</Description>
       </Field>
     </Definition>
   </UADataType>
@@ -12133,15 +12226,15 @@
       <Reference ReferenceType="HasProperty">ns=4;i=268</Reference>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
     </References>
-    <Definition Name="1:ToolManagement">
+    <Definition Name="4:ToolManagement">
       <Field Name="NumberBased" Value="0">
-        <Description>The tool is addressed using a single identifier.</Description>
+        <Description Locale="en">The tool is addressed using a single identifier.</Description>
       </Field>
       <Field Name="GroupBased" Value="1">
-        <Description>The tool is addressed using an identifier for the group and a second one for the tool within the group.</Description>
+        <Description Locale="en">The tool is addressed using an identifier for the group and a second one for the tool within the group.</Description>
       </Field>
       <Field Name="Other" Value="2">
-        <Description>The tool is addressed by a different, custom defined system.</Description>
+        <Description Locale="en">The tool is addressed by a different, custom defined system.</Description>
       </Field>
     </Definition>
   </UADataType>
@@ -12257,7 +12350,6 @@
   <UAObject NodeId="ns=4;i=74" BrowseName="&lt;OrderedObject&gt;" SymbolicName="OrderedObject_Placeholder" ParentNodeId="ns=4;i=30">
     <DisplayName>&lt;OrderedObject&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=29</Reference>
       <Reference ReferenceType="HasOrderedComponent" IsForward="false">ns=4;i=30</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=195</Reference>
@@ -12266,6 +12358,7 @@
       <Reference ReferenceType="HasComponent">ns=4;i=206</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=245</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=5003</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=75" BrowseName="4:ProductionPrograms" ParentNodeId="ns=4;i=29">
@@ -12289,11 +12382,11 @@
   <UAObject NodeId="ns=4;i=77" BrowseName="&lt;OrderedObject&gt;" SymbolicName="OrderedObject_Placeholder" ParentNodeId="ns=4;i=75">
     <DisplayName>&lt;OrderedObject&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=59</Reference>
       <Reference ReferenceType="HasOrderedComponent" IsForward="false">ns=4;i=75</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=197</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=242</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=81" BrowseName="4:ProductionPlan" ParentNodeId="ns=4;i=21">
@@ -12370,10 +12463,10 @@
   <UAObject NodeId="ns=4;i=89" BrowseName="4:&lt;Prognosis&gt;" SymbolicName="Prognosis" ParentNodeId="ns=4;i=2">
     <DisplayName>&lt;Prognosis&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=3</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=2</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=240</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=90" BrowseName="4:Messages" ParentNodeId="ns=4;i=7" EventNotifier="1">
@@ -12411,22 +12504,22 @@
   <UAObject NodeId="ns=4;i=93" BrowseName="&lt;OrderedObject&gt;" SymbolicName="OrderedObject" ParentNodeId="ns=4;i=76">
     <DisplayName>&lt;OrderedObject&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=59</Reference>
       <Reference ReferenceType="HasOrderedComponent" IsForward="false">ns=4;i=76</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=214</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=255</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=94" BrowseName="4:&lt;PartSet&gt;" SymbolicName="PartSet" ParentNodeId="ns=4;i=72">
     <DisplayName>&lt;PartSet&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=34</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=72</Reference>
       <Reference ReferenceType="HasProperty">ns=4;i=217</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=228</Reference>
       <Reference ReferenceType="HasComponent">ns=4;i=229</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11510</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=95" BrowseName="4:InterruptedToRunning" ParentNodeId="ns=4;i=24">
@@ -12460,9 +12553,9 @@
   <UAObject NodeId="ns=4;i=98" BrowseName="4:&lt;Tool&gt;" SymbolicName="Tool" ParentNodeId="ns=4;i=44">
     <DisplayName>&lt;Tool&gt;</DisplayName>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
       <Reference ReferenceType="HasTypeDefinition">ns=4;i=49</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=4;i=44</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=4;i=99" BrowseName="4:EndedToInitializing" ParentNodeId="ns=4;i=24">
@@ -12667,10 +12760,10 @@
     <DisplayName>&lt;Component&gt;</DisplayName>
     <Description>Represents the identifiable components of a machine.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=58</Reference>
       <Reference ReferenceType="HasAddIn">ns=5;i=5003</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=5;i=1006</Reference>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
     </References>
   </UAObject>
   <UAObject NodeId="ns=5;i=5003" BrowseName="1:Identification" ParentNodeId="ns=5;i=5002">
@@ -13305,7 +13398,7 @@
     </Value>
   </UAVariable>
   <UAVariable NodeId="ns=5;i=6015" BrowseName="1:ProductInstanceUri" DataType="i=12" ParentNodeId="ns=5;i=1012">
-    <DisplayName>ProductInstanceUri</DisplayName>
+    <DisplayName Locale="en">ProductInstanceUri</DisplayName>
     <Description>A globally unique resource identifier provided by the manufacturer of the machine</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
@@ -13322,7 +13415,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
-        <uax:NamespaceIndex>1</uax:NamespaceIndex>
+        <uax:NamespaceIndex>5</uax:NamespaceIndex>
         <uax:Name>Components</uax:Name>
       </uax:QualifiedName>
     </Value>
@@ -13354,7 +13447,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
-        <uax:NamespaceIndex>1</uax:NamespaceIndex>
+        <uax:NamespaceIndex>5</uax:NamespaceIndex>
         <uax:Name>MachineryItemState</uax:Name>
       </uax:QualifiedName>
     </Value>
@@ -13440,7 +13533,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
-        <uax:NamespaceIndex>2</uax:NamespaceIndex>
+        <uax:NamespaceIndex>1</uax:NamespaceIndex>
         <uax:Name>Identification</uax:Name>
       </uax:QualifiedName>
     </Value>
@@ -13740,7 +13833,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
-        <uax:NamespaceIndex>1</uax:NamespaceIndex>
+        <uax:NamespaceIndex>5</uax:NamespaceIndex>
         <uax:Name>MachineryOperationMode</uax:Name>
       </uax:QualifiedName>
     </Value>
@@ -14001,7 +14094,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
-        <uax:NamespaceIndex>2</uax:NamespaceIndex>
+        <uax:NamespaceIndex>1</uax:NamespaceIndex>
         <uax:Name>OperationCounters</uax:Name>
       </uax:QualifiedName>
     </Value>
@@ -14015,7 +14108,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
-        <uax:NamespaceIndex>2</uax:NamespaceIndex>
+        <uax:NamespaceIndex>1</uax:NamespaceIndex>
         <uax:Name>Identification</uax:Name>
       </uax:QualifiedName>
     </Value>
@@ -14248,7 +14341,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
       <uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
-        <uax:NamespaceIndex>1</uax:NamespaceIndex>
+        <uax:NamespaceIndex>6</uax:NamespaceIndex>
         <uax:Name>JobManagement</uax:Name>
       </uax:QualifiedName>
     </Value>
@@ -14607,7 +14700,7 @@
   </UAObject>
   <UAObject NodeId="ns=7;i=5021" BrowseName="7:Light0" ParentNodeId="ns=7;i=5020">
     <DisplayName>Light0</DisplayName>
-    <Description>Base class for elements in a stacklight.</Description>
+    <Description Locale="en">Base class for elements in a stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">ns=2;i=1006</Reference>
       <Reference ReferenceType="HasOrderedComponent" IsForward="false">ns=7;i=5020</Reference>
@@ -14620,7 +14713,7 @@
   </UAObject>
   <UAObject NodeId="ns=7;i=5022" BrowseName="7:Light1" ParentNodeId="ns=7;i=5020">
     <DisplayName>Light1</DisplayName>
-    <Description>Base class for elements in a stacklight.</Description>
+    <Description Locale="en">Base class for elements in a stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">ns=2;i=1006</Reference>
       <Reference ReferenceType="HasOrderedComponent" IsForward="false">ns=7;i=5020</Reference>
@@ -14633,7 +14726,7 @@
   </UAObject>
   <UAObject NodeId="ns=7;i=5023" BrowseName="7:Light2" ParentNodeId="ns=7;i=5020">
     <DisplayName>Light2</DisplayName>
-    <Description>Base class for elements in a stacklight.</Description>
+    <Description Locale="en">Base class for elements in a stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">ns=2;i=1006</Reference>
       <Reference ReferenceType="HasOrderedComponent" IsForward="false">ns=7;i=5020</Reference>
@@ -14730,7 +14823,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd" xmlns:s4="http://opcfoundation.org/UA/DI/Types.xsd" xmlns:s1="http://umati.org/UA/ShowCaseMachineTool/Types.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:s3="http://opcfoundation.org/UA/Machinery/Types.xsd" xmlns:s5="http://opcfoundation.org/UA/IA/Types.xsd" xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:s2="http://opcfoundation.org/UA/MachineTool/Types.xsd">
       <uax:NodeId>
-        <uax:Identifier>ns=2;i=5041</uax:Identifier>
+        <uax:Identifier>ns=4;i=5041</uax:Identifier>
       </uax:NodeId>
     </Value>
   </UAVariable>
@@ -14767,7 +14860,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd" xmlns:s4="http://opcfoundation.org/UA/DI/Types.xsd" xmlns:s1="http://umati.org/UA/ShowCaseMachineTool/Types.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:s3="http://opcfoundation.org/UA/Machinery/Types.xsd" xmlns:s5="http://opcfoundation.org/UA/IA/Types.xsd" xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:s2="http://opcfoundation.org/UA/MachineTool/Types.xsd">
       <uax:NodeId>
-        <uax:Identifier>ns=3;i=5006</uax:Identifier>
+        <uax:Identifier>ns=5;i=5006</uax:Identifier>
       </uax:NodeId>
     </Value>
   </UAVariable>
@@ -14794,7 +14887,7 @@
     </References>
     <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd" xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd" xmlns:s4="http://opcfoundation.org/UA/DI/Types.xsd" xmlns:s1="http://umati.org/UA/ShowCaseMachineTool/Types.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:s3="http://opcfoundation.org/UA/Machinery/Types.xsd" xmlns:s5="http://opcfoundation.org/UA/IA/Types.xsd" xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:s2="http://opcfoundation.org/UA/MachineTool/Types.xsd">
       <uax:NodeId>
-        <uax:Identifier>ns=3;i=5060</uax:Identifier>
+        <uax:Identifier>ns=5;i=5060</uax:Identifier>
       </uax:NodeId>
     </Value>
   </UAVariable>
@@ -15215,7 +15308,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6047" BrowseName="2:StacklightMode" DataType="ns=2;i=3002" ParentNodeId="ns=7;i=5020" AccessLevel="3">
     <DisplayName>StacklightMode</DisplayName>
-    <Description>Shows in what way (stack of individual lights, level meter, running light) the stacklight unit is used.</Description>
+    <Description Locale="en">Shows in what way (stack of individual lights, level meter, running light) the stacklight unit is used.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5020</Reference>
@@ -15226,7 +15319,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6048" BrowseName="NumberInList" DataType="i=5" ParentNodeId="ns=7;i=5021">
     <DisplayName>NumberInList</DisplayName>
-    <Description>Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
+    <Description Locale="en">Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5021</Reference>
@@ -15237,7 +15330,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6049" BrowseName="NumberInList" DataType="i=5" ParentNodeId="ns=7;i=5022">
     <DisplayName>NumberInList</DisplayName>
-    <Description>Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
+    <Description Locale="en">Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5022</Reference>
@@ -15248,7 +15341,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6050" BrowseName="NumberInList" DataType="i=5" ParentNodeId="ns=7;i=5023">
     <DisplayName>NumberInList</DisplayName>
-    <Description>Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
+    <Description Locale="en">Enumerate the stacklight elements counting upwards beginning from the base of the stacklight.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5023</Reference>
@@ -15259,7 +15352,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6051" BrowseName="2:IsPartOfBase" DataType="i=1" ParentNodeId="ns=7;i=5021" AccessLevel="3">
     <DisplayName>IsPartOfBase</DisplayName>
-    <Description>Indicates, if the element is contained in the mounting base of the stacklight. All elements contained in the mounting base shall be at the beginning of the list of stack elements.</Description>
+    <Description Locale="en">Indicates, if the element is contained in the mounting base of the stacklight. All elements contained in the mounting base shall be at the beginning of the list of stack elements.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5021</Reference>
@@ -15270,7 +15363,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6052" BrowseName="2:SignalColor" DataType="ns=2;i=3004" ParentNodeId="ns=7;i=5021" AccessLevel="3">
     <DisplayName>SignalColor</DisplayName>
-    <Description>Indicates the colour the lamp element has when switched on.</Description>
+    <Description Locale="en">Indicates the colour the lamp element has when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=7;i=5021</Reference>
@@ -15281,7 +15374,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6053" BrowseName="2:SignalMode" DataType="ns=2;i=3005" ParentNodeId="ns=7;i=5021" AccessLevel="3">
     <DisplayName>SignalMode</DisplayName>
-    <Description>Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
+    <Description Locale="en">Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=7;i=5021</Reference>
@@ -15292,7 +15385,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6054" BrowseName="2:SignalOn" DataType="i=1" ParentNodeId="ns=7;i=5021" AccessLevel="3">
     <DisplayName>SignalOn</DisplayName>
-    <Description>Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
+    <Description Locale="en">Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5021</Reference>
@@ -15303,7 +15396,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6055" BrowseName="2:IsPartOfBase" DataType="i=1" ParentNodeId="ns=7;i=5022" AccessLevel="3">
     <DisplayName>IsPartOfBase</DisplayName>
-    <Description>Indicates, if the element is contained in the mounting base of the stacklight. All elements contained in the mounting base shall be at the beginning of the list of stack elements.</Description>
+    <Description Locale="en">Indicates, if the element is contained in the mounting base of the stacklight. All elements contained in the mounting base shall be at the beginning of the list of stack elements.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5022</Reference>
@@ -15314,7 +15407,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6056" BrowseName="2:SignalColor" DataType="ns=2;i=3004" ParentNodeId="ns=7;i=5022" AccessLevel="3">
     <DisplayName>SignalColor</DisplayName>
-    <Description>Indicates the colour the lamp element has when switched on.</Description>
+    <Description Locale="en">Indicates the colour the lamp element has when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=7;i=5022</Reference>
@@ -15325,7 +15418,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6057" BrowseName="2:SignalMode" DataType="ns=2;i=3005" ParentNodeId="ns=7;i=5022" AccessLevel="3">
     <DisplayName>SignalMode</DisplayName>
-    <Description>Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
+    <Description Locale="en">Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=7;i=5022</Reference>
@@ -15336,7 +15429,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6058" BrowseName="2:SignalOn" DataType="i=1" ParentNodeId="ns=7;i=5022" AccessLevel="3">
     <DisplayName>SignalOn</DisplayName>
-    <Description>Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
+    <Description Locale="en">Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5022</Reference>
@@ -15347,7 +15440,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6059" BrowseName="2:IsPartOfBase" DataType="i=1" ParentNodeId="ns=7;i=5023" AccessLevel="3">
     <DisplayName>IsPartOfBase</DisplayName>
-    <Description>Indicates, if the element is contained in the mounting base of the stacklight. All elements contained in the mounting base shall be at the beginning of the list of stack elements.</Description>
+    <Description Locale="en">Indicates, if the element is contained in the mounting base of the stacklight. All elements contained in the mounting base shall be at the beginning of the list of stack elements.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5023</Reference>
@@ -15358,7 +15451,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6060" BrowseName="2:SignalColor" DataType="ns=2;i=3004" ParentNodeId="ns=7;i=5023" AccessLevel="3">
     <DisplayName>SignalColor</DisplayName>
-    <Description>Indicates the colour the lamp element has when switched on.</Description>
+    <Description Locale="en">Indicates the colour the lamp element has when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=7;i=5023</Reference>
@@ -15369,7 +15462,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6061" BrowseName="2:SignalMode" DataType="ns=2;i=3005" ParentNodeId="ns=7;i=5023" AccessLevel="3">
     <DisplayName>SignalMode</DisplayName>
-    <Description>Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
+    <Description Locale="en">Shows in what way the lamp is used (continuous light, flashing, blinking) when switched on.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">ns=7;i=5023</Reference>
@@ -15380,7 +15473,7 @@
   </UAVariable>
   <UAVariable NodeId="ns=7;i=6062" BrowseName="2:SignalOn" DataType="i=1" ParentNodeId="ns=7;i=5023" AccessLevel="3">
     <DisplayName>SignalOn</DisplayName>
-    <Description>Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
+    <Description Locale="en">Indicates if the signal emitted by the stack element is currently switched on or not.</Description>
     <References>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=7;i=5023</Reference>

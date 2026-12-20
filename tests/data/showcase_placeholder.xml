@@ -6,6 +6,7 @@
     <Uri>http://umati.org/UA/ShowCaseMachineTool/</Uri>
     <Uri>http://opcfoundation.org/UA/MachineTool/</Uri>
   </NamespaceUris>
+  <UAObjectType NodeId="i=58" BrowseName="BaseObjectType" />
   <UAObject NodeId="ns=1;i=5003" BrowseName="1:ShowCaseMachineTool">
     <References>
       <Reference ReferenceType="i=40">ns=2;i=13</Reference>
@@ -28,7 +29,10 @@
     <References><Reference ReferenceType="i=40">ns=2;i=50</Reference></References>
   </UAObject>
   <UAObjectType NodeId="ns=2;i=13" BrowseName="2:MachineToolType">
-    <References><Reference ReferenceType="i=47">ns=2;i=131</Reference></References>
+    <References>
+      <Reference ReferenceType="i=45" IsForward="false">i=58</Reference>
+      <Reference ReferenceType="i=47">ns=2;i=131</Reference>
+    </References>
   </UAObjectType>
   <UAObject NodeId="ns=2;i=131" BrowseName="2:Equipment">
     <References>
@@ -43,9 +47,14 @@
       <Reference ReferenceType="i=40">ns=2;i=44</Reference>
     </References>
   </UAObject>
-  <UAObjectType NodeId="ns=2;i=12" BrowseName="2:EquipmentType" />
+  <UAObjectType NodeId="ns=2;i=12" BrowseName="2:EquipmentType">
+    <References><Reference ReferenceType="i=45" IsForward="false">i=58</Reference></References>
+  </UAObjectType>
   <UAObjectType NodeId="ns=2;i=44" BrowseName="2:ToolListType">
-    <References><Reference ReferenceType="i=47">ns=2;i=98</Reference></References>
+    <References>
+      <Reference ReferenceType="i=45" IsForward="false">i=58</Reference>
+      <Reference ReferenceType="i=47">ns=2;i=98</Reference>
+    </References>
   </UAObjectType>
   <UAObject NodeId="ns=2;i=98" BrowseName="2:&lt;Tool&gt;">
     <References>
@@ -53,7 +62,9 @@
       <Reference ReferenceType="i=40">ns=2;i=49</Reference>
     </References>
   </UAObject>
-  <UAObjectType NodeId="ns=2;i=49" BrowseName="2:BaseToolType" />
+  <UAObjectType NodeId="ns=2;i=49" BrowseName="2:BaseToolType">
+    <References><Reference ReferenceType="i=45" IsForward="false">i=58</Reference></References>
+  </UAObjectType>
   <UAObjectType NodeId="ns=2;i=50" BrowseName="2:ToolType">
     <References><Reference ReferenceType="i=45" IsForward="false">ns=2;i=49</Reference></References>
   </UAObjectType>

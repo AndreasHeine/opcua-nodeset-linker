@@ -21,8 +21,10 @@ from nodeset_linker.repository.model import load_nodesets
 def test_parse_standard_and_legacy_placeholder_ids(tmp_path, number, expected):
     path = tmp_path / "input.xml"
     path.write_text(f'''<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <UAObjectType NodeId="i=58" BrowseName="BaseObjectType" />
       <UAObject NodeId="i=1000" BrowseName="Test"><References>
-        <Reference ReferenceType="i=37">i={number}</Reference>
+            <Reference ReferenceType="i=40">i=58</Reference>
+            <Reference ReferenceType="i=37">i={number}</Reference>
       </References></UAObject></UANodeSet>''', encoding="utf-8")
     model = load_nodesets([path])
     assert model.get(ExpandedNodeId.parse("i=1000")).modelling_rule is expected
@@ -31,6 +33,22 @@ def test_parse_standard_and_legacy_placeholder_ids(tmp_path, number, expected):
     standard = "11508" if expected is ModellingRule.OPTIONAL_PLACEHOLDER else "11510"
     assert f">i={standard}</Reference>" in text
     assert load_nodesets([out]).get(ExpandedNodeId.parse("i=1000")).modelling_rule is expected
+
+
+def test_exposes_its_array_modelling_rule_round_trips(tmp_path):
+    path = tmp_path / "input.xml"
+    path.write_text('''<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <UAObjectType NodeId="i=58" BrowseName="BaseObjectType" />
+      <UAObject NodeId="i=1000" BrowseName="Test"><References>
+            <Reference ReferenceType="i=40">i=58</Reference>
+            <Reference ReferenceType="i=37">i=83</Reference>
+      </References></UAObject></UANodeSet>''', encoding="utf-8")
+    node_id = ExpandedNodeId.parse("i=1000")
+    model = load_nodesets([path])
+    assert model.get(node_id).modelling_rule is ModellingRule.EXPOSES_ITS_ARRAY
+    output = export(model, set(model.nodes), tmp_path / "out.xml")
+    assert ">i=83</Reference>" in output.read_text(encoding="utf-8")
+    assert load_nodesets([output]).get(node_id).modelling_rule is ModellingRule.EXPOSES_ITS_ARRAY
 
 
 @pytest.mark.parametrize("target", ["ns=1;i=11508", "ns=1;i=463", "s=11508", "ns=1;i=78"])

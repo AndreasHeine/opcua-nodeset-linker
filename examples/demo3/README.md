@@ -7,10 +7,10 @@ the resulting semantic models. The shared companion NodeSets remain under
 | Configuration | Showcase input | Merged output |
 | --- | --- | --- |
 | [config_original.yaml](config_original.yaml) | [Original instance](../nodesets/ShowCaseMachineTool.xml) | [original.xml](original.xml) |
-| [config_modified.yaml](config_modified.yaml) | [Your modified instance](../nodesets/ShowCaseMachineTool-Modified.xml) | [modified.xml](modified.xml) |
+| [config_modified.yaml](config_modified.yaml) | [Modified instance](../nodesets/ShowCaseMachineTool-Modified.xml) | [modified.xml](modified.xml), committed reference output |
 
-Both use the same seven dependency inputs, `STRICT` retention, externalized OPC UA
-Core, and the same root:
+Both configurations use the same seven dependency inputs, `STRICT` retention, externalized
+OPC UA Core, and the same root:
 
 ```text
 nsu=http://umati.org/UA/ShowCaseMachineTool/;i=5003
@@ -32,25 +32,28 @@ python -m venv .venv
 python -m pip install -e ".[dev]"
 ```
 
-## 2. Run the two configurations
+## 2. Run the valid reduction and inspect the modified input
 
 ```powershell
 nodeset-linker analyze examples\demo3\config_original.yaml
 nodeset-linker analyze examples\demo3\config_modified.yaml
-nodeset-linker link examples\demo3\config_original.yaml
-nodeset-linker link examples\demo3\config_modified.yaml
+nodeset-linker link examples\demo3\config_original.yaml -o out\demo3-original.xml
+nodeset-linker link examples\demo3\config_modified.yaml -o out\demo3-modified.xml
 ```
 
-Both runs load 6,655 nodes and retain 1,110. Core's 4,956 declarations remain external;
-589 non-external declarations are removed (34.7% reduction). The generated merged
-outputs are included in this folder. Unlike split export, these merged files can be
-regenerated in place.
+The original reduction loads 6,655 nodes and retains 1,110. Core's 4,956 declarations remain
+external; 589 non-external declarations are removed (34.7% reduction). The modified link is
+expected to be refused: `ProductInstanceUri` declares `DataType=Double` while its serialized
+`Value` still contains a String. The committed `modified.xml` is retained as a historical diff
+fixture; it is not a valid export under the semantic validator. Do not overwrite it by passing
+that committed file as an output path. `out\demo3-modified.xml` is not created by the refused
+link command.
 
-Re-exporting both inputs through the same pipeline compares two similarly reduced models:
-the original input is a full source file, while the modified input came from a split export.
-The diff resolves node identities independently of document-local namespace indexes; matching
-XML serialization is not a prerequisite. Identifiers inside raw values and method arguments
-still have the reindexing limitation described in [semantic diff](../../docs/semantic-diff.md#52-content-level-gaps).
+The diff compares the valid reduced original with the committed modified reference output. It
+resolves node identities independently of document-local namespace indexes; matching XML
+serialization is not a prerequisite. Reindexed NodeIds and QualifiedNames inside values and
+method arguments are compared semantically where the parser resolves them; unsupported value
+encodings remain indeterminate.
 
 ## 3. Analyze semantic differences and impact
 

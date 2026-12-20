@@ -29,9 +29,10 @@ own server produces (`svr=0`), so re-exporting a file never invents a difference
 Consequences of this design (tests in `tests/test_diff.py`, `TestIdentityNotXml`):
 
 * reordered nodes, whitespace, comments: **no change**;
-* a reassigned `NamespaceIndex` in parsed node identities and datatype attributes (e.g. Machinery
-  moves from index 1 to 2 behind a filler namespace): **no change**. Identifiers inside raw values
-  and method arguments are a known exception (see §5.2);
+* a reassigned `NamespaceIndex` in parsed node identities, datatype attributes, semantic Value
+  members, and method arguments (e.g. Machinery moves from index 1 to 2 behind a filler namespace):
+  **no change** when the identifiers resolve; synthetic regressions cover the Value and method
+  argument cases (§5.2);
 * `DataType="String"` vs `DataType="i=12"`: **no change** — datatype attributes are compared
   through resolved identifiers, not raw XML spellings;
 * a node whose identifier changed while namespace, server, BrowseName and NodeClass stayed equal
@@ -381,30 +382,29 @@ the `clause` it comes from, so the mapping lives in the report rather than in a 
    (`BP-Extensions-Changed` — the payload travels with the node, so consumers reading it must be
    told, §3.2.17). Extension content is normalized per extension, so indentation between tags is
    spelling, not payload.
-9. **`<Value>` is compared as whitespace-normalized text only** *(partly closed)*. What is
-   closed: the identifiers a value points at — `TypeId` / `DataType` with an `<Identifier>`
-   inside an ExtensionObject — are extracted while parsing, an unresolvable spelling is a
-   `ParseError` instead of a silently dropped dependency, and reported as `ValueDependencies`
-   (`BP-ValueDependency-Changed`, advisory, §3.2.17, §3.2.12). The comparison currently also
-   includes the original spelling, so reindexed values can produce false advisories even when the
-   resolved identifiers are equal. Encoding-relevant edits are breaking where they are contract — an enum or
-   OptionSet number, a Structure field type, a Union alternative (§3.2.4 - §3.2.8). What stays:
-   the raw text of a `<Value>` is compared whitespace-normalized and reads as instance data
-   (`BP-Value-InstanceData`, §3.2.17), which is the paper's stance for instance values; nothing
-   yet checks a value against the `DataType` of its node (gap 11).
+9. **`<Value>` comparison** *(partly closed)*. Resolved NodeId/ExpandedNodeId and QualifiedName
+   members are compared through the parser's semantic value key, so namespace-index reassignment
+   does not itself produce a value change. Value dependencies compare resolved identifiers rather
+   than their original index spelling; an unresolvable spelling remains a `ParseError`. A genuinely
+   changed value is still instance data (`BP-Value-InstanceData`, §3.2.17), while identifiers it
+   references are reported as `BP-ValueDependency-Changed` advisory (§3.2.17, §3.2.12). The
+    merged/split integration regression is present but cannot be run without the pinned UA-Nodeset
+    submodule. Value/DataType consistency is partly implemented in the semantic validator (gap 11).
 10. **Method signature comparison** *(partly closed)*. `_method_changes` states one
     `BP-MethodSignature-Immutable` break per method when argument count, order, `DataType`,
-    `ValueRank`, `ArrayDimensions`, the spelled argument list or `MethodDeclarationId` move
+    `ValueRank`, `ArrayDimensions`, the semantic argument list or `MethodDeclarationId` move
     (§3.2.11); the argument variable stays silent for those, so the same break is not stated
     twice. Text on an argument and a `HasArgumentDescription` reference that appears or
     disappears are information (§5): they document an argument, they do not change what a
-    caller passes. Open: the spelled argument list and `MethodDeclarationId` can contain
-    document-local namespace indexes. A merged-versus-split export of the official Showcase
-    currently reports false `BP-MethodSignature-Immutable` findings when those indexes differ;
-    see `tests/integration/companion_models.py`. Do not use that diff as an equivalence gate.
-11. **No value-vs-datatype consistency check.** A variable whose declared `DataType` changes
-    while its `<Value>` still carries the old type (demo3's intentional incompatibility) is
-    reported as a datatype change, but nothing flags the value/type mismatch itself.
+    caller passes. Method argument values use the semantic value key, `MethodDeclarationId` is
+    compared through its resolved identifier, and its raw attribute spelling is excluded from
+    residual-attribute comparison. Synthetic reindexing regressions are in `tests/test_diff.py`;
+    the official Showcase integration equivalent is gated on the uninitialized submodule.
+11. **Value-vs-datatype consistency check** *(partly implemented)*. Direct scalar values encoded
+    as supported OPC UA built-ins are checked against the declared DataType, including lexical
+    form and integer bounds. Custom DataTypes, arrays and structured encodings remain
+    `INDETERMINATE`; demo3's custom value/type mismatch is therefore still outside the implemented
+    check.
 
 ### 5.3 Metadata-level gaps (release-relevant)
 

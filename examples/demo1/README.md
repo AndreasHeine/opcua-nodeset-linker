@@ -44,17 +44,17 @@ Core externalized), the precise reduction algorithm produces:
 | Loaded nodes | 6,655 |
 | External Core nodes | 4,956 |
 | Non-external input nodes | 1,699 |
-| Retained/exported nodes | 1,110 |
-| Actually removed nodes | 589 |
-| Reduction | 34.7% |
+| Retained/exported nodes | 1,117 |
+| Actually removed nodes | 582 |
+| Reduction | 34.3% |
 
 The configuration loads the shared NodeSets under `examples\nodesets` and the showcase
 instance file.
 It uses the compatible Core, Machinery/Jobs, and ISA95 JobControl files to resolve and check
 dependencies. Core's 4,956 loaded declarations are reported separately, not counted as
 removed. The percentage uses only the 1,699 non-external input nodes:
-`589 / (6655 - 4956) * 100 = 34.7%`.
-The counts partition the input: `6655 = 1110 + 589 + 4956`.
+`582 / (6655 - 4956) * 100 = 34.3%`.
+The counts partition the input: `6655 = 1117 + 582 + 4956`.
 These figures describe this root selection, not every application's requirements.
 
 For comparison, with no external models configured, STRICT retains 2,242 nodes and
@@ -91,7 +91,7 @@ nodeset-linker stats out\demo1.xml
 nodeset-linker validate out\demo1.xml --schema tests\data\schema\UANodeSet.xsd
 ```
 
-The current configuration writes 1,110 node declarations. The exported files pass the
+The current configuration writes 1,117 node declarations. The exported files pass the
 repository's XSD and reload semantic checks. External
 dependency warnings depend on which models are externalized and which source metadata
 is available to the standalone validation command.
