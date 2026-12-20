@@ -128,6 +128,9 @@ _REFINEMENT_REFERENCE_NUMBERS = frozenset(
 #: ("never be possible to return to a node") covers the whole family.
 _HAS_EVENT_SOURCE_ID = 36
 _EVENT_SOURCE_REFERENCE_NUMBERS = frozenset({_HAS_EVENT_SOURCE_ID, 48})
+#: HasProperty — its Variable-target rule (§5.3.3.2) is inherited by declared
+#: subtypes per §5.3.3.3(3).
+_HAS_PROPERTY_ID = 46
 #: SymbolicName lexeme shared by OPC 10000-6 F.3 and the pinned UANodeSet XSD
 #: ``SymbolicName`` simpleType: a letter, then letters, digits or underscores.
 _SYMBOLIC_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
@@ -852,16 +855,35 @@ class SemanticValidator:
                     )
                 )
 
+    def _is_has_property_reference(self, reference: Reference) -> bool:
+        """Whether the reference is HasProperty or a declared subtype of it.
+
+        §5.3.3.2 names the Variable-target rule for HasProperty; §5.3.3.3(3)
+        inherits it to subtypes.  A resolved vendor identifier is walked to its
+        nearest standard ancestor; an undecidable lineage stays unverified here
+        instead of guessing (the class-matrix inheritance check reports it).
+        """
+        if reference.type_name == "HasProperty":
+            return True
+        number = self._standard_reference_number(reference)
+        if number is not None:
+            return number == _HAS_PROPERTY_ID
+        if reference.reference_type is not None:
+            ancestor, _ = self._standard_ancestor(reference.reference_type)
+            return ancestor == _HAS_PROPERTY_ID
+        return False
+
     def _check_property_references(self, report: ValidationReport) -> None:
         """Properties are Variables and cannot source hierarchical references.
 
         §5.6.2 names HasProperty/HasComponent explicitly; §7.3 extends the ban to
-        every HierarchicalReferences subtype, which the walk below enforces.
+        every HierarchicalReferences subtype, which the walk below enforces.  The
+        target rule follows HasProperty and its declared subtypes (§5.3.3.3(3)).
         """
         property_ids: set[ExpandedNodeId] = set()
         for owner in self._model.iter_nodes():
             for reference in owner.references:
-                if reference.type_name != "HasProperty":
+                if not self._is_has_property_reference(reference):
                     continue
                 target_id = reference.target if reference.is_forward else owner.node_id
                 target = self._resolve(target_id)
@@ -1026,6 +1048,26 @@ class SemanticValidator:
         self._standard_ancestor_cache[type_id] = result
         return result
 
+    def _policed_type_label(self, reference: Reference, number: int, inherited: bool) -> str:
+        """The message label for a policed reference.
+
+        An inherited constraint (§5.3.3.3(3)) is labelled with the vendor type's
+        own name so the finding points at the written reference; the finding code
+        still identifies the standard rule whose constraint is inherited.
+        Otherwise the written name — or the standard id — is used.
+        """
+        if inherited and reference.reference_type is not None:
+            vendor = self._resolve(reference.reference_type)
+            return (
+                reference.type_name
+                or (
+                    vendor.browse_name.name
+                    if vendor is not None
+                    else str(reference.reference_type)
+                )
+            )
+        return reference.type_name or f"i={number}"
+
     def _report_event_notifier_source(
         self, report: ValidationReport, source: UANode, type_label: str
     ) -> None:
@@ -1131,20 +1173,7 @@ class SemanticValidator:
                 if source is not None and source.node_class is NodeClass.REFERENCE_TYPE:
                     continue  # REFTYPE_SOURCE_REFERENCE_FORBIDDEN owns ReferenceType sources.
                 target = self._resolve(target_id)
-                if inherited and vendor_type_id is not None:
-                    # Name the vendor type in messages; the finding code still
-                    # identifies the inherited standard rule.
-                    vendor = self._resolve(vendor_type_id)
-                    type_label = (
-                        reference.type_name
-                        or (
-                            vendor.browse_name.name
-                            if vendor is not None
-                            else str(vendor_type_id)
-                        )
-                    )
-                else:
-                    type_label = reference.type_name or f"i={number}"
+                type_label = self._policed_type_label(reference, number, inherited)
                 match number:
                     case 35:  # §7.11 Organizes: Object, ObjectType or View sources.
                         if source is not None and source.node_class not in {
@@ -1591,12 +1620,15 @@ class SemanticValidator:
         """DataTypeRefinement/SubtypeRestriction constraints (Part 3 §7.22, §7.24-§7.30).
 
         Keyed on resolved namespace-zero identifiers like
-        ``_check_reference_class_constraints``.  Missing or external endpoints and
-        ReferenceType sources stay with the reference checks; lineage verdicts that
-        cannot finish report ``INDETERMINATE``.  The official 1.05 corpus writes the
-        declaration edges of HasFieldDescription/AllowedSubtype *from the type node
-        itself* (DataTypeRefinementType/SubtypeRestrictionType), so their Object-source
-        rule accepts a correctly-typed ObjectType exactly as the GeneratesEvent source
+        ``_check_reference_class_constraints``; §5.3.3.3(3) inherits the family's
+        constraints to declared vendor subtypes, which share the cardinality and
+        duplication namespace and are policed through their nearest standard
+        ancestor.  Missing or external endpoints and ReferenceType sources stay
+        with the reference checks; lineage verdicts that cannot finish report
+        ``INDETERMINATE``.  The official 1.05 corpus writes the declaration edges
+        of HasFieldDescription/AllowedSubtype *from the type node itself*
+        (DataTypeRefinementType/SubtypeRestrictionType), so their Object-source rule
+        accepts a correctly-typed ObjectType exactly as the GeneratesEvent source
         rule accepts ObjectType sources in the pinned MachineTool corpus.
 
         Deliberately not enforced (documented follow-ups, they need the structure and
@@ -1632,6 +1664,14 @@ class SemanticValidator:
         for node in self._model.iter_nodes():
             for reference in node.references:
                 number = self._standard_reference_number(reference)
+                if number is None and reference.reference_type is not None:
+                    # §5.3.3.3(3): a vendor subtype inherits the family's
+                    # constraints, so it shares the family's cardinality and
+                    # duplication namespace; an undecidable lineage is already
+                    # reported by the class-matrix inheritance check.
+                    ancestor, _ = self._standard_ancestor(reference.reference_type)
+                    if ancestor is not None and ancestor in _REFINEMENT_REFERENCE_NUMBERS:
+                        number = ancestor
                 if number is None or number not in _REFINEMENT_REFERENCE_NUMBERS:
                     continue
                 source_id = node.node_id if reference.is_forward else reference.target
@@ -1691,6 +1731,15 @@ class SemanticValidator:
         for node in self._model.iter_nodes():
             for reference in node.references:
                 number = self._standard_reference_number(reference)
+                vendor_type_id = reference.reference_type
+                inherited = False
+                if number is None and vendor_type_id is not None:
+                    # §5.3.3.3(3): a vendor subtype inherits the family's
+                    # source/target constraints; an undecidable lineage is already
+                    # reported by the class-matrix inheritance check.
+                    ancestor, _ = self._standard_ancestor(vendor_type_id)
+                    if ancestor is not None and ancestor in _REFINEMENT_REFERENCE_NUMBERS:
+                        number, inherited = ancestor, True
                 if number is None or number not in _REFINEMENT_REFERENCE_NUMBERS:
                     continue
                 source_id = node.node_id if reference.is_forward else reference.target
@@ -1699,7 +1748,7 @@ class SemanticValidator:
                 if source is not None and source.node_class is NodeClass.REFERENCE_TYPE:
                     continue  # REFTYPE_SOURCE_REFERENCE_FORBIDDEN owns ReferenceType sources.
                 target = self._resolve(target_id)
-                type_label = reference.type_name or f"i={number}"
+                type_label = self._policed_type_label(reference, number, inherited)
                 match number:
                     case 19814 | 19818:  # §7.24/§7.28: Variable sources, refinement Objects.
                         if number == 19814:

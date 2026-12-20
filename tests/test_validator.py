@@ -4216,3 +4216,60 @@ class TestSubtypeConstraintInheritance:
             or f.code == "SUBTYPE_CONSTRAINT_INDETERMINATE"
             for f in report.errors + report.indeterminate
         )
+
+    def test_vendor_subtype_of_refinement_family_inherits_rules(self) -> None:
+        # §5.3.3.3(3): a vendor subtype of UsesDataTypeRefinement is policed
+        # through the family's source rule.
+        vendor = vendor_reference_type("VendorRefinement", 9001, ref("HasSubtype", 19814))
+        vendor_ref = Reference(
+            reference_type=node_id(9001, VENDOR_NS), target=node_id(2)
+        )
+
+        # An Object source violates the family's Variable-source rule.
+        holder = replace(make_object("Src", 1), references=(vendor_ref,))
+        report = validate_model(build_model([vendor, holder, make_object("Tgt", 2)]))
+        assert any(f.code == "REFINEMENT_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        # The vendor subtype shares the family's "at most one" cardinality.
+        # Distinct targets: two edges toward the same node deduplicate as one
+        # logical edge written from both ends.
+        holder = replace(
+            make_variable("Src", 1),
+            references=(
+                std_ref(19814, node_id(2)),
+                Reference(
+                    reference_type=node_id(9001, VENDOR_NS), target=node_id(3)
+                ),
+            ),
+        )
+        report = validate_model(
+            build_model(
+                [vendor, holder, make_object("T2", 2), make_object("T3", 3)]
+            )
+        )
+        assert any(
+            f.code == "REFINEMENT_SOURCE_CARDINALITY_EXCEEDED" for f in report.errors
+        )
+
+    def test_vendor_subtype_of_has_property_inherits_target_rule(self) -> None:
+        # §5.3.3.2 + §5.3.3.3(3): the Variable-target rule follows HasProperty
+        # into its declared subtypes.
+        vendor = vendor_reference_type("VendorProperty", 9001, ref("HasSubtype", 46))
+        holder = replace(
+            make_object("Owner", 1),
+            references=(
+                Reference(reference_type=node_id(9001, VENDOR_NS), target=node_id(2)),
+            ),
+        )
+
+        # An Object target violates the inherited rule.
+        report = validate_model(build_model([vendor, holder, make_object("Tgt", 2)]))
+        assert any(
+            f.code == "HASPROPERTY_TARGET_CLASS_MISMATCH" for f in report.errors
+        )
+
+        # A Variable target is clean.
+        report = validate_model(build_model([vendor, holder, make_variable("Tgt", 2)]))
+        assert not any(
+            f.code == "HASPROPERTY_TARGET_CLASS_MISMATCH" for f in report.errors
+        )
