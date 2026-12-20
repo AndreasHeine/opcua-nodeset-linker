@@ -83,6 +83,13 @@ def typedef_ref(target: ExpandedNodeId) -> Reference:
     )
 
 
+def notifier_object(browse: str, number: int, refs: tuple[Reference, ...] = ()) -> UANode:
+    """An Object with the SubscribeToEvents bit set (§7.17 event sources)."""
+    return replace(
+        make_object(browse, number, refs), attributes={"EventNotifier": "1"}
+    )
+
+
 def test_validation_report_exposes_four_outcomes() -> None:
     report = ValidationReport()
     assert report.state is ValidationState.PASS
@@ -3733,3 +3740,287 @@ class TestRefinementConstraints:
             build_model([allowed_source, allowed_a, allowed_b])
         )
         assert any(f.code == "REFINEMENT_TARGET_BROWSENAME_DUPLICATE" for f in report.errors)
+
+
+class TestEventSourceConstraints:
+    def test_event_source_source_class_rules(self) -> None:
+        # §7.17/§7.18: only Object/View sources with SubscribeToEvents may
+        # source the family; anything else is a class mismatch.
+        variable_source = make_variable("VarSource", 1, refs=(std_ref(36, node_id(2)),))
+        report = validate_model(build_model([variable_source, make_object("Event", 2)]))
+        assert any(
+            f.code == "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH" and "Variable" in f.message
+            for f in report.errors
+        )
+
+        method_source = make_method("MethodSource", 3, refs=(std_ref(48, node_id(2)),))
+        report = validate_model(build_model([method_source, make_object("Event", 2)]))
+        assert any(f.code == "HASNOTIFIER_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+        subscribed = notifier_object("Notifier", 1, refs=(std_ref(36, node_id(2)),))
+        report = validate_model(build_model([subscribed, make_object("Event", 2)]))
+        assert not any(
+            f.code.startswith("HASEVENTSOURCE")
+            or f.code.startswith("OBJECT_EVENT")
+            for f in report.errors
+        )
+
+        # HasNotifier inherits the §7.17 source rule; its Object target rule
+        # stays owned by the same arm.
+        subscribed_notifier = notifier_object(
+            "Notifier", 1, refs=(std_ref(48, node_id(2)),)
+        )
+        subscribing_target = replace(
+            make_object("Sink", 2), attributes={"EventNotifier": "1"}
+        )
+        report = validate_model(
+            build_model([subscribed_notifier, subscribing_target])
+        )
+        assert not any(
+            f.code.startswith("HASNOTIFIER") or f.code.startswith("OBJECT_EVENT")
+            for f in report.errors
+        )
+
+    def test_event_source_objecttype_instance_declaration_exception(self) -> None:
+        # §7.17: an ObjectType is not a source of Event Subscriptions; it may
+        # source HasEventSource only toward an InstanceDeclaration it contains.
+        declaration = replace(
+            make_variable("<Decl>", 2),
+            references=(
+                Reference(
+                    target=node_id(1),
+                    reference_type=node_id(47),
+                    type_name="HasComponent",
+                    is_forward=False,
+                ),
+            ),
+        )
+        declaring = replace(
+            make_object_type("DeclaringType", 1),
+            references=(std_ref(36, node_id(2)),),
+        )
+        report = validate_model(build_model([declaring, declaration]))
+        assert not any(
+            f.code == "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+        # The declaration edge may also be written from the ancestor side.
+        declaration_fwd = make_variable("<Decl>", 2)
+        declaring_fwd = replace(
+            make_object_type("DeclaringType", 1),
+            references=(
+                Reference(
+                    target=node_id(2),
+                    reference_type=node_id(47),
+                    type_name="HasComponent",
+                ),
+                std_ref(36, node_id(2)),
+            ),
+        )
+        report = validate_model(build_model([declaring_fwd, declaration_fwd]))
+        assert not any(
+            f.code == "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+        # A declaration under a different type does not satisfy the exception.
+        stray_declaration = replace(
+            make_variable("<Decl>", 2),
+            references=(
+                Reference(
+                    target=node_id(4),
+                    reference_type=node_id(47),
+                    type_name="HasComponent",
+                    is_forward=False,
+                ),
+            ),
+        )
+        declaring_stray = make_object_type(
+            "DeclaringType", 1, refs=(std_ref(36, node_id(2)),)
+        )
+        report = validate_model(
+            build_model([declaring_stray, stray_declaration, make_object_type("OtherType", 4)])
+        )
+        assert any(
+            f.code == "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+        # A dangling target stays with the reference checks instead of
+        # guessing the exception.
+        dangling = make_object_type("DeclaringType", 1, refs=(std_ref(36, node_id(99)),))
+        report = validate_model(build_model([dangling]))
+        assert any(f.code == "REF_TARGET_MISSING" for f in report.errors)
+        assert not any(
+            f.code == "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH" for f in report.errors
+        )
+
+        # §7.18 does not repeat the exception: an ObjectType may not source
+        # HasNotifier either.
+        notifier_type = make_object_type(
+            "NotifierType", 1, refs=(std_ref(48, node_id(2)),)
+        )
+        report = validate_model(build_model([notifier_type, declaration]))
+        assert any(f.code == "HASNOTIFIER_SOURCE_CLASS_MISMATCH" for f in report.errors)
+
+    def test_event_notifier_bit_reported_once_per_source_and_family(self) -> None:
+        # The SubscribeToEvents bit is a node attribute: one finding per source
+        # node and family member, even when the same edge is written from both
+        # ends.
+        event = make_object("Event", 2)
+        plain = make_object("Plain", 1, refs=(std_ref(36, node_id(2)),))
+        event_with_reverse = replace(
+            event,
+            references=(
+                Reference(
+                    target=node_id(1),
+                    reference_type=node_id(36),
+                    type_name="HasEventSource",
+                    is_forward=False,
+                ),
+            ),
+        )
+        report = validate_model(build_model([plain, event_with_reverse]))
+        required = [
+            f
+            for f in report.errors
+            if f.code == "OBJECT_EVENT_NOTIFIER_REQUIRED" and "Plain" in f.message
+        ]
+        assert len(required) == 1
+
+        # Two family members from one source report one finding each.
+        both = make_object(
+            "Plain", 1, refs=(std_ref(36, node_id(2)), std_ref(48, node_id(2)))
+        )
+        report = validate_model(build_model([both, make_object("Event", 2)]))
+        required = [
+            f
+            for f in report.errors
+            if f.code == "OBJECT_EVENT_NOTIFIER_REQUIRED" and "Plain" in f.message
+        ]
+        assert len(required) == 2
+
+    def test_event_source_cycle_detection(self) -> None:
+        # §7.17: following HasEventSource or its subtypes must never return to
+        # the starting node.
+        a = notifier_object("A", 1, refs=(std_ref(36, node_id(2)),))
+        b = notifier_object("B", 2, refs=(std_ref(36, node_id(1)),))
+        report = validate_model(build_model([a, b]))
+        cycles = [f for f in report.errors if f.code == "HASEVENTSOURCE_CYCLE"]
+        assert len(cycles) == 1
+        assert "i=1" in cycles[0].message and "i=2" in cycles[0].message
+
+        # HasNotifier is a subtype of HasEventSource (§7.18): its edges join
+        # the same graph.
+        a = notifier_object("A", 1, refs=(std_ref(48, node_id(2)),))
+        b = notifier_object("B", 2, refs=(std_ref(36, node_id(3)),))
+        c = notifier_object("C", 3, refs=(std_ref(36, node_id(1)),))
+        report = validate_model(build_model([a, b, c]))
+        assert any(f.code == "HASEVENTSOURCE_CYCLE" for f in report.errors)
+
+        # Name-only standard references resolve through the name table.
+        named_a = notifier_object(
+            "A",
+            1,
+            refs=(
+                Reference(
+                    target=node_id(2), reference_type=None, type_name="HasEventSource"
+                ),
+            ),
+        )
+        named_b = notifier_object(
+            "B",
+            2,
+            refs=(
+                Reference(
+                    target=node_id(1), reference_type=None, type_name="HasEventSource"
+                ),
+            ),
+        )
+        report = validate_model(build_model([named_a, named_b]))
+        assert any(f.code == "HASEVENTSOURCE_CYCLE" for f in report.errors)
+
+        # The same logical edge written from both ends still loops — and is
+        # still one cycle.
+        a = notifier_object("A", 1, refs=(std_ref(36, node_id(2)),))
+        b = notifier_object(
+            "B",
+            2,
+            refs=(
+                std_ref(36, node_id(1)),
+                Reference(
+                    target=node_id(1),
+                    reference_type=node_id(36),
+                    type_name="HasEventSource",
+                    is_forward=False,
+                ),
+            ),
+        )
+        report = validate_model(build_model([a, b]))
+        cycles = [f for f in report.errors if f.code == "HASEVENTSOURCE_CYCLE"]
+        assert len(cycles) == 1
+
+        # Several paths to one node are permitted — only returning to the
+        # starting node is forbidden.
+        a = notifier_object(
+            "A", 1, refs=(std_ref(36, node_id(2)), std_ref(36, node_id(3)))
+        )
+        b = notifier_object("B", 2, refs=(std_ref(36, node_id(4)),))
+        c = notifier_object("C", 3, refs=(std_ref(36, node_id(4)),))
+        d = notifier_object("D", 4)
+        report = validate_model(build_model([a, b, c, d]))
+        assert not any(f.code == "HASEVENTSOURCE_CYCLE" for f in report.errors)
+
+        # A self-loop returns to its own starting node.
+        a = notifier_object("A", 1, refs=(std_ref(36, node_id(1)),))
+        report = validate_model(build_model([a]))
+        assert any(f.code == "HASEVENTSOURCE_CYCLE" for f in report.errors)
+
+        # A reference to a missing node cannot loop back.
+        a = notifier_object("A", 1, refs=(std_ref(36, node_id(99)),))
+        report = validate_model(build_model([a]))
+        assert any(f.code == "REF_TARGET_MISSING" for f in report.errors)
+        assert not any(f.code == "HASEVENTSOURCE_CYCLE" for f in report.errors)
+
+        # A reversed edge whose source endpoint is missing stays with the
+        # reference checks: neither the source rule nor the cycle graph guesses.
+        holder = make_object(
+            "Holder",
+            1,
+            refs=(
+                Reference(
+                    target=node_id(98),
+                    reference_type=node_id(36),
+                    type_name="HasEventSource",
+                    is_forward=False,
+                ),
+            ),
+        )
+        report = validate_model(build_model([holder]))
+        assert any(f.code == "REF_TARGET_MISSING" for f in report.errors)
+        assert not any(
+            f.code.startswith("HASEVENTSOURCE")
+            or f.code.startswith("OBJECT_EVENT")
+            for f in report.errors
+        )
+
+    def test_event_source_vendor_subtype_and_indeterminate(self) -> None:
+        # A vendor ReferenceType declared as a HasEventSource subtype joins
+        # the loop graph.
+        vendor_link = make_reference_type("VendorEventLink", 90, refs=ref("HasSubtype", 36))
+        a = notifier_object("A", 1, refs=(std_ref(90, node_id(2)),))
+        b = notifier_object("B", 2, refs=(std_ref(36, node_id(1)),))
+        report = validate_model(build_model([vendor_link, a, b]))
+        assert any(f.code == "HASEVENTSOURCE_CYCLE" for f in report.errors)
+        assert not any(
+            f.code == "HASEVENTSOURCE_CYCLE_INDETERMINATE" for f in report.indeterminate
+        )
+
+        # One whose base walk cannot finish leaves the family verdict open:
+        # INDETERMINATE instead of a silent pass.
+        stray_link = make_reference_type("StrayLink", 91, refs=ref("HasSubtype", 999))
+        a = notifier_object("A", 1, refs=(std_ref(91, node_id(2)),))
+        b = notifier_object("B", 2, refs=(std_ref(36, node_id(1)),))
+        report = validate_model(build_model([stray_link, a, b]))
+        assert any(
+            f.code == "HASEVENTSOURCE_CYCLE_INDETERMINATE" for f in report.indeterminate
+        )
+        assert not any(f.code == "HASEVENTSOURCE_CYCLE" for f in report.errors)

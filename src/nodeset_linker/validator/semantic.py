@@ -123,6 +123,11 @@ _SUBTYPE_RESTRICTION_TYPE_ID = 19822
 _REFINEMENT_REFERENCE_NUMBERS = frozenset(
     {19814, 19815, 19816, 19817, 19818, 19819, 19846, 24136}
 )
+#: The Part 3 §7.17 event-source family: HasEventSource plus HasNotifier, which
+#: §7.18 defines as its standard subtype.  The §7.17 hierarchy-loop rule
+#: ("never be possible to return to a node") covers the whole family.
+_HAS_EVENT_SOURCE_ID = 36
+_EVENT_SOURCE_REFERENCE_NUMBERS = frozenset({_HAS_EVENT_SOURCE_ID, 48})
 #: SymbolicName lexeme shared by OPC 10000-6 F.3 and the pinned UANodeSet XSD
 #: ``SymbolicName`` simpleType: a letter, then letters, digits or underscores.
 _SYMBOLIC_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
@@ -406,6 +411,7 @@ class SemanticValidator:
         self._check_method_references(report)
         self._check_property_references(report)
         self._check_reference_class_constraints(report)
+        self._check_event_source_cycles(report)
         self._check_refinement_constraints(report)
         self._check_method_argument_descriptions(report)
         self._check_cardinality(report)
@@ -974,17 +980,75 @@ class SemanticValidator:
                 pending.append(base)
         return None if unresolved else False
 
+    def _report_event_notifier_source(
+        self, report: ValidationReport, source: UANode, type_label: str
+    ) -> None:
+        """§7.17: an Object/View event source must set the SubscribeToEvents bit.
+
+        The finding codes keep their historical Object prefix even for Views; a
+        missing EventNotifier attribute follows the XSD default ``0``, which is
+        indistinguishable from an explicit ``0``.
+        """
+        notifier = _unsigned_attribute(source.attributes.get("EventNotifier", "0"))
+        if notifier is None:
+            report.errors.append(
+                Finding(
+                    "OBJECT_EVENT_NOTIFIER_INVALID",
+                    f"{source.node_class.value} {source.browse_name.name} EventNotifier "
+                    "must be UInt32",
+                    source.node_id,
+                )
+            )
+        elif not notifier & 1:
+            report.errors.append(
+                Finding(
+                    "OBJECT_EVENT_NOTIFIER_REQUIRED",
+                    f"{source.node_class.value} {source.browse_name.name} needs "
+                    f"SubscribeToEvents for {type_label}",
+                    source.node_id,
+                )
+            )
+
+    def _is_declared_under(self, node: UANode, ancestor: UANode) -> bool:
+        """Whether ``node`` is hierarchically declared under ``ancestor``.
+
+        The declaration edge may be written from either end — forward from the
+        ancestor or reversed from the node itself — as official nodesets do.
+        """
+        for reference in node.references:
+            if (
+                not reference.is_forward
+                and reference.target == ancestor.node_id
+                and self._is_hierarchical_reference(reference) is True
+            ):
+                return True
+        for reference in ancestor.references:
+            if (
+                reference.is_forward
+                and reference.target == node.node_id
+                and self._is_hierarchical_reference(reference) is True
+            ):
+                return True
+        return False
+
     def _check_reference_class_constraints(self, report: ValidationReport) -> None:
         """Source/target NodeClass constraints of standard ReferenceTypes (Part 3 §7).
 
         Only the standard types are policed, keyed on their resolved namespace-zero
         identifier; constraints inherited by custom subtypes are a documented
         follow-up.  Endpoints that are missing or external are left to the reference
-        checks instead of guessed here.  The GeneratesEvent *source* rule is a
+        checks instead of guessed here.  A class-mismatch finding is reported per
+        written reference, so an edge a document writes from both ends can appear
+        twice; only the attribute-based notifier-bit finding is deduplicated per
+        source node.  The GeneratesEvent *source* rule is a
         warning: the pinned official MachineTool corpus itself sources it from
         Objects, so such a deviation stays visible without blocking the gate
         (§7.15, Phase 4 adjudication).
         """
+        # The SubscribeToEvents bit is a node attribute, so the §7.17 source-bit
+        # finding is reported once per source node and family member even when
+        # the same edge is written from both ends.
+        reported_notifier_sources: set[tuple[ExpandedNodeId, int]] = set()
         for node in self._model.iter_nodes():
             for reference in node.references:
                 source_id = node.node_id if reference.is_forward else reference.target
@@ -1022,6 +1086,84 @@ class SemanticValidator:
                                     node.node_id,
                                 )
                             )
+                    case 36 | 48:  # §7.17/§7.18 event-source family.
+                        # Source rule (§7.17, which HasNotifier inherits): an
+                        # Object/View with the SubscribeToEvents bit, or — for
+                        # HasEventSource only — an ObjectType referencing an
+                        # InstanceDeclaration it contains; §7.18 does not repeat
+                        # the exception, so it scopes HasNotifier to Object
+                        # Nodes.  HasNotifier additionally requires subscribing
+                        # Object targets (§7.18).
+                        if source is not None:
+                            if source.node_class in {NodeClass.OBJECT, NodeClass.VIEW}:
+                                if (
+                                    source.node_id,
+                                    number,
+                                ) not in reported_notifier_sources:
+                                    reported_notifier_sources.add(
+                                        (source.node_id, number)
+                                    )
+                                    self._report_event_notifier_source(
+                                        report, source, type_label
+                                    )
+                            elif source.node_class is NodeClass.OBJECT_TYPE:
+                                # A dangling target stays with the reference
+                                # checks instead of guessing the exception.
+                                if number == 48 or (
+                                    target is not None
+                                    and not self._is_declared_under(target, source)
+                                ):
+                                    report.errors.append(
+                                        Finding(
+                                            "HASNOTIFIER_SOURCE_CLASS_MISMATCH"
+                                            if number == 48
+                                            else "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH",
+                                            f"{type_label} source "
+                                            f"{source.browse_name.name} is an ObjectType; "
+                                            "only Object or View sources with "
+                                            "SubscribeToEvents may source it, or an "
+                                            "ObjectType that references an "
+                                            "InstanceDeclaration it contains",
+                                            node.node_id,
+                                        )
+                                    )
+                            else:
+                                report.errors.append(
+                                    Finding(
+                                        "HASNOTIFIER_SOURCE_CLASS_MISMATCH"
+                                        if number == 48
+                                        else "HASEVENTSOURCE_SOURCE_CLASS_MISMATCH",
+                                        f"{type_label} source "
+                                        f"{source.browse_name.name} is "
+                                        f"{source.node_class.value}; only Object or "
+                                        "View sources with SubscribeToEvents may "
+                                        "source it",
+                                        node.node_id,
+                                    )
+                                )
+                        if number == 48 and target is not None:
+                            if target.node_class is not NodeClass.OBJECT:
+                                report.errors.append(
+                                    Finding(
+                                        "HASNOTIFIER_TARGET_CLASS_MISMATCH",
+                                        f"HasNotifier target {target_id} is "
+                                        f"{target.node_class.value}, not Object",
+                                        node.node_id,
+                                    )
+                                )
+                            else:
+                                notifier = _unsigned_attribute(
+                                    target.attributes.get("EventNotifier", "0")
+                                )
+                                if notifier is None or not notifier & 1:
+                                    report.errors.append(
+                                        Finding(
+                                            "HASNOTIFIER_TARGET_NOTIFIER_MISSING",
+                                            f"HasNotifier target "
+                                            f"{target.browse_name.name} needs SubscribeToEvents",
+                                            node.node_id,
+                                        )
+                                    )
                     case 37:  # §7.12 HasModellingRule: instances, variables or methods.
                         # Standard rule references become node attributes in the parser;
                         # only vendor rule edges reach the graph here.
@@ -1157,30 +1299,6 @@ class SemanticValidator:
                                             node.node_id,
                                         )
                                     )
-                    case 48:  # §7.18 HasNotifier targets are subscribing Objects.
-                        if target is not None:
-                            if target.node_class is not NodeClass.OBJECT:
-                                report.errors.append(
-                                    Finding(
-                                        "HASNOTIFIER_TARGET_CLASS_MISMATCH",
-                                        f"HasNotifier target {target_id} is "
-                                        f"{target.node_class.value}, not Object",
-                                        node.node_id,
-                                    )
-                                )
-                            else:
-                                notifier = _unsigned_attribute(
-                                    target.attributes.get("EventNotifier", "0")
-                                )
-                                if notifier is None or not notifier & 1:
-                                    report.errors.append(
-                                        Finding(
-                                            "HASNOTIFIER_TARGET_NOTIFIER_MISSING",
-                                            f"HasNotifier target "
-                                            f"{target.browse_name.name} needs SubscribeToEvents",
-                                            node.node_id,
-                                        )
-                                    )
                     case 17603:  # §7.19 HasInterface: Object/ObjectType sources, Interface
                         # or BaseInterfaceType-subtype ObjectTypes as targets.
                         if source is not None and source.node_class not in {
@@ -1295,6 +1413,95 @@ class SemanticValidator:
                                         node.node_id,
                                     )
                                 )
+
+    def _check_event_source_cycles(self, report: ValidationReport) -> None:
+        """Part 3 §7.17: the HasEventSource family must never loop.
+
+        "Starting from Node A and only following References of the HasEventSource
+        ReferenceType or of its subtypes it shall never be possible to return to
+        A."  HasNotifier is the standard subtype (§7.18), so its edges join the
+        same graph; vendor subtypes are discovered through the declared
+        HasSubtype closure.  The same logical edge written from both ends counts
+        once, dangling endpoints stay with the reference checks (a reference to
+        a missing node cannot loop back), and a vendor ReferenceType whose base
+        walk cannot finish leaves family membership undecided — that is reported
+        as INDETERMINATE instead of a silent pass.
+        """
+        subtype_status: dict[ExpandedNodeId, bool | None] = {}
+        for node in self._model.iter_nodes():
+            if node.node_class is NodeClass.REFERENCE_TYPE:
+                subtype_status[node.node_id] = self._is_subtype_of_standard(
+                    node.node_id, _HAS_EVENT_SOURCE_ID
+                )
+
+        adjacency: dict[ExpandedNodeId, list[ExpandedNodeId]] = {}
+        seen_pairs: set[tuple[ExpandedNodeId, ExpandedNodeId]] = set()
+        undecided: dict[ExpandedNodeId, UANode] = {}
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                number = self._standard_reference_number(reference)
+                ref_type_id = reference.reference_type
+                if number not in _EVENT_SOURCE_REFERENCE_NUMBERS:
+                    if ref_type_id is None or ref_type_id not in subtype_status:
+                        continue
+                    status = subtype_status[ref_type_id]
+                    if status is None:
+                        undecided.setdefault(ref_type_id, node)
+                        continue
+                    if status is not True:
+                        continue
+                source_id = node.node_id if reference.is_forward else reference.target
+                target_id = reference.target if reference.is_forward else node.node_id
+                source = node if reference.is_forward else self._resolve(source_id)
+                if source is None or source.node_class is NodeClass.REFERENCE_TYPE:
+                    continue
+                if (source_id, target_id) not in seen_pairs:
+                    seen_pairs.add((source_id, target_id))
+                    adjacency.setdefault(source_id, []).append(target_id)
+
+        for type_id, holder in undecided.items():
+            report.indeterminate.append(
+                Finding(
+                    "HASEVENTSOURCE_CYCLE_INDETERMINATE",
+                    f"cannot determine whether {type_id} is a HasEventSource "
+                    f"subtype, so the event-source cycle check cannot rule out a "
+                    f"loop through references of {holder.browse_name.name}",
+                    holder.node_id,
+                )
+            )
+
+        active: list[ExpandedNodeId] = []
+        active_positions: dict[ExpandedNodeId, int] = {}
+        visited: set[ExpandedNodeId] = set()
+        reported_cycles: set[frozenset[ExpandedNodeId]] = set()
+
+        def visit(node_id: ExpandedNodeId) -> None:
+            visited.add(node_id)
+            active_positions[node_id] = len(active)
+            active.append(node_id)
+            for successor in adjacency.get(node_id, ()):
+                if successor in active_positions:
+                    cycle = [*active[active_positions[successor] :], successor]
+                    cycle_nodes = frozenset(cycle[:-1])
+                    if cycle_nodes not in reported_cycles:
+                        reported_cycles.add(cycle_nodes)
+                        report.errors.append(
+                            Finding(
+                                "HASEVENTSOURCE_CYCLE",
+                                "HasEventSource references form a circular path: "
+                                + " -> ".join(str(identifier) for identifier in cycle)
+                                + "; Part 3 §7.17 forbids returning to a node",
+                                cycle[0],
+                            )
+                        )
+                elif successor not in visited:
+                    visit(successor)
+            active.pop()
+            del active_positions[node_id]
+
+        for start in adjacency:
+            if start not in visited:
+                visit(start)
 
     def _check_refinement_constraints(self, report: ValidationReport) -> None:
         """DataTypeRefinement/SubtypeRestriction constraints (Part 3 §7.22, §7.24-§7.30).
@@ -1973,31 +2180,6 @@ class SemanticValidator:
                             node.node_id,
                         )
                     )
-                if (
-                    node.node_class in {NodeClass.OBJECT, NodeClass.VIEW}
-                    and ref.is_forward
-                    and ref.type_name in {"HasEventSource", "HasNotifier"}
-                ):
-                    notifier_raw = node.attributes.get("EventNotifier", "0")
-                    notifier = _unsigned_attribute(notifier_raw)
-                    if notifier is None:
-                        report.errors.append(
-                            Finding(
-                                "OBJECT_EVENT_NOTIFIER_INVALID",
-                                f"{node.node_class.value} {node.browse_name.name} EventNotifier "
-                                "must be UInt32",
-                                node.node_id,
-                            )
-                        )
-                    elif not notifier & 1:
-                        report.errors.append(
-                            Finding(
-                                "OBJECT_EVENT_NOTIFIER_REQUIRED",
-                                f"{node.node_class.value} {node.browse_name.name} needs "
-                                f"SubscribeToEvents for {ref.type_name}",
-                                node.node_id,
-                            )
-                        )
                 if ref.reference_type is None:
                     if ref.type_name:
                         report.warnings.append(
