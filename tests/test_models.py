@@ -145,6 +145,14 @@ class TestNodeModel:
         with pytest.raises(Exception):
             node.browse_name = QualifiedName(name="Other")
 
+    def test_node_attributes_are_copied_and_read_only(self) -> None:
+        source = {"WriteMask": "1"}
+        node = self.make(attributes=source)
+        source["WriteMask"] = "2"
+        assert node.attributes["WriteMask"] == "1"
+        with pytest.raises(TypeError):
+            node.attributes["WriteMask"] = "3"  # type: ignore[index]
+
     def test_type_definition_lookup(self) -> None:
         ref = Reference(
             reference_type=ExpandedNodeId.parse("s=HasTypeDefinition"),

@@ -148,6 +148,12 @@ class UANode:
     documentation: str | None = None
     value_xml: str | None = None
     """Serialised ``<Value>`` element; kept verbatim so values survive a reduction."""
+    value_semantics_key: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
+    """Parsed value content with document-local NodeId/QualifiedName indexes normalized.
+
+    This is derived parser state for semantic equality during repository merges. The original
+    XML stays in ``value_xml`` for lossless export.
+    """
     value_dependencies: tuple[tuple[str, ExpandedNodeId], ...] = ()
     """Source spellings and resolved IDs of encoding and argument datatypes in Value."""
     extensions_xml: tuple[str, ...] = ()
@@ -159,6 +165,10 @@ class UANode:
     translations_xml: tuple[str, ...] = ()
     value_identifiers: tuple[tuple[str, ExpandedNodeId], ...] = ()
     value_qualified_names: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        """Copy attribute input into a read-only mapping, including caller-owned dictionaries."""
+        object.__setattr__(self, "attributes", MappingProxyType(dict(self.attributes)))
 
     @property
     def type_definition(self) -> ExpandedNodeId | None:
