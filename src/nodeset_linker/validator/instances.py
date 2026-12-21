@@ -14,7 +14,7 @@ from enum import Enum
 from nodeset_linker.graph.engine import forward_subtype_declarations
 from nodeset_linker.models.identifiers import UA_NAMESPACE_URI, ExpandedNodeId, NodeId
 from nodeset_linker.models.node import Reference, UANode
-from nodeset_linker.models.node_class import ModellingRule, NodeClass
+from nodeset_linker.models.node_class import MODELLING_RULE_TIGHTENING, ModellingRule, NodeClass
 from nodeset_linker.parser.nodeset import STANDARD_REFERENCE_TYPE_IDS
 from nodeset_linker.repository.model import SemanticModel
 
@@ -47,6 +47,12 @@ _HIERARCHICAL = _ua(33)
 _NON_HIERARCHICAL = _ua(32)
 _MAX_DECLARATION_PATHS = 50_000
 _MAX_NESTED_INSTANCES = 50_000
+#: NodeClasses that can serve as the TypeDefinitionNode of an InstanceDeclaration
+#: (OPC 10000-3 §6.4.4.3).  DataType/ReferenceType declarations are not instantiation
+#: targets for instance children.
+_TYPE_NODE_CLASSES = frozenset(
+    {NodeClass.OBJECT_TYPE, NodeClass.VARIABLE_TYPE, NodeClass.INTERFACE}
+)
 
 
 class Match(Enum):
@@ -129,6 +135,12 @@ class InstanceValidator:
                     (node.node_id, ref.target) if ref.is_forward else (ref.target, node.node_id)
                 )
                 self._edges[source].add(_Edge(target, _ref_type(ref)))
+        # Reverse index: which nodes reference a given node, and over which edge.  Used to
+        # decide whether an instance is itself used as an InstanceDeclaration (§6.4.4.3).
+        self._incoming: dict[ExpandedNodeId, list[tuple[ExpandedNodeId, _Edge]]] = defaultdict(list)
+        for source, edges in self._edges.items():
+            for edge in edges:
+                self._incoming[edge.target].append((source, edge))
 
     def _subtype(self, actual: ExpandedNodeId, expected: ExpandedNodeId) -> Match:
         if actual == expected:
@@ -422,6 +434,103 @@ class InstanceValidator:
                 pending.append(target)
         return selected
 
+    def _declaration_use(self, root: ExpandedNodeId) -> Match:
+        """Whether *root* is used as an InstanceDeclaration of a TypeDefinitionNode.
+
+        YES — a definitely-hierarchical reference originates from a loaded type node, so
+        OPC 10000-3 §6.4.4.3 Case 2 governs its children's ModellingRules.
+        NO — every incoming hierarchical edge comes from an instance or is definitely
+        non-hierarchical, so *root* is an ordinary instance (Case 1, any rule allowed).
+        UNKNOWN — an incoming edge could originate from a type node but cannot be decided
+        (unresolved source or reference type); the Case 2 question stays open.
+        """
+        uncertain = False
+        for source, edge in self._incoming.get(root, ()):
+            src = self.model.get(source)
+            if src is None:
+                uncertain = True  # An unloaded source might be a type node.
+                continue
+            if src.node_class not in _TYPE_NODE_CLASSES:
+                continue  # An instance source never triggers Case 2.
+            relation = self._hierarchical(edge.reference_type)
+            if relation is Match.YES:
+                return Match.YES
+            if relation is Match.UNKNOWN:
+                uncertain = True
+        return Match.UNKNOWN if uncertain else Match.NO
+
+    def _check_rule_retention(
+        self,
+        root: ExpandedNodeId,
+        declaration: UANode,
+        child: UANode,
+        issues: list[str],
+        path: _Path,
+    ) -> None:
+        """OPC 10000-3 §6.4.4.3 Case 2: an instance used as an InstanceDeclaration keeps
+        or tightens (Table 21) the ModellingRule of the InstanceDeclaration its children
+        are based on.
+
+        A child whose rule is genuinely absent is not flagged: §6.4.4.3 Case 1 explicitly
+        allows absent rules, the pinned official corpus itself drops rules on leaf
+        declaration children, and a leaf's rule is inert — nothing instantiates from it.
+        A vendor-defined rule (§6.4.4.1) is different: the parser keeps it as a
+        ``HasModellingRule`` reference edge, so it is rule evidence Table 21 cannot judge
+        and must stay indeterminate — the same treatment ``_declarations`` and
+        ``_nested_instances`` give it.  Only an explicit contradiction of Table 21 is a
+        violation; a rule Table 21 does not cover stays indeterminate instead of silently
+        passing.
+        """
+        declared = declaration.modelling_rule
+        if declared is ModellingRule.NO_RULE:
+            return
+        allowed = MODELLING_RULE_TIGHTENING.get(declared)
+        if allowed is None:
+            self._finding(
+                "INSTANCE_MODELLING_RULE_INDETERMINATE",
+                f"retention of {declared.value} on {declaration.browse_name.name} is not "
+                "covered by the supported Table 21",
+                root,
+                declaration,
+                path,
+            )
+            return
+        actual = child.modelling_rule
+        if actual is ModellingRule.NO_RULE:
+            if any(_ref_type(r) == _ua(37) for r in child.references):
+                self._finding(
+                    "INSTANCE_MODELLING_RULE_INDETERMINATE",
+                    f"the rule of {child.browse_name.name} is a HasModellingRule reference "
+                    "outside the standard rules; Table 21 does not cover it",
+                    root,
+                    declaration,
+                    path,
+                )
+            return  # Genuinely absent rule: documented scoping limit, not a violation.
+        if actual not in MODELLING_RULE_TIGHTENING:
+            self._finding(
+                "INSTANCE_MODELLING_RULE_INDETERMINATE",
+                f"retention of {actual.value} on {child.browse_name.name} is not "
+                "covered by the supported Table 21",
+                root,
+                declaration,
+                path,
+            )
+            return
+        if actual not in allowed:
+            definite = self.assume_complete and not issues
+            self._finding(
+                "INSTANCE_MODELLING_RULE_VIOLATION"
+                if definite
+                else "INSTANCE_CHECK_INDETERMINATE",
+                f"{actual.value} on {child.browse_name.name} cannot override "
+                f"{declared.value} of its InstanceDeclaration; Table 21 tightens only",
+                root,
+                declaration,
+                path,
+                error=definite,
+            )
+
     def validate(
         self, roots: Iterable[ExpandedNodeId], *, include_nested: bool = False
     ) -> InstanceValidationReport:
@@ -451,6 +560,18 @@ class InstanceValidator:
             declarations, issues = self._declarations(instance.type_definition)
             for issue in issues:
                 self._finding("INSTANCE_HIERARCHY_INCOMPLETE", issue, root)
+            # §6.4.4.3: only an instance that is itself used as an InstanceDeclaration
+            # has its children's ModellingRules constrained (Case 2).  A normal instance
+            # (Case 1) may carry any rule, so the rule-retention check stays gated on a
+            # definite type-node reference; an undecided trigger is reported, not passed.
+            use = self._declaration_use(root)
+            if use is Match.UNKNOWN:
+                self._finding(
+                    "INSTANCE_DECLARATION_USE_UNKNOWN",
+                    "cannot determine whether this instance is used as an "
+                    "InstanceDeclaration, so its ModellingRule retention is not checked",
+                    root,
+                )
             children: dict[_Path, list[_Path]] = defaultdict(list)
             for path in declarations:
                 children[path[:-1]].append(path)
@@ -518,6 +639,13 @@ class InstanceValidator:
                             node,
                             path,
                         )
+                    if use is Match.YES and not placeholder:
+                        # §6.4.4.3 Case 2: matched children of an instance used as an
+                        # InstanceDeclaration keep or tighten their declaration's rule.
+                        # Placeholder contents fill a slot rather than instantiate a
+                        # declaration, so they are out of scope for this rule.
+                        for child in matches:
+                            self._check_rule_retention(root, node, child, issues, path)
                     if not placeholder:
                         pending.extend((match.node_id, path) for match in matches)
         return self.report

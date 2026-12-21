@@ -226,6 +226,156 @@ def test_validator_can_be_reused_without_accumulating_findings():
     assert not first.ok and first.complete
 
 
+def test_declaration_use_tightens_child_modelling_rules():
+    # Root is used as an InstanceDeclaration: a TypeDefinitionNode references it
+    # hierarchically, so §6.4.4.3 Case 2 governs its children's ModellingRules.
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.MANDATORY),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), rule=ModellingRule.OPTIONAL),
+        make_object_type("OwnerType", 6, (ref("HasComponent", 1),)),
+    ]
+    # OPTIONAL loosens MANDATORY; Table 21 tightens only.
+    assert codes(run(nodes)) == (["INSTANCE_MODELLING_RULE_VIOLATION"], [])
+    # Without a complete snapshot the violation is not definite.
+    assert codes(run(nodes, False)) == ([], ["INSTANCE_CHECK_INDETERMINATE"])
+
+
+def test_declaration_use_allows_table_21_tightening():
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.OPTIONAL),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), rule=ModellingRule.MANDATORY),
+        make_object_type("OwnerType", 6, (ref("HasComponent", 1),)),
+    ]
+    # OPTIONAL may tighten to MANDATORY, so nothing is reported.
+    assert codes(run(nodes)) == ([], [])
+
+
+def test_declaration_use_tolerates_dropped_rule():
+    # §6.4.4.3 Case 2 says declaration children "maintain" their rule, but the pinned
+    # official corpus drops rules on leaf declaration children (e.g. the
+    # TrueState/FalseState children of EnabledState under ConditionType), Case 1
+    # allows absent rules and a leaf's rule is inert. Dropping stays a documented
+    # scoping limit, not a violation.
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.OPTIONAL),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4)),
+        make_object_type("OwnerType", 6, (ref("HasComponent", 1),)),
+    ]
+    assert codes(run(nodes)) == ([], [])
+
+
+def test_plain_instance_may_change_modelling_rules():
+    # Root is only referenced from another instance: Case 1 applies, so any rule —
+    # even one contradicting Table 21 — or none at all is allowed.
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.MANDATORY),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), rule=ModellingRule.OPTIONAL),
+        obj("Sibling", 7, ref("HasComponent", 1)),
+    ]
+    assert codes(run(nodes)) == ([], [])
+
+
+def test_declaration_use_checks_children_indirectly_too():
+    # Case 2 covers instances referenced directly *or indirectly* from the root.
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), ref("HasComponent", 9),
+            rule=ModellingRule.OPTIONAL),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), ref("HasComponent", 8),
+            rule=ModellingRule.OPTIONAL),
+        make_object_type("GrandType", 7),
+        obj("GrandChild", 8, ref("HasTypeDefinition", 7), rule=ModellingRule.OPTIONAL),
+        obj("GrandChild", 9, ref("HasTypeDefinition", 7), rule=ModellingRule.MANDATORY),
+        make_object_type("OwnerType", 6, (ref("HasComponent", 1),)),
+    ]
+    # OPTIONAL under MANDATORY two levels down is still a Case-2 violation.
+    assert codes(run(nodes)) == (["INSTANCE_MODELLING_RULE_VIOLATION"], [])
+
+
+def test_declaration_use_unknown_trigger_is_indeterminate():
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.OPTIONAL),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4)),
+    ]
+    # A backwards reference says an unloaded node uses Root as a declaration...
+    dangling = Reference(target=node_id(7), reference_type=node_id(47),
+                         type_name="HasComponent", is_forward=False)
+    nodes[0] = obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5), dangling)
+    # ...and a type node uses it over a reference type that cannot be resolved.
+    unknown_ref = Reference(target=node_id(1), reference_type=node_id(999), type_name="UnknownRef")
+    nodes.append(make_object_type("Owner", 6, (unknown_ref,)))
+    errors, warnings = codes(run(nodes))
+    assert errors == []
+    assert warnings == ["INSTANCE_DECLARATION_USE_UNKNOWN"]
+
+
+def test_declaration_use_uncovered_rules_are_indeterminate():
+    owner = make_object_type("OwnerType", 6, (ref("HasComponent", 1),))
+    # An actual rule outside Table 21 keeps the retention question open...
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.MANDATORY),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), rule=ModellingRule.EXPOSES_ITS_ARRAY),
+        owner,
+    ]
+    assert codes(run(nodes)) == ([], ["INSTANCE_MODELLING_RULE_INDETERMINATE"])
+    # ...as does a declared rule outside Table 21.
+    nodes[2] = obj("Declaration", 3, ref("HasTypeDefinition", 4),
+                   rule=ModellingRule.EXPOSES_ITS_ARRAY)
+    assert codes(run(nodes)) == ([], ["INSTANCE_MODELLING_RULE_INDETERMINATE"])
+
+
+def test_declaration_use_vendor_rule_child_is_indeterminate():
+    # §6.4.4.1 permits vendor-defined ModellingRules.  The parser keeps such a rule as a
+    # HasModellingRule reference edge (the standard rules become node attributes), so a
+    # Case-2 child carrying one has rule evidence Table 21 cannot judge: it stays
+    # indeterminate instead of passing like a genuinely absent rule.
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.MANDATORY),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), ref("HasModellingRule", 555)),
+        make_object_type("OwnerType", 6, (ref("HasComponent", 1),)),
+    ]
+    assert codes(run(nodes, False)) == ([], ["INSTANCE_MODELLING_RULE_INDETERMINATE"])
+    # Even a complete snapshot cannot decide a vendor rule against Table 21.
+    assert codes(run(nodes)) == ([], ["INSTANCE_MODELLING_RULE_INDETERMINATE"])
+
+
+def test_plain_instance_may_carry_vendor_rules():
+    # Case 1 allows any rule — including a vendor-defined one — so the retention check
+    # does not run and the vendor edge is not flagged.
+    nodes = [
+        obj("Root", 1, ref("HasTypeDefinition", 2), ref("HasComponent", 5)),
+        make_object_type("RootType", 2, (ref("HasComponent", 3),)),
+        obj("Declaration", 3, ref("HasTypeDefinition", 4), rule=ModellingRule.MANDATORY),
+        make_object_type("ChildType", 4),
+        obj("Declaration", 5, ref("HasTypeDefinition", 4), ref("HasModellingRule", 555)),
+        obj("Sibling", 7, ref("HasComponent", 1)),
+    ]
+    assert codes(run(nodes)) == ([], [])
+
+
 def _showcase_id(number):
     return ExpandedNodeId.parse(f"nsu=http://umati.org/UA/ShowCaseMachineTool/;i={number}")
 
@@ -354,14 +504,18 @@ def test_cli_instance_context_and_completeness(tmp_path):
         <Reference ReferenceType="i=40">i=1001</Reference>
       </References></UAObject></UANodeSet>''', encoding="utf-8")
     types.write_text('''<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+      <UAObjectType NodeId="i=58" BrowseName="BaseObjectType" />
       <UAObjectType NodeId="i=1001" BrowseName="RootType"><References>
+        <Reference ReferenceType="i=45" IsForward="false">i=58</Reference>
         <Reference ReferenceType="i=47">i=1002</Reference>
       </References></UAObjectType>
       <UAObject NodeId="i=1002" BrowseName="Child"><References>
         <Reference ReferenceType="i=37">i=78</Reference>
         <Reference ReferenceType="i=40">i=1003</Reference>
       </References></UAObject>
-      <UAObjectType NodeId="i=1003" BrowseName="ChildType" />
+      <UAObjectType NodeId="i=1003" BrowseName="ChildType"><References>
+        <Reference ReferenceType="i=45" IsForward="false">i=58</Reference>
+      </References></UAObjectType>
       </UANodeSet>''', encoding="utf-8")
     args = ["validate", str(instance), "--instance-conformance", "--instance", "i=1000", "--context", str(types)]
     partial = CliRunner().invoke(main, args)

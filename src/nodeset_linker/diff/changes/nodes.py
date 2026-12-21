@@ -139,14 +139,16 @@ def _node_changes(
                 verdict=verdict("attributes"),
             )
         )
-    if old_node.role_permissions_xml != new_node.role_permissions_xml:
+    old_role_permissions = _role_permission_signature(old_node)
+    new_role_permissions = _role_permission_signature(new_node)
+    if old_role_permissions != new_role_permissions:
         changes.append(
             Change(
                 area="node",
                 kind="attributes",
                 subject="RolePermissions",
-                old=_joined(old_node.role_permissions_xml) or None,
-                new=_joined(new_node.role_permissions_xml) or None,
+                old=_role_permissions_text(old_node),
+                new=_role_permissions_text(new_node),
                 verdict=verdict("role_permissions"),
             )
         )
@@ -264,7 +266,13 @@ def _variable_changes(
                 verdict=verdict("array_dimensions"),
             )
         )
-    if _normalized(old_node.value_xml) != _normalized(new_node.value_xml):
+    values_equal = (
+        old_node.value_semantics_key == new_node.value_semantics_key
+        if old_node.value_semantics_key is not None
+        and new_node.value_semantics_key is not None
+        else _normalized(old_node.value_xml) == _normalized(new_node.value_xml)
+    )
+    if not values_equal:
         changes.append(
             Change(
                 area="node",
@@ -388,7 +396,11 @@ def _argument_contract(index: ModelIndex, argument: UAVariable) -> str:
     ]
     if argument.role is NodeRole.ARGUMENT:
         # The older style spells the whole argument list inside the property value.
-        listed = _normalized(argument.value_xml)
+        listed = (
+            repr(argument.value_semantics_key)
+            if argument.value_semantics_key is not None
+            else _normalized(argument.value_xml)
+        )
         if listed:
             parts.append(f"Arguments={listed}")
     return ", ".join(parts)
@@ -408,6 +420,30 @@ def _symmetric_change(old_node: UANode, new_node: UANode) -> Change | None:
         verdict=verdict("attributes", RuleContext(symmetric_flip=True)),
     )
 
+def _role_permission_signature(node: UANode) -> tuple[object, ...]:
+    """Use resolved RoleIds so document-local namespace reindexing does not change semantics."""
+    if node.role_permissions:
+        return (
+            "resolved",
+            *sorted(
+                (permission.role_id.as_xml(), permission.permissions)
+                for permission in node.role_permissions
+            ),
+        )
+    return ("serialized", *node.role_permissions_xml)
+
+
+def _role_permissions_text(node: UANode) -> str | None:
+    if node.role_permissions:
+        return _joined(
+            tuple(
+                f"{permission.role_id.as_xml()} ({permission.permissions})"
+                for permission in node.role_permissions
+            )
+        ) or None
+    return _joined(node.role_permissions_xml) or None
+
+
 def _normalized_extension(values: Sequence[str]) -> tuple[str, ...]:
     """Extension content with XML formatting removed (§3.2.17).
 
@@ -417,16 +453,23 @@ def _normalized_extension(values: Sequence[str]) -> tuple[str, ...]:
     return tuple("".join(value.split()) for value in values)
 
 def _value_dependencies(node: UANode) -> tuple[tuple[str, str], ...]:
-    """Where a value points: dependency name and the identifier it resolves to (§3.2.17).
+    """The distinct semantic targets a value points at (§3.2.17).
 
-    The target is spelled in the canonical XML form (`nsu=…;i=…`), which is what the parser
-    resolved a document-local index into — so a dependency the linker externalized and a
-    dependency a document re-indexed both keep their identity, neither reads as changed.
+    The parser retains the source spelling beside the resolved identifier, but that spelling
+    contains document-local namespace indexes. Compare only the resolved identifier so a
+    reindexed value remains semantically equal.
     """
     return tuple(
-        (name, identifier.as_xml()) for name, identifier in node.value_dependencies
+        ("", identifier.as_xml())
+        for identifier in sorted(
+            {identifier for _, identifier in node.value_dependencies},
+            key=ExpandedNodeId.as_xml,
+        )
     )
 
 def _spell_dependencies(dependencies: tuple[tuple[str, str], ...]) -> str:
-    return ", ".join(f"{name} -> {target}" for name, target in sorted(dependencies))
+    return ", ".join(
+        f"{name} -> {target}" if name else target
+        for name, target in sorted(dependencies)
+    )
 

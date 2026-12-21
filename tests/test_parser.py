@@ -19,6 +19,19 @@ class TestParsing:
         info = parser.document_info()
         assert info.namespaces[0].uri == "http://opcfoundation.org/UA/"
 
+    def test_multiple_modelling_rule_references_are_rejected(self, tmp_path) -> None:
+        source = tmp_path / "duplicate-modelling-rules.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UAObject NodeId="i=1" BrowseName="Node"><References>'
+            '<Reference ReferenceType="HasModellingRule">i=78</Reference>'
+            '<Reference ReferenceType="HasModellingRule">i=80</Reference>'
+            '</References></UAObject></UANodeSet>',
+            encoding="utf-8",
+        )
+        with pytest.raises(ParseError, match="more than one HasModellingRule"):
+            parse_nodeset(source)
+
     def test_entity_declarations_are_never_expanded(self, tmp_path) -> None:
         """The hardened parser keeps entity references unresolved, so a bomb cannot expand."""
         bomb = tmp_path / "bomb.xml"
@@ -49,6 +62,192 @@ class TestParsing:
         )
         with pytest.raises(ParseError, match="exceed the"):
             parse_nodeset(big)
+
+    def test_root_level_extensions_are_preserved_on_both_parse_paths(self, tmp_path) -> None:
+        source = tmp_path / "root-extensions.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<Extensions><Extension><VendorInfo xmlns="urn:vendor">keep me</VendorInfo>'
+            '</Extension></Extensions><UAObject NodeId="i=1" BrowseName="Node"/>'
+            '</UANodeSet>',
+            encoding="utf-8",
+        )
+
+        dom_nodes, dom_info = parse_nodeset(source)
+        stream_nodes, stream_info = parse_nodeset(source, stream=True)
+
+        assert stream_nodes == dom_nodes
+        assert stream_info == dom_info
+        assert len(dom_info.extensions_xml) == 1
+        assert "keep me" in dom_info.extensions_xml[0]
+
+    def test_method_argument_descriptions_are_preserved(self, tmp_path) -> None:
+        source = tmp_path / "method-arguments.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UAMethod NodeId="i=1" BrowseName="Read"><ArgumentDescription>'
+            '<Name>Input</Name><Description Locale="en">Request identifier</Description>'
+            '</ArgumentDescription></UAMethod></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        nodes, _ = parse_nodeset(source)
+
+        assert len(nodes[0].argument_descriptions_xml) == 1
+        assert "Request identifier" in nodes[0].argument_descriptions_xml[0]
+
+    def test_node_and_model_role_permissions_resolve_namespace_indexes(self, tmp_path) -> None:
+        source = tmp_path / "role-permissions.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>http://vendor.example/model</Uri></NamespaceUris>'
+            '<Models><Model ModelUri="http://vendor.example/model" AccessRestrictions="4">'
+            '<RolePermissions><RolePermission Permissions="1">ns=1;i=1</RolePermission>'
+            '</RolePermissions></Model></Models>'
+            '<UAObject NodeId="ns=1;i=2" BrowseName="1:Node"><RolePermissions>'
+            '<RolePermission Permissions="2">ns=1;i=1</RolePermission>'
+            '</RolePermissions></UAObject></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        nodes, info = parse_nodeset(source)
+        streamed_nodes, streamed_info = parse_nodeset(source, stream=True)
+
+        expected_id = ExpandedNodeId.parse("nsu=http://vendor.example/model;i=1")
+        assert nodes == streamed_nodes
+        assert info == streamed_info
+        assert nodes[0].role_permissions[0].role_id == expected_id
+        assert nodes[0].role_permissions[0].permissions == 2
+        assert info.models[0].role_permissions[0].role_id == expected_id
+        assert info.models[0].role_permissions[0].permissions == 1
+        assert info.models[0].access_restrictions == 4
+
+    @pytest.mark.parametrize(
+        "invalid_required",
+        [
+            '<RequiredModel ModelUri="http://vendor.example/provider/">'
+            '<RolePermissions/></RequiredModel>',
+            '<RequiredModel ModelUri="http://vendor.example/provider/">'
+            '<RequiredModel ModelUri="http://vendor.example/nested/"/>'
+            '</RequiredModel>',
+        ],
+    )
+    def test_invalid_required_model_structure_is_not_silently_discarded(
+        self, tmp_path, invalid_required: str
+    ) -> None:
+        source = tmp_path / "invalid-required-model.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<Models><Model ModelUri="http://vendor.example/consumer/">'
+            f"{invalid_required}</Model></Models></UANodeSet>",
+            encoding="utf-8",
+        )
+        with pytest.raises(ParseError, match="RequiredModel"):
+            parse_nodeset(source)
+        with pytest.raises(ParseError, match="RequiredModel"):
+            parse_nodeset(source, stream=True)
+
+    def test_role_permission_id_rejects_expanded_server_qualification(self, tmp_path) -> None:
+        source = tmp_path / "server-qualified-role.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UAObject NodeId="i=1" BrowseName="Node"><RolePermissions>'
+            '<RolePermission>svu=urn:server;i=2</RolePermission>'
+            '</RolePermissions></UAObject></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ParseError, match="must not use a ServerUri"):
+            parse_nodeset(source)
+
+    def test_urn_model_uri_is_accepted(self, tmp_path) -> None:
+        source = tmp_path / "urn-model.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>urn:vendor:model</Uri></NamespaceUris>'
+            '<Models><Model ModelUri="urn:vendor:model" Version="1.0"/></Models>'
+            '<UAObject NodeId="ns=1;i=1" BrowseName="1:Node"/></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        _, info = parse_nodeset(source)
+
+        assert info.models[0].namespace_uri == "urn:vendor:model"
+
+    @pytest.mark.parametrize(("lexical", "expected"), [("true", True), ("false", False), ("1", True), ("0", False)])
+    def test_xml_schema_boolean_lexical_forms_are_parsed(self, tmp_path, lexical, expected) -> None:
+        source = tmp_path / "boolean.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            f'<UAObjectType NodeId="i=1" BrowseName="Type" IsAbstract="{lexical}"/>'
+            '</UANodeSet>',
+            encoding="utf-8",
+        )
+
+        nodes, _ = parse_nodeset(source)
+
+        assert nodes[0].is_abstract is expected
+
+    def test_is_forward_zero_is_false(self, tmp_path) -> None:
+        source = tmp_path / "reference-boolean.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UAObject NodeId="i=1" BrowseName="Source"><References>'
+            '<Reference ReferenceType="HasComponent" IsForward="0">i=2</Reference>'
+            '</References></UAObject></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        nodes, _ = parse_nodeset(source)
+
+        assert nodes[0].references[0].is_forward is False
+
+    def test_invalid_xml_boolean_is_rejected(self, tmp_path) -> None:
+        source = tmp_path / "invalid-boolean.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UAObjectType NodeId="i=1" BrowseName="Type" IsAbstract="yes"/>'
+            '</UANodeSet>',
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ParseError, match="XML boolean"):
+            parse_nodeset(source)
+
+    def test_definition_name_resolves_its_qualified_namespace(self, tmp_path) -> None:
+        source = tmp_path / "qualified-definition.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>http://example.org/UA/Model/</Uri>'
+            '<Uri>http://example.org/UA/Names/</Uri></NamespaceUris>'
+            '<UADataType NodeId="ns=1;i=1" BrowseName="1:PayloadType">'
+            '<Definition Name="2:Payload"><Field Name="Value" DataType="i=6"/>'
+            '</Definition></UADataType></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        nodes, _ = parse_nodeset(source)
+
+        assert nodes[0].definition.name == "Payload"
+        assert nodes[0].definition.name_namespace_uri == "http://example.org/UA/Names/"
+        assert nodes[0].definition.name_namespace_index == 2
+
+    def test_definition_boolean_lexicals_accept_numeric_true(self, tmp_path) -> None:
+        source = tmp_path / "definition-boolean.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UADataType NodeId="i=1" BrowseName="ChoiceType"><Definition Name="ChoiceType" '
+            'IsUnion="1"><Field Name="Choice" DataType="i=6" IsOptional="1" '
+            'AllowSubTypes="1"/></Definition></UADataType></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        nodes, _ = parse_nodeset(source)
+
+        definition = nodes[0].definition
+        assert definition is not None and definition.kind == "Union"
+        assert definition.union_alternatives[0].metadata.allow_sub_types is True
+        assert definition.union_alternatives[0].is_optional is True
 
     def test_namespace_indexes_resolve_to_uris(self, machinery) -> None:
         nodes, _ = parse_nodeset(machinery)
@@ -109,6 +308,29 @@ class TestParsing:
         assert variable.data_type == ExpandedNodeId.parse(
             "nsu=http://opcfoundation.org/UA/Machinery/;i=2001"
         )
+
+    def test_field_metadata_retains_value_optional_and_datatype_defaults(self, tmp_path) -> None:
+        source = tmp_path / "field-metadata.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UADataType NodeId="i=1" BrowseName="PayloadType"><Definition Name="Payload">'
+            '<Field Name="Choice" Value="7" IsOptional="true" AllowSubTypes="true" '
+            'MaxStringLength="64" ValueRank="1" ArrayDimensions="8"/>'
+            '</Definition></UADataType></UANodeSet>',
+            encoding="utf-8",
+        )
+
+        nodes, _ = parse_nodeset(source)
+        enum_value = nodes[0].definition.enum_values[0]
+        metadata = enum_value.metadata
+
+        assert enum_value.value == 7
+        assert metadata.value == 7
+        assert metadata.is_optional is True
+        assert metadata.allow_sub_types is True
+        assert metadata.max_string_length == 64
+        assert metadata.value_rank == 1
+        assert metadata.array_dimensions == ("8",)
 
     def test_structure_definition_fields(self, machinery) -> None:
         nodes, _ = parse_nodeset(machinery)

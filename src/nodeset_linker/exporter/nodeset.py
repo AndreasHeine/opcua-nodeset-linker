@@ -57,6 +57,7 @@ from nodeset_linker.models.node import (
     referenced_identifiers,
 )
 from nodeset_linker.models.node_class import ModellingRule, NodeClass
+from nodeset_linker.models.standard import STANDARD_DATA_TYPE_IDS
 from nodeset_linker.repository.model import SemanticModel, subset_model
 from nodeset_linker.retention.engine import repair_navigation
 from nodeset_linker.utils.errors import ExportError
@@ -121,6 +122,7 @@ MODELLING_RULE_IDS = {
     ModellingRule.OPTIONAL: 80,
     ModellingRule.MANDATORY_PLACEHOLDER: 11510,
     ModellingRule.OPTIONAL_PLACEHOLDER: 11508,
+    ModellingRule.EXPOSES_ITS_ARRAY: 83,
 }
 MODELLING_RULE_TYPE_ID = 37
 
@@ -254,6 +256,11 @@ class NodeSetExporter:
         # that was just built, not every build this exporter has done.
         self._dropped = []
         self._omitted = []
+        info_candidates: list[ModelInfo] = list(self._model.models.values())
+        if self._document_namespace is not None:
+            # A split document states only the model its source declared.
+            declared = self._model.models.get(self._document_namespace)
+            info_candidates = [] if declared is None else [declared]
         used_uris = {node.node_id.namespace for node in self._nodes}
         # Every identifier this document points at, references and embedded identifiers
         # alike: an externalized model needs a namespace entry so its references resolve.
@@ -271,6 +278,23 @@ class NodeSetExporter:
         )
         used_uris.update(
             uri for node in self._nodes for _, uri in node.value_qualified_names
+        )
+        used_uris.update(
+            node.definition.name_namespace_uri
+            for node in self._nodes
+            if isinstance(node, UADataType)
+            and node.definition is not None
+            and node.definition.name_namespace_uri is not None
+        )
+        model_infos = [
+            info
+            for info in info_candidates
+            if info.namespace_uri in used_uris and info.namespace_uri not in self._external
+        ]
+        used_uris.update(
+            permission.role_id.namespace
+            for info in model_infos
+            for permission in info.role_permissions
         )
         namespaces = {uri: self._namespace(uri) for uri in used_uris}
         assigner = NamespaceIndexAssigner(namespaces)
@@ -296,13 +320,12 @@ class NodeSetExporter:
 
         models_el = SubElement(root, "Models")
         written = False
-        infos: list[ModelInfo] = list(self._model.models.values())
-        if self._document_namespace is not None:
-            # A split document states only the model its *source* declared; a namespace
-            # without a ModelTableEntry contributes no entry — inventing a version-less
-            # one would claim metadata the source never stated.
-            declared = self._model.models.get(self._document_namespace)
-            infos = [] if declared is None else [declared]
+        infos = model_infos
+        inferred_required = (
+            self._inferred_required_models()
+            if self._document_namespace is not None
+            else {}
+        )
         for info in sorted(infos, key=lambda m: m.namespace_uri):
             if info.namespace_uri not in namespaces:
                 continue  # a namespace that contributed no node contributes no model entry
@@ -317,20 +340,32 @@ class NodeSetExporter:
             ):
                 if value:
                     attrs[name] = value
+            if info.access_restrictions not in (None, 0):
+                attrs["AccessRestrictions"] = str(info.access_restrictions)
             model_el = SubElement(models_el, "Model", **attrs)
             written = True
-            required_models = set(info.required_models)
-            if self._document_namespace is not None:
-                required_models.update(
-                    self._model.namespace_dependencies(self._keep).get(
-                        self._document_namespace, []
+            if info.role_permissions:
+                permissions_el = SubElement(model_el, "RolePermissions")
+                for permission in info.role_permissions:
+                    role_id = self._id_of(permission.role_id, ids, assigner)
+                    if role_id is None:
+                        raise ExportError(
+                            f"model {info.namespace_uri} has an unshipped RolePermission target "
+                            f"{permission.role_id.as_xml()}"
+                        )
+                    permission_attrs = (
+                        {"Permissions": str(permission.permissions)}
+                        if permission.permissions
+                        else {}
                     )
-                )
-            ordered_required = (
-                info.required_models
-                if self._document_namespace is None else sorted(required_models)
+                    SubElement(permissions_el, "RolePermission", **permission_attrs).text = role_id
+            required_models = list(info.required_models)
+            required_models.extend(
+                uri
+                for uri in inferred_required.get(info.namespace_uri, ())
+                if uri not in required_models
             )
-            for required in ordered_required:
+            for required in required_models:
                 if required not in namespaces:
                     continue
                 SubElement(model_el, "RequiredModel", **self._required_attrs(info, required))
@@ -344,6 +379,40 @@ class NodeSetExporter:
         if not alias_ids:
             root.remove(aliases)
 
+        root_extensions: tuple[str, ...]
+        if self._document_namespace is None:
+            root_extensions = tuple(
+                extension
+                for source_document in self._model.documents
+                for extension in source_document.extensions_xml
+            )
+        else:
+            root_extensions = tuple(
+                extension
+                for source_document in self._model.documents
+                for extension, namespace_uri in zip(
+                    source_document.extensions_xml,
+                    source_document.extension_namespaces,
+                    strict=False,
+                )
+                if namespace_uri == self._document_namespace
+            )
+            ambiguous = any(
+                source_document.extensions_xml
+                and len(source_document.extension_namespaces) != len(source_document.extensions_xml)
+                for source_document in self._model.documents
+            )
+            if ambiguous:
+                raise ExportError(
+                    "split export cannot safely distribute source root-level UANodeSet Extensions "
+                    "without an unambiguous owning namespace; export as a merged document or "
+                    "remove/resolve the vendor extensions first"
+                )
+        if root_extensions:
+            extensions_el = SubElement(root, "Extensions")
+            for serialized_extension in root_extensions:
+                extensions_el.append(parse_fragment(serialized_extension))
+
         for node in sorted(self._nodes, key=lambda n: ids[n.node_id][:2]):
             root.append(self._serialise(node, ids, alias_ids, assigner))
 
@@ -352,6 +421,42 @@ class NodeSetExporter:
         serialized = bytes(document)
         validate_nodeset_document(serialized)
         return serialized
+
+    def _inferred_required_models(self) -> dict[str, tuple[str, ...]]:
+        """Infer split-file dependencies without creating RequiredModel cycles.
+
+        Explicit ModelTable edges are authoritative. Cross-namespace references add
+        bundle dependencies, but an inferred reverse edge must not make an otherwise
+        valid source model cyclic; those complete dependency facts remain in the split
+        manifest.
+        """
+        inferred = self._model.namespace_dependencies(self._keep)
+        edges = {
+            uri: set(info.required_models)
+            for uri, info in self._model.models.items()
+        }
+        accepted: dict[str, list[str]] = {}
+
+        def reaches(start: str, target: str) -> bool:
+            pending = [start]
+            seen: set[str] = set()
+            while pending:
+                current = pending.pop()
+                if current == target:
+                    return True
+                if current in seen:
+                    continue
+                seen.add(current)
+                pending.extend(edges.get(current, ()))
+            return False
+
+        for uri, dependencies in sorted(inferred.items()):
+            for dependency in sorted(dependencies):
+                if dependency in edges.setdefault(uri, set()) or reaches(dependency, uri):
+                    continue
+                edges[uri].add(dependency)
+                accepted.setdefault(uri, []).append(dependency)
+        return {uri: tuple(dependencies) for uri, dependencies in accepted.items()}
 
     def _server_table(self) -> dict[str, int]:
         """The ``ServerUris`` table for the servers this subset references.
@@ -395,12 +500,24 @@ class NodeSetExporter:
 
         A model this document does not ship is known through the loaded model or through
         the ``RequiredModel`` child that states it; ``NamespaceUris`` carries no version,
-        so an unknown version is left out rather than invented.
+        so an unknown version is left out rather than invented. OPC 10000-6 forbids
+        RolePermissions, AccessRestrictions and nested RequiredModels on that child, so do not
+        silently discard them if a source contains them.
         """
-        known = self._model.models.get(uri) or next(
+        required_entry = next(
             (entry for entry in info.required_model_entries if entry.namespace_uri == uri),
             None,
         )
+        if required_entry is not None and (
+            required_entry.role_permissions
+            or required_entry.access_restrictions is not None
+            or required_entry.required_models
+        ):
+            raise ExportError(
+                f"RequiredModel {uri} carries RolePermissions, AccessRestrictions or nested "
+                "RequiredModels that cannot be emitted in a conforming ModelTable"
+            )
+        known = self._model.models.get(uri) or required_entry
         attrs = {"ModelUri": uri}
         if known is None:
             return attrs
@@ -430,6 +547,15 @@ class NodeSetExporter:
         mapped = ids.get(node_id)
         if mapped is not None:
             return _id_xml(*mapped)
+        if (
+            node_id.namespace == UA_NAMESPACE
+            and node_id.server_uri is None
+            and node_id.identifier.numeric
+            in {*STANDARD_DATA_TYPE_IDS.values(), 296}
+        ):
+            # Standard namespace-zero DataTypes are known by every conforming server;
+            # reduced files may reference them without declaring their nodes.
+            return _id_xml(assigner.index_of(UA_NAMESPACE), node_id.identifier.as_xml())
         if self._is_external(node_id) or (
             self._document_namespace is not None and node_id in self._keep
         ):
@@ -501,7 +627,8 @@ class NodeSetExporter:
         self._write_passthrough_attributes(element, node)
         self._write_text_children(element, node)
         self._write_references(element, node, ids, aliases, assigner)
-        self._write_element_lists(element, node)
+        self._write_element_lists(element, node, ids, assigner)
+        self._write_method_arguments(element, node)
         self._write_value(element, node, ids, assigner)
         self._write_translations(element, node)
         self._write_inverse_name(element, node)
@@ -596,17 +723,55 @@ class NodeSetExporter:
         for child in references:
             references_el.append(child)
 
-    def _write_element_lists(self, element: Element, node: UANode) -> None:
-        """RolePermissions and Extensions are single elements holding a list, not one element
-        per entry — the schema declares each of them with minOccurs 0 only."""
-        if node.role_permissions_xml:
+    def _write_element_lists(
+        self,
+        element: Element,
+        node: UANode,
+        ids: dict[ExpandedNodeId, tuple[int, str, int | None]],
+        assigner: NamespaceIndexAssigner,
+    ) -> None:
+        """RolePermissions and Extensions are single elements holding a list."""
+        if node.role_permissions:
+            permissions_el = SubElement(element, "RolePermissions")
+            for permission in node.role_permissions:
+                role_id = self._id_of(permission.role_id, ids, assigner)
+                if role_id is None:
+                    self._record_drop(node, permission.role_id, "role permission")
+                    continue
+                attrs = (
+                    {"Permissions": str(permission.permissions)} if permission.permissions else {}
+                )
+                SubElement(permissions_el, "RolePermission", **attrs).text = role_id
+        elif node.role_permissions_xml:
+            # In-memory domain objects may carry legacy raw fragments. Only local NodeIds can
+            # be copied safely without the source namespace table; indexed/aliased ids would
+            # silently point elsewhere after reindexing, so refuse them.
             permissions_el = SubElement(element, "RolePermissions")
             for serialized in node.role_permissions_xml:
-                permissions_el.append(parse_fragment(serialized))
+                permission = parse_fragment(serialized)
+                if str(permission.tag).rsplit("}", 1)[-1] != "RolePermission":
+                    raise ExportError("raw RolePermissions must contain RolePermission entries")
+                target = (permission.text or "").strip()
+                if not target.startswith(("i=", "s=", "g=", "b=")):
+                    raise ExportError(
+                        f"raw RolePermission target {target!r} cannot be re-indexed without "
+                        "its source namespace table"
+                    )
+                permissions_el.append(permission)
         if node.extensions_xml:
             extensions_el = SubElement(element, "Extensions")
             for serialized in node.extensions_xml:
                 extensions_el.append(parse_fragment(serialized))
+
+    def _write_method_arguments(self, element: Element, node: UANode) -> None:
+        """Preserve the schema's Method-local documentation for each method argument."""
+        if not node.argument_descriptions_xml:
+            return
+        if node.node_class is not NodeClass.METHOD:
+            self._record_omitted(node, "argument description")
+            return
+        for serialized in node.argument_descriptions_xml:
+            element.append(parse_fragment(serialized))
 
     def _write_value(
         self,
@@ -821,6 +986,10 @@ class NodeSetExporter:
             attrs["MaxStringLength"] = str(metadata.max_string_length)
         if metadata.allow_sub_types:
             attrs["AllowSubTypes"] = "true"
+        if metadata.value is not None and metadata.value != -1:
+            attrs["Value"] = str(metadata.value)
+        if metadata.is_optional:
+            attrs["IsOptional"] = "true"
         return attrs
 
     def _serialise_definition(
@@ -831,7 +1000,15 @@ class NodeSetExporter:
         ids: dict[ExpandedNodeId, tuple[int, str, int | None]],
         assigner: NamespaceIndexAssigner,
     ) -> None:
-        attrs = {"Name": definition.name or node.browse_name.name}
+        definition_name = definition.name or node.browse_name.name
+        if (
+            definition.name_namespace_uri is not None
+            and definition.name_namespace_uri != UA_NAMESPACE
+        ):
+            definition_name = (
+                f"{assigner.index_of(definition.name_namespace_uri)}:{definition_name}"
+            )
+        attrs = {"Name": definition_name}
         if definition.symbolic_name:
             attrs["SymbolicName"] = definition.symbolic_name
         if definition.kind == "Union":
@@ -840,7 +1017,13 @@ class NodeSetExporter:
             attrs["IsOptionSet"] = "true"
         def_el = SubElement(element, "Definition", **attrs)
 
-        for field in definition.fields:
+        fields = definition.fields
+        if definition.kind == "Union" and definition.union_alternatives:
+            # The parser exposes current-schema union members in both collections for
+            # compatibility with structure-oriented consumers. Serialize the canonical
+            # alternatives once, not both views of the same XML fields.
+            fields = ()
+        for field in fields:
             target = self._id_of(field.data_type, ids, assigner)
             if target is None:
                 self._record_drop(node, field.data_type, f"datatype field {field.name}")
@@ -985,6 +1168,11 @@ def export(
     if exporter.dropped:
         raise ExportError(
             "export blocked: identifiers cannot be written: " + "; ".join(exporter.dropped)
+        )
+    if exporter.omitted:
+        raise ExportError(
+            "export blocked: class-illegal attributes would be omitted: "
+            + "; ".join(exporter.omitted)
         )
     return exporter.write(path, document)
 

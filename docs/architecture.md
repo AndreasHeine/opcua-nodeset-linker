@@ -66,16 +66,16 @@ objects and returns domain objects.
 
 | Package | Responsibility | Knows about XML? |
 | --- | --- | --- |
-| `models/` | Fully typed domain objects: `UANode`, subclasses, `ExpandedNodeId`, `QualifiedName`, `FieldMetadata` (the per-field attributes of a datatype definition), `NodeClass`, `NodeRole`, `ModellingRule`, `DependencyKind`, `MandatoryLevel`, namespace/model metadata including the `ServerUris` table of a document, namespace-metadata helpers. | No |
+| `models/` | Fully typed domain objects: `UANode`, subclasses, `ExpandedNodeId`, `QualifiedName`, `FieldMetadata` (the per-field attributes of a datatype definition), `RolePermission`, `NodeClass`, `NodeRole`, `ModellingRule`, `DependencyKind`, `MandatoryLevel`, namespace/model metadata including model-level RolePermissions, AccessRestrictions and the `ServerUris` table of a document, namespace-metadata helpers. | No |
 | `utils/` | Glob matching, file reading, the error hierarchy (`ParseError`, `ResolutionError`, `ExportError`, `ValidationError`). | File IO only |
-| `parser/` | Reads `UANodeSet` XML into domain objects; resolves `nsu=`/`ns=`/bare ids and standard `svr=`/`svu=` identifiers to URIs, resolves a qualified `BrowseName` against the document's own namespace table, and reads every `DataTypeField` attribute (`SymbolicName`, `ValueRank`, `ArrayDimensions`, `MaxStringLength`, `AllowSubTypes`, `Value`, `IsOptional`). Undeclared namespace/server indexes are `ParseError`s. The *only* place XML is interpreted. `parse_stream` reads a document incrementally (`utils/xml.iter_root_children`): header tables first, then one node element at a time, converted and released before the next arrives. | Yes (read) |
-| `repository/` | Merged `SemanticModel`: node registry keyed by URI identity, namespace/model metadata, duplicate detection (strict for a reduction, tolerant for a diff — a conflict keeps the first declaration and is recorded as a `MergeConflict` naming both documents), which document contributed each node, lookup helpers, unresolved-target detection, reference-type name/id completion. | No |
-| `graph/` | `networkx.MultiDiGraph` over `ExpandedNodeId`, edge metadata `{reference_type, dependency_kind, is_forward, mandatory}`, implicit semantic edges, induced subgraphs. | No |
+| `parser/` | Reads `UANodeSet` XML into domain objects; resolves `nsu=`/`ns=`/bare ids and standard `svr=`/`svu=` identifiers to URIs, resolves a qualified `BrowseName` against the document's own namespace table, and reads every `DataTypeField` attribute (`SymbolicName`, `ValueRank`, `ArrayDimensions`, `MaxStringLength`, `AllowSubTypes`, `Value`, `IsOptional`). Undeclared namespace/server indexes are `ParseError`s. The *only* place XML is interpreted. `parse_stream` reads a document incrementally (`utils/xml.iter_root_children`): header tables first, then one node element at a time, converted and released before the next arrives. It keeps root Extensions, Method ArgumentDescriptions, resolved RolePermissions and original Value XML plus a semantic comparison key. | Yes (read) |
+| `repository/` | Merged `SemanticModel`: node registry keyed by URI identity, namespace/model metadata, semantic duplicate comparison across typed fields and references, strict reduction conflicts or tolerant diff conflicts with differing field names, source attribution, lookup helpers, unresolved-target detection and reference-type completion. Name-only reference-type resolution refuses ambiguous names rather than selecting one declaration. | No |
+| `graph/` | `networkx.MultiDiGraph` over `ExpandedNodeId`, edge metadata `{reference_type, dependency_kind, is_forward, mandatory}`, implicit semantic edges (including node- and model-level RolePermission dependencies), induced subgraphs. | No |
 | `resolver/` | Root selectors and directional dependency closure with per-node reasons, CUSTOM-retain seeds, and navigation-only ancestor context. | No |
 | `retention/` | Retention engine + policies (STRICT / OPTIONAL_AWARE / RUNTIME / CUSTOM), custom rules, repair of policy-dropped targets. `repair()` returns the brought-back nodes; the pipeline discards that list. | No |
 | `policies/` | Registry mapping a mode name to a policy; documented seam for Conformance Unit / Profile / Facet / Feature Set policies. | No |
 | `validator/` | Nine core semantic checks plus external-dependency diagnostics over a (possibly reduced) model. Errors stop a run; warnings do not. | No |
-| `exporter/` | Writes the retained subset as a self-contained `UANodeSet`; assigns namespace indexes and the `ServerUris` table here and nowhere else, re-indexes qualified browse names from the URI of the name, writes the `DataTypeField` attributes it kept, and runs the validator again when `export(validate=True)` is called directly. | Yes (write) |
+| `exporter/` | Writes the retained subset as a self-contained `UANodeSet`; assigns namespace indexes and the `ServerUris` table here and nowhere else, re-indexes qualified names and RolePermission IDs, preserves root Extensions in merged output, refuses split export when global root Extensions cannot be safely distributed, writes the `DataTypeField` attributes it kept, and runs the validator again when `export(validate=True)` is called directly. | Yes (write) |
 | `reports/` | Statistics, dependency report, namespace report, validation text. | No |
 | `explain/` | Answers "why is this node retained" with the concrete dependency path. | No |
 | `diff/` | Compares two `SemanticModel`s by URI identity — namespace, identifier and server qualification: `identity.py` owns stable identity text and `index.py` builds the identity-keyed lookup and hierarchy indexes; the engine compares added/removed/modified/renumbered nodes, references, definitions and modelling rules, then reports namespace totals, rule verdicts, impact, and console/markdown/HTML/JSON rendering. XML is never compared. | No |
@@ -112,17 +112,19 @@ In a normal CLI run validation happens twice: `pipeline.run()` validates the ret
 and raises `ValidationError` before the exporter is reached, and `export()` validates the
 same subset again when `validate=True`. Turning `validate_before_export` off skips the
 exporter's semantic check, but the document is still built once up front and refused if any
-identifier cannot be written — skipping validation never becomes silent pruning. The
-pipeline's check is unconditional.
+identifier cannot be written or any class-illegal source attribute would be omitted — skipping
+validation never becomes silent pruning or data loss. The pipeline's check is unconditional.
 
 ## Domain model
 
-Nodes are frozen `@dataclass(slots=True)` objects — immutable, but **not hashable**. The base
-node carries `attributes: Mapping[str, str]` (`models/node.py`, `UANode.attributes`), and the
-parser fills it with a plain `dict` (`parser/nodeset.py`, `_parse_node`), so `hash(node)` on a
-loaded node raises
-`unhashable type: 'dict'`. Nothing needs hashed nodes: every registry, graph vertex and keep
-set is keyed by the `ExpandedNodeId` identity, which *is* hashable.
+Nodes are frozen `@dataclass(slots=True)` objects with read-only `attributes` mappings. `UANode.__post_init__`
+copies each caller-provided mapping into a `MappingProxyType`, so neither mutation through the
+node nor later mutation of the caller's original dict changes the node. Nodes remain **not
+hashable** because their mapping is unhashable; nothing needs hashed nodes: every registry, graph
+vertex and keep set is keyed by the `ExpandedNodeId` identity, which is hashable. The parser also
+retains the original serialized `Value` for export and a derived semantic key that resolves
+NodeId and QualifiedName document-local indexes for duplicate comparison.
+
 Custom constructors use two-argument `super(Class, self)` because zero-argument `super()`
 is incompatible with slotted dataclasses on Python 3.12.
 
@@ -131,8 +133,8 @@ is incompatible with slotted dataclasses on Python 3.12.
   their node class actually needs (`DataType`/`ValueRank`/`ArrayDimensions` for variables and
   variable types, `Definition`/`is_encoding` for datatypes). Class fields the class does not use
   stay at their defaults rather than being removed: the shared base keeps `value_xml`,
-  `extensions_xml`, `role_permissions_xml`, `parent_node_id` and `method_declaration_id` for
-  every node, which keeps diff and export able to read one shape.
+  `extensions_xml`, typed `role_permissions`, `argument_descriptions_xml`, `parent_node_id` and
+  `method_declaration_id` for every node, which keeps diff and export able to read one shape.
 * `NodeRole` classifies *semantic meaning*: base type, abstract type, structure, enum, union,
   option set, encoding, interface, type definition, placeholder, argument, instance, method,
   view, and `NAMESPACE_METADATA`. The parser derives `NAMESPACE_METADATA` from a

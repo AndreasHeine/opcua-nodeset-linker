@@ -72,13 +72,167 @@ class TestExport:
             for n in model.iter_nodes()
             if n.browse_name.name in {"UnrelatedMachineType", "BaseMachineType", "BaseObjectType"}
         }
-        out = export(model, keep, tmp_path / "reduced.xml")
+        # This low-level serialization test chooses only a few type nodes, so it is
+        # intentionally not a semantically complete ModelTable export.
+        out = export(model, keep, tmp_path / "reduced.xml", validate=False)
         root = root_of(out)
         assert root.tag == f"{{{NODESET_XML_NAMESPACE}}}UANodeSet"
         names = {el.get("BrowseName") for el in root if el.tag.startswith(f"{{{NODESET_XML_NAMESPACE}}}UA")}
         assert {"BaseObjectType", "BaseMachineType", "UnrelatedMachineType"} <= names
         # Only namespace 0 is used, so no Uri table is written.
         assert root.find(f"{{{NODESET_XML_NAMESPACE}}}NamespaceUris") is None
+
+    def test_merged_export_preserves_root_level_extensions(self, tmp_path) -> None:
+        source = tmp_path / "source.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<Extensions><Extension><VendorInfo xmlns="urn:vendor">keep me</VendorInfo>'
+            '</Extension></Extensions><UAObject NodeId="i=1" BrowseName="Node"/>'
+            '</UANodeSet>',
+            encoding="utf-8",
+        )
+        model = load_nodesets([source])
+
+        output = export(
+            model,
+            set(model.nodes),
+            tmp_path / "merged.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+
+        root = root_of(output)
+        extensions = root.find(f"{{{NODESET_XML_NAMESPACE}}}Extensions")
+        assert extensions is not None
+        assert len(extensions) == 1
+        assert "keep me" in output.read_text(encoding="utf-8")
+
+    def test_method_argument_descriptions_round_trip(self, tmp_path) -> None:
+        source = tmp_path / "method.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UAMethod NodeId="i=1" BrowseName="Read"><ArgumentDescription>'
+            '<Name>Input</Name><Description Locale="en">Request identifier</Description>'
+            '</ArgumentDescription></UAMethod></UANodeSet>',
+            encoding="utf-8",
+        )
+        model = load_nodesets([source])
+
+        output = export(
+            model,
+            set(model.nodes),
+            tmp_path / "method-output.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+
+        method = next(element for element in root_of(output) if element.tag.endswith("UAMethod"))
+        argument = next(
+            element for element in method if element.tag.endswith("ArgumentDescription")
+        )
+        assert next(child for child in argument if child.tag.endswith("Name")).text == "Input"
+        description = next(child for child in argument if child.tag.endswith("Description"))
+        assert description.text == "Request identifier"
+        assert description.get("Locale") == "en"
+
+    def test_node_and_model_role_permissions_survive_namespace_reindexing(self, tmp_path) -> None:
+        source = tmp_path / "role-permissions.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>http://vendor.example/model</Uri><Uri>urn:filler</Uri></NamespaceUris>'
+            '<Models><Model ModelUri="http://vendor.example/model" AccessRestrictions="4">'
+            '<RolePermissions><RolePermission Permissions="1">ns=1;i=2</RolePermission>'
+            '</RolePermissions></Model></Models>'
+            '<UAObject NodeId="ns=1;i=1" BrowseName="1:Role"><DisplayName>Role</DisplayName>'
+            '</UAObject><UAObject NodeId="ns=1;i=2" BrowseName="1:ModelRole">'
+            '<DisplayName>ModelRole</DisplayName></UAObject>'
+            '<UAObject NodeId="ns=1;i=3" BrowseName="1:Node"><RolePermissions>'
+            '<RolePermission Permissions="2">ns=1;i=1</RolePermission>'
+            '</RolePermissions></UAObject></UANodeSet>',
+            encoding="utf-8",
+        )
+        model = load_nodesets([source])
+
+        output = export(
+            model,
+            set(model.nodes),
+            tmp_path / "role-permissions-output.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+        reloaded = load_nodesets([output])
+
+        node = next(node for node in reloaded.iter_nodes() if node.browse_name.name == "Node")
+        info = reloaded.models["http://vendor.example/model"]
+        expected_id = ExpandedNodeId.parse("nsu=http://vendor.example/model;i=1")
+        assert node.role_permissions[0].role_id == expected_id
+        assert node.role_permissions[0].permissions == 2
+        assert info.role_permissions[0].role_id == ExpandedNodeId.parse(
+            "nsu=http://vendor.example/model;i=2"
+        )
+        assert info.role_permissions[0].permissions == 1
+        assert info.access_restrictions == 4
+
+    def test_definition_name_is_reindexed_by_its_own_namespace(self, tmp_path) -> None:
+        source = tmp_path / "qualified-definition.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<NamespaceUris><Uri>http://example.org/UA/Model/</Uri>'
+            '<Uri>http://example.org/UA/Alpha/</Uri></NamespaceUris>'
+            '<UADataType NodeId="ns=1;i=1" BrowseName="1:PayloadType">'
+            '<Definition Name="2:Payload"/></UADataType></UANodeSet>',
+            encoding="utf-8",
+        )
+        model = load_nodesets([source])
+
+        output = export(
+            model,
+            set(model.nodes),
+            tmp_path / "qualified-definition-output.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+        root = root_of(output)
+        datatype = next(element for element in root if element.tag.endswith("UADataType"))
+        definition = next(element for element in datatype if element.tag.endswith("Definition"))
+        reloaded = load_nodesets([output])
+        actual = next(reloaded.iter_nodes())
+
+        assert definition.get("Name") == "1:Payload"
+        assert actual.definition.name == "Payload"
+        assert actual.definition.name_namespace_uri == "http://example.org/UA/Alpha/"
+
+    def test_data_type_field_metadata_round_trip(self, tmp_path) -> None:
+        source = tmp_path / "field-metadata.xml"
+        source.write_text(
+            '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+            '<UADataType NodeId="i=1" BrowseName="PayloadType"><Definition Name="Payload">'
+            '<Field Name="Choice" Value="7" IsOptional="true" AllowSubTypes="true" '
+            'MaxStringLength="64" ValueRank="1" ArrayDimensions="8"/>'
+            '</Definition></UADataType></UANodeSet>',
+            encoding="utf-8",
+        )
+        model = load_nodesets([source])
+
+        output = export(
+            model,
+            set(model.nodes),
+            tmp_path / "field-metadata-output.xml",
+            validate=False,
+            mark_namespace_subsets=False,
+        )
+        reloaded = load_nodesets([output])
+        datatype = next(reloaded.iter_nodes())
+        enum_value = datatype.definition.enum_values[0]
+        metadata = enum_value.metadata
+
+        assert enum_value.value == 7
+        assert metadata.value == 7
+        assert metadata.is_optional is True
+        assert metadata.allow_sub_types is True
+        assert metadata.max_string_length == 64
+        assert metadata.value_rank == 1
+        assert metadata.array_dimensions == ("8",)
 
     def test_namespace_indexes_assigned_deterministically(self, tmp_path) -> None:
         model = load_nodesets([DATA / "ua_base.xml", DATA / "machinery.xml"])
@@ -186,8 +340,8 @@ class TestExport:
             export(model, {source.node_id, target.node_id}, out, validate=False)
         assert not out.exists()
 
-    def test_schema_forbidden_value_and_inverse_name_are_not_written(self, tmp_path) -> None:
-        """``Value`` is only legal on variables and ``InverseName`` only on reference types."""
+    def test_safe_export_refuses_class_illegal_omissions(self, tmp_path) -> None:
+        """A schema-valid document must not be produced by silently omitting source data."""
         stray = UAObject(
             node_id=node_id(31000, Machinery_NS),
             browse_name=QualifiedName(name="StrayValueObject"),
@@ -204,11 +358,18 @@ class TestExport:
             inverse_name="HasWorkDone_Inverse",
         )
         model = build_model([stray, reftype])
-        out = export(model, {stray.node_id, reftype.node_id}, tmp_path / "gated.xml", validate=False)
-        xml = out.read_text(encoding="utf-8")
-        assert "<Value" not in xml
-        # The legal one still survives.
-        assert "InverseName" in xml
+        output = tmp_path / "gated.xml"
+
+        with pytest.raises(ExportError, match="class-illegal attributes would be omitted"):
+            export(model, {stray.node_id, reftype.node_id}, output, validate=False)
+
+        assert not output.exists()
+        raw = NodeSetExporter(model, {stray.node_id, reftype.node_id})
+        document = raw.build_document()
+        assert raw.omitted
+        assert b"<Value" not in document
+        # The legal InverseName is still represented by the raw serializer.
+        assert b"InverseName" in document
 
     def test_export_refuses_an_unwritable_reference_even_without_validation(self, tmp_path) -> None:
         """validate=False may skip the semantic pass, but it never writes a silently pruned file."""
@@ -256,6 +417,7 @@ class TestExport:
             browse_name=QualifiedName(name="InvalidMask"),
             node_class=NodeClass.OBJECT,
             role=NodeRole.INSTANCE,
+            references=(Reference(target=node_id(58), type_name="HasTypeDefinition"),),
             attributes={"WriteMask": "not-a-number"},
         )
         out = tmp_path / "invalid-mask.xml"
@@ -417,14 +579,24 @@ class TestExport:
             browse_name=QualifiedName(name="IdleState"),
             node_class=NodeClass.DATA_TYPE,
             role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(24), is_forward=False),),
         )
         choice = UADataType(
             node_id=node_id(3200, Machinery_NS),
             browse_name=QualifiedName(name="Choice"),
             node_class=NodeClass.DATA_TYPE,
             role=NodeRole.UNION,
+            references=(
+                Reference(
+                    reference_type=node_id(45),
+                    type_name="HasSubtype",
+                    target=node_id(22),
+                    is_forward=False,
+                ),
+            ),
             definition=Definition(
                 kind="Union",
+                fields=(StructureField(name="Idle", data_type=alternative.node_id),),
                 union_alternatives=(
                     UnionAlternative(
                         name="Idle",
@@ -440,15 +612,68 @@ class TestExport:
             browse_name=QualifiedName(name="DiagnosticsFlag"),
             node_class=NodeClass.DATA_TYPE,
             role=NodeRole.OPTION_SET,
+            references=(
+                Reference(
+                    reference_type=node_id(45),
+                    type_name="HasSubtype",
+                    target=node_id(7),
+                    is_forward=False,
+                ),
+            ),
             definition=Definition(
                 kind="OptionSet",
                 option_set_values=(OptionSetValue(name="Running", value=1, display_name="Running"),),
             ),
         )
-        model = build_model([alternative, choice, bits])
+        structure_base = UADataType(
+            node_id=node_id(22),
+            browse_name=QualifiedName(name="Structure"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(24), is_forward=False),),
+        )
+        uint32_base = UADataType(
+            node_id=node_id(7),
+            browse_name=QualifiedName(name="UInt32"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(28), is_forward=False),),
+        )
+        uinteger_base = UADataType(
+            node_id=node_id(28),
+            browse_name=QualifiedName(name="UInteger"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(26), is_forward=False),),
+        )
+        number_base = UADataType(
+            node_id=node_id(26),
+            browse_name=QualifiedName(name="Number"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+            references=(Reference(reference_type=node_id(45), type_name="HasSubtype", target=node_id(24), is_forward=False),),
+        )
+        base_data_type = UADataType(
+            node_id=node_id(24),
+            browse_name=QualifiedName(name="BaseDataType"),
+            node_class=NodeClass.DATA_TYPE,
+            role=NodeRole.BASE_TYPE,
+        )
+        model = build_model(
+            [alternative, choice, bits, structure_base, uint32_base, uinteger_base, number_base, base_data_type]
+        )
         out = export(
             model,
-            {alternative.node_id, choice.node_id, bits.node_id},
+            {
+                alternative.node_id,
+                choice.node_id,
+                bits.node_id,
+                structure_base.node_id,
+                uint32_base.node_id,
+                uinteger_base.node_id,
+                number_base.node_id,
+                base_data_type.node_id,
+            },
             tmp_path / "union-optionset.xml",
         )
         xml = out.read_text(encoding="utf-8")

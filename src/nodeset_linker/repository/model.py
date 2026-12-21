@@ -8,13 +8,27 @@ automatically.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, is_dataclass, replace
+from dataclasses import fields as dataclass_fields
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from nodeset_linker.models.identifiers import ExpandedNodeId
+from nodeset_linker.models.identifiers import (
+    UA_NAMESPACE_URI,
+    ExpandedNodeId,
+    NodeId,
+    QualifiedName,
+)
 from nodeset_linker.models.namespace import DocumentInfo, ModelInfo, Namespace
-from nodeset_linker.models.node import Reference, UANode, referenced_identifiers
+from nodeset_linker.models.node import (
+    FieldMetadata,
+    LocalizedText,
+    Reference,
+    UANode,
+    referenced_identifiers,
+)
 from nodeset_linker.models.node_class import NodeClass
 from nodeset_linker.parser.nodeset import parse_nodeset
 from nodeset_linker.utils.errors import ParseError
@@ -24,10 +38,17 @@ from nodeset_linker.utils.logging import LOGGER
 class DuplicateNodeError(ParseError):
     """The same identifier appears in two source documents."""
 
-    def __init__(self, node_id: ExpandedNodeId, paths: list[str]) -> None:
-        super().__init__(f"duplicate node {node_id} in: {', '.join(paths)}")
+    def __init__(
+        self,
+        node_id: ExpandedNodeId,
+        paths: list[str],
+        differences: tuple[str, ...] = (),
+    ) -> None:
+        detail = f"; differing fields: {', '.join(differences)}" if differences else ""
+        super().__init__(f"duplicate node {node_id} in: {', '.join(paths)}{detail}")
         self.node_id = node_id
         self.paths = paths
+        self.differences = differences
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,13 +70,17 @@ class MergeConflict:
     rejected_source: str
     browse_name: str
     node_class: str
+    differences: tuple[str, ...] = ()
 
     def describe(self) -> str:
-        """One line naming the node, both documents, and which one won."""
+        """One line naming the node, fields that differ, both documents, and which won."""
         label = self.browse_name or self.node_id.identifier.as_xml()
+        changed = (
+            f"; differing fields: {', '.join(self.differences)}" if self.differences else ""
+        )
         return (
             f"{label} [{self.node_class}, {self.node_id.identifier.as_xml()}] is declared "
-            f"inconsistent in {' and '.join(self.paths)}; kept {self.kept_source}, "
+            f"inconsistent{changed} in {' and '.join(self.paths)}; kept {self.kept_source}, "
             f"dropped {self.rejected_source}"
         )
 
@@ -99,6 +124,7 @@ class SemanticModel:
             self._declared_by(node.node_id, source)
             if _same_semantics(existing, node):
                 return
+            differences = _semantic_differences(existing, node)
             declared = self.declarations[node.node_id]
             kept_source = self.sources.get(node.node_id) or next(
                 (path for path in declared if path != source), source
@@ -112,16 +138,19 @@ class SemanticModel:
                     rejected_source=source,
                     browse_name=existing.browse_name.name,
                     node_class=existing.node_class.value,
+                    differences=differences,
                 )
                 LOGGER.warning(
-                    "keeping the first declaration of %s; %s is re-declared in %s",
+                    "keeping the first declaration of %s; %s is re-declared in %s "
+                    "with differences in %s",
                     conflict.node_id.as_xml(),
                     conflict.node_class,
                     conflict.rejected_source,
+                    ", ".join(conflict.differences),
                 )
                 self.conflicts.append(conflict)
                 return
-            raise DuplicateNodeError(node.node_id, list(paths))
+            raise DuplicateNodeError(node.node_id, list(paths), differences)
         self.nodes[node.node_id] = node
         self.sources[node.node_id] = source
         self.declarations[node.node_id] = [source]
@@ -148,6 +177,11 @@ class SemanticModel:
         found.update(
             ref.target.namespace for node in self.iter_nodes() for ref in node.references
         )
+        found.update(
+            permission.role_id.namespace
+            for info in self.models.values()
+            for permission in info.role_permissions
+        )
         return found
 
     def unresolved_targets(self) -> list[tuple[ExpandedNodeId, ExpandedNodeId]]:
@@ -157,6 +191,9 @@ class SemanticModel:
             for ref in node.references:
                 if ref.target not in self.nodes:
                     missing.append((node.node_id, ref.target))
+            for permission in node.role_permissions:
+                if permission.role_id not in self.nodes:
+                    missing.append((node.node_id, permission.role_id))
         return missing
 
     def node_count(self) -> int:
@@ -179,6 +216,13 @@ class SemanticModel:
             used.update(identifier.namespace for identifier in referenced_identifiers(node))
             if node.browse_name.namespace_uri:
                 used.add(node.browse_name.namespace_uri)
+            used.discard(owner)
+        retained_namespaces = {node_id.namespace for node_id in retained}
+        for owner, info in self.models.items():
+            if owner not in retained_namespaces:
+                continue
+            used = dependencies.setdefault(owner, set())
+            used.update(permission.role_id.namespace for permission in info.role_permissions)
             used.discard(owner)
         return {uri: sorted(used) for uri, used in sorted(dependencies.items())}
 
@@ -280,7 +324,10 @@ def resolve_reference_types(model: SemanticModel) -> int:
         for node in model.iter_nodes()
         if node.node_class is NodeClass.REFERENCE_TYPE
     }
-    ids_by_name = {name: node_id for node_id, name in names_by_id.items()}
+    ids_by_name: dict[str, set[ExpandedNodeId]] = {}
+    for node_id, name in names_by_id.items():
+        ids_by_name.setdefault(name, set()).add(node_id)
+    ambiguous_names: set[str] = set()
     changed = 0
     for node_id, node in list(model.nodes.items()):
         rebuilt: list[Reference] = []
@@ -293,9 +340,22 @@ def resolve_reference_types(model: SemanticModel) -> int:
                 if name:
                     dirty = True
             elif reference_type is None and name:
-                reference_type = ids_by_name.get(name)
-                if reference_type is not None:
+                candidates = ids_by_name.get(name, set())
+                if len(candidates) == 1:
+                    reference_type = next(iter(candidates))
                     dirty = True
+                elif len(candidates) > 1 and name not in ambiguous_names:
+                    ambiguous_names.add(name)
+                    candidate_ids = ", ".join(
+                        candidate.as_xml()
+                        for candidate in sorted(candidates, key=ExpandedNodeId.as_xml)
+                    )
+                    LOGGER.warning(
+                        "cannot resolve reference type name %r on node %s: ambiguous among %s",
+                        name,
+                        node_id.as_xml(),
+                        candidate_ids,
+                    )
             rebuilt.append(replace(ref, type_name=name, reference_type=reference_type))
         if dirty:
             model.nodes[node_id] = node.with_references(tuple(rebuilt))
@@ -303,11 +363,282 @@ def resolve_reference_types(model: SemanticModel) -> int:
     return changed
 
 
+_BASE_DATA_TYPE = ExpandedNodeId.local(NodeId.numeric_id(24), UA_NAMESPACE_URI)
+_MISSING = object()
+_COMMON_ATTRIBUTE_DEFAULTS: dict[str, object] = {
+    "WriteMask": 0,
+    "UserWriteMask": 0,
+    "HasNoPermissions": False,
+    "ReleaseStatus": "Released",
+}
+_BOOLEAN_ATTRIBUTES = frozenset(
+    {
+        "HasNoPermissions",
+        "DesignToolOnly",
+        "Historizing",
+        "Executable",
+        "UserExecutable",
+        "Symmetric",
+        "ContainsNoLoops",
+    }
+)
+_INTEGER_ATTRIBUTES = frozenset(
+    {
+        "WriteMask",
+        "UserWriteMask",
+        "AccessRestrictions",
+        "EventNotifier",
+        "AccessLevel",
+        "UserAccessLevel",
+    }
+)
+_FIELD_LABELS = {
+    "node_class": "NodeClass",
+    "role": "semantic role",
+    "browse_name": "BrowseName",
+    "display_name": "DisplayName",
+    "display_names": "localized DisplayNames",
+    "description": "Description",
+    "descriptions": "localized Descriptions",
+    "references": "References",
+    "modelling_rule": "ModellingRule",
+    "is_abstract": "IsAbstract",
+    "attributes": "Attributes",
+    "symbolic_name": "SymbolicName",
+    "parent_node_id": "ParentNodeId",
+    "method_declaration_id": "MethodDeclarationId",
+    "categories": "Categories",
+    "documentation": "Documentation",
+    "value_xml": "Value",
+    "value_dependencies": "Value dependencies",
+    "extensions_xml": "Extensions",
+    "role_permissions_xml": "RolePermissions XML",
+    "role_permissions": "RolePermissions",
+    "inverse_name": "InverseName",
+    "inverse_names": "localized InverseNames",
+    "translations_xml": "Translations",
+    "data_type": "DataType",
+    "value_rank": "ValueRank",
+    "array_dimensions": "ArrayDimensions",
+    "definition": "DataTypeDefinition",
+    "is_encoding": "encoding role",
+}
+
+
 def _same_semantics(a: UANode, b: UANode) -> bool:
-    """True when two declarations of the same identifier describe the same node."""
-    return (
-        a.node_class is b.node_class
-        and a.browse_name == b.browse_name
-        and a.is_abstract == b.is_abstract
-        and set(a.reference_of("HasSubtype")) == set(b.reference_of("HasSubtype"))
+    """Whether every semantic field of two declarations is equivalent.
+
+    NodeId is already the repository key. Document-local namespace indexes are discarded in
+    favor of their resolved URIs, and XML attributes already represented by typed fields are
+    compared through those fields instead of their raw spellings.
+    """
+    return not _semantic_differences(a, b)
+
+
+def _semantic_differences(a: UANode, b: UANode) -> tuple[str, ...]:
+    """Return field-level differences without treating source-document indexes as identity.
+
+    Opaque pass-through XML fragments (extensions, permissions and translations) are compared
+    conservatively as stored. Lexical-only changes there can therefore be reported as conflicts;
+    they are never silently discarded.
+    """
+    names = dict.fromkeys(
+        [field.name for field in dataclass_fields(a)]
+        + [field.name for field in dataclass_fields(b)]
     )
+    differences: list[str] = []
+    for name in names:
+        if name in {"node_id", "value_semantics_key"}:
+            continue
+        if (
+            name in {"value_dependencies", "value_identifiers", "value_qualified_names"}
+            and a.value_semantics_key is not None
+            and b.value_semantics_key is not None
+        ):
+            continue
+        if name == "role_permissions_xml" and (
+            (a.role_permissions or not a.role_permissions_xml)
+            and (b.role_permissions or not b.role_permissions_xml)
+        ):
+            continue
+        if name == "attributes":
+            left_attributes = dict(_semantic_attributes(a))
+            right_attributes = dict(_semantic_attributes(b))
+            for attribute in sorted(set(left_attributes) | set(right_attributes)):
+                if left_attributes.get(attribute, _MISSING) != right_attributes.get(
+                    attribute, _MISSING
+                ):
+                    differences.append(f"Attribute {attribute}")
+            continue
+        left: object
+        right: object
+        if name == "value_xml":
+            if a.value_semantics_key is not None and b.value_semantics_key is not None:
+                left = ("parsed", a.value_semantics_key)
+                right = ("parsed", b.value_semantics_key)
+            else:
+                left = ("serialized", a.value_xml)
+                right = ("serialized", b.value_xml)
+        else:
+            left = _semantic_field_value(a, name)
+            right = _semantic_field_value(b, name)
+        if left != right:
+            differences.append(_FIELD_LABELS.get(name, name))
+    return tuple(differences)
+
+
+def _canonical_attribute_value(name: str, value: str) -> object:
+    """Normalize XML lexical forms for standard scalar attributes during duplicate checks."""
+    if name in _BOOLEAN_ATTRIBUTES:
+        lowered = value.lower()
+        if lowered in {"true", "1"}:
+            return True
+        if lowered in {"false", "0"}:
+            return False
+    if name in _INTEGER_ATTRIBUTES:
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    if name == "ArrayDimensions":
+        try:
+            return tuple(int(part) for part in value.split(",") if part)
+        except ValueError:
+            pass
+    if name == "MinimumSamplingInterval":
+        try:
+            number = Decimal(value)
+        except (InvalidOperation, ValueError):
+            pass
+        else:
+            if number.is_nan():
+                return ("NaN", number.is_signed())
+            if number.is_infinite():
+                return "-INF" if number.is_signed() else "INF"
+            return number
+    return value
+
+
+def _semantic_nested_value(value: object) -> object:
+    """Normalize dataclass members used by definitions and localized text collections."""
+    if isinstance(value, ExpandedNodeId):
+        return value
+    if isinstance(value, QualifiedName):
+        return value.name, value.namespace_uri or UA_NAMESPACE_URI
+    if isinstance(value, LocalizedText):
+        return value.text, value.locale or ""
+    if isinstance(value, FieldMetadata):
+        dimensions = _canonical_attribute_value(
+            "ArrayDimensions", ",".join(value.array_dimensions)
+        )
+        return (
+            value.symbolic_name,
+            -1 if value.value_rank is None else value.value_rank,
+            dimensions,
+            0 if value.max_string_length is None else value.max_string_length,
+            value.allow_sub_types,
+            -1 if value.value is None else value.value,
+            value.is_optional,
+        )
+    if isinstance(value, tuple):
+        return tuple(_semantic_nested_value(item) for item in value)
+    if isinstance(value, list):
+        return tuple(_semantic_nested_value(item) for item in value)
+    if is_dataclass(value):
+        return (
+            type(value).__name__,
+            tuple(
+                (field.name, _semantic_nested_value(getattr(value, field.name)))
+                for field in dataclass_fields(value)
+                if field.compare
+            ),
+        )
+    return value
+
+
+def _semantic_attributes(node: UANode) -> tuple[tuple[str, object], ...]:
+    """Attributes not represented by typed fields, including their schema defaults."""
+    represented = {
+        "NodeId",
+        "BrowseName",
+        "SymbolicName",
+        "IsAbstract",
+        "ParentNodeId",
+        "MethodDeclarationId",
+    }
+    if node.node_class in {NodeClass.VARIABLE, NodeClass.VARIABLE_TYPE}:
+        represented.update({"DataType", "ValueRank", "ArrayDimensions"})
+    values: dict[str, object] = {
+        key: _canonical_attribute_value(key, value)
+        for key, value in node.attributes.items()
+        if key not in represented
+    }
+    defaults = dict(_COMMON_ATTRIBUTE_DEFAULTS)
+    if node.node_class in {
+        NodeClass.OBJECT,
+        NodeClass.VARIABLE,
+        NodeClass.METHOD,
+        NodeClass.VIEW,
+    }:
+        defaults["DesignToolOnly"] = False
+    if node.node_class in {NodeClass.OBJECT, NodeClass.VIEW}:
+        defaults["EventNotifier"] = 0
+    if node.node_class is NodeClass.VARIABLE:
+        defaults.update(
+            {
+                "AccessLevel": 1,
+                "UserAccessLevel": 1,
+                "MinimumSamplingInterval": Decimal(0),
+                "Historizing": False,
+            }
+        )
+    if node.node_class is NodeClass.METHOD:
+        defaults.update({"Executable": True, "UserExecutable": True})
+    if node.node_class is NodeClass.VIEW:
+        defaults["ContainsNoLoops"] = False
+    if node.node_class is NodeClass.DATA_TYPE:
+        defaults["Purpose"] = "Normal"
+    if node.node_class is NodeClass.REFERENCE_TYPE:
+        defaults["Symmetric"] = False
+    for key, value in defaults.items():
+        values.setdefault(key, value)
+    return tuple(sorted(values.items()))
+
+
+def _semantic_field_value(node: UANode, name: str) -> object:
+    """Normalize source-local details and schema defaults for one dataclass field."""
+    if name in {"definition", "display_names", "descriptions", "inverse_names"}:
+        return _semantic_nested_value(getattr(node, name, _MISSING))
+    if name == "browse_name":
+        browse_name = node.browse_name
+        return browse_name.name, browse_name.namespace_uri or UA_NAMESPACE_URI
+    if name == "references":
+        return Counter(
+            (
+                ("id", reference.reference_type)
+                if reference.reference_type is not None
+                else ("name", reference.type_name),
+                reference.target,
+                reference.is_forward,
+            )
+            for reference in node.references
+        )
+    if name == "attributes":
+        return _semantic_attributes(node)
+    if name in {"value_dependencies", "value_identifiers"}:
+        return tuple(identifier for _source_spelling, identifier in getattr(node, name))
+    if name == "value_qualified_names":
+        return tuple(uri for _source_index, uri in node.value_qualified_names)
+    if name == "data_type" and node.node_class in {
+        NodeClass.VARIABLE,
+        NodeClass.VARIABLE_TYPE,
+    }:
+        data_type = getattr(node, name, _MISSING)
+        return _BASE_DATA_TYPE if data_type is None else data_type
+    if name == "value_rank" and node.node_class in {
+        NodeClass.VARIABLE,
+        NodeClass.VARIABLE_TYPE,
+    }:
+        value_rank = getattr(node, name, _MISSING)
+        return -1 if value_rank is None else value_rank
+    return getattr(node, name, _MISSING)

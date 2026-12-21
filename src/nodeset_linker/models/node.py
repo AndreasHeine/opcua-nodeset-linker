@@ -13,6 +13,7 @@ from typing import Self
 
 from nodeset_linker.models.dependency import MandatoryLevel
 from nodeset_linker.models.identifiers import ExpandedNodeId, QualifiedName
+from nodeset_linker.models.namespace import RolePermission
 from nodeset_linker.models.node_class import ModellingRule, NodeClass, NodeRole
 
 _EMPTY_ATTRIBUTES: Mapping[str, str] = MappingProxyType({})
@@ -41,9 +42,11 @@ class Reference:
 class FieldMetadata:
     """The optional attributes a ``DataTypeField`` may carry (OPC 10000-6, *DataTypeField*).
 
-    All of them default to the schema default, so a field that does not state them keeps
-    the meaning it had before: ``ValueRank`` -1 (scalar), ``ArrayDimensions`` empty,
-    ``MaxStringLength`` 0 (unbounded), ``AllowSubTypes`` false.
+    Optional XML attributes are retained on every DataTypeField shape, including union and
+    enumeration entries. Omitted values normalize to their XSD defaults for comparisons:
+    ``ValueRank`` -1, ``ArrayDimensions`` empty, ``MaxStringLength`` 0, ``Value`` -1,
+    ``AllowSubTypes`` false and ``IsOptional`` false. The actual datatype belongs on
+    ``StructureField`` or ``UnionAlternative`` and is not duplicated in this metadata object.
     """
 
     symbolic_name: str | None = None
@@ -51,6 +54,8 @@ class FieldMetadata:
     array_dimensions: tuple[str, ...] = ()
     max_string_length: int | None = None
     allow_sub_types: bool = False
+    value: int | None = None
+    is_optional: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +102,7 @@ class UnionAlternative:
     description: str | None = None
     display_name: str | None = None
     metadata: FieldMetadata = field(default_factory=FieldMetadata)
+    is_optional: bool = False
     display_names: tuple[LocalizedText, ...] = ()
     descriptions: tuple[LocalizedText, ...] = ()
 
@@ -125,6 +131,8 @@ class Definition:
     option_set_values: tuple[OptionSetValue, ...] = ()
     name: str | None = None
     symbolic_name: str | None = None
+    name_namespace_uri: str | None = None
+    name_namespace_index: int | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,17 +156,29 @@ class UANode:
     documentation: str | None = None
     value_xml: str | None = None
     """Serialised ``<Value>`` element; kept verbatim so values survive a reduction."""
+    value_semantics_key: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
+    """Parsed value content with document-local NodeId/QualifiedName indexes normalized.
+
+    This is derived parser state for semantic equality during repository merges. The original
+    XML stays in ``value_xml`` for lossless export.
+    """
     value_dependencies: tuple[tuple[str, ExpandedNodeId], ...] = ()
     """Source spellings and resolved IDs of encoding and argument datatypes in Value."""
     extensions_xml: tuple[str, ...] = ()
     role_permissions_xml: tuple[str, ...] = ()
+    role_permissions: tuple[RolePermission, ...] = ()
     inverse_name: str | None = None
     display_names: tuple[LocalizedText, ...] = ()
     descriptions: tuple[LocalizedText, ...] = ()
     inverse_names: tuple[LocalizedText, ...] = ()
     translations_xml: tuple[str, ...] = ()
+    argument_descriptions_xml: tuple[str, ...] = ()
     value_identifiers: tuple[tuple[str, ExpandedNodeId], ...] = ()
     value_qualified_names: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        """Copy attribute input into a read-only mapping, including caller-owned dictionaries."""
+        object.__setattr__(self, "attributes", MappingProxyType(dict(self.attributes)))
 
     @property
     def type_definition(self) -> ExpandedNodeId | None:
@@ -331,4 +351,5 @@ def referenced_identifiers(node: UANode) -> tuple[ExpandedNodeId, ...]:
         found.extend(alternative.data_type for alternative in definition.union_alternatives)
     found.extend(identifier for _, identifier in node.value_dependencies)
     found.extend(identifier for _, identifier in node.value_identifiers)
+    found.extend(permission.role_id for permission in node.role_permissions)
     return tuple(dict.fromkeys(found))

@@ -297,7 +297,11 @@ no "0:" prefix, and a subtype names its base with a reversed HasSubtype referenc
     <References>
       <Reference ReferenceType="HasProperty">i=15958</Reference>
       <Reference ReferenceType="HasProperty">i=15959</Reference>
+      <Reference ReferenceType="HasProperty">i=15960</Reference>
       <Reference ReferenceType="HasProperty">i=15961</Reference>
+      <Reference ReferenceType="HasProperty">i=15962</Reference>
+      <Reference ReferenceType="HasProperty">i=15963</Reference>
+      <Reference ReferenceType="HasProperty">i=15964</Reference>
       <Reference ReferenceType="HasComponent" IsForward="false">i=11715</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=11616</Reference>
     </References>
@@ -322,6 +326,16 @@ no "0:" prefix, and a subtype names its base with a reversed HasSubtype referenc
       <String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">1.05.07</String>
     </Value>
   </UAVariable>
+  <UAVariable NodeId="i=15960" BrowseName="NamespacePublicationDate" ParentNodeId="i=15957" DataType="DateTime">
+    <DisplayName>NamespacePublicationDate</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">i=15957</Reference>
+    </References>
+    <Value>
+      <DateTime xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">2026-07-30T00:00:00Z</DateTime>
+    </Value>
+  </UAVariable>
   <UAVariable NodeId="i=15961" BrowseName="IsNamespaceSubset" ParentNodeId="i=15957" DataType="Boolean">
     <DisplayName>IsNamespaceSubset</DisplayName>
     <References>
@@ -331,6 +345,30 @@ no "0:" prefix, and a subtype names its base with a reversed HasSubtype referenc
     <Value>
       <Boolean xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">false</Boolean>
     </Value>
+  </UAVariable>
+  <UAVariable NodeId="i=15962" BrowseName="StaticNodeIdTypes" ParentNodeId="i=15957" DataType="i=256" ValueRank="1" ArrayDimensions="0">
+    <DisplayName>StaticNodeIdTypes</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">i=15957</Reference>
+    </References>
+    <Value><ListOfInt32 xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
+  </UAVariable>
+  <UAVariable NodeId="i=15963" BrowseName="StaticNumericNodeIdRange" ParentNodeId="i=15957" DataType="i=291" ValueRank="1" ArrayDimensions="0">
+    <DisplayName>StaticNumericNodeIdRange</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">i=15957</Reference>
+    </References>
+    <Value><ListOfString xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
+  </UAVariable>
+  <UAVariable NodeId="i=15964" BrowseName="StaticStringNodeIdPattern" ParentNodeId="i=15957" DataType="String">
+    <DisplayName>StaticStringNodeIdPattern</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">i=15957</Reference>
+    </References>
+    <Value><String xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd" /></Value>
   </UAVariable>
 
   <!-- A small machinery domain built on the standard types -->
@@ -345,9 +383,15 @@ no "0:" prefix, and a subtype names its base with a reversed HasSubtype referenc
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=1000</Reference>
       <Reference ReferenceType="HasProperty">i=1010</Reference>
-      <Reference ReferenceType="HasComponent">i=1011</Reference>
+      <Reference ReferenceType="HasComponent">i=1015</Reference>
     </References>
   </UAObjectType>
+  <UAObject NodeId="i=1015" BrowseName="JobManagement" ParentNodeId="i=1001">
+    <DisplayName>JobManagement</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=1011</Reference>
+    </References>
+  </UAObject>
   <UAObjectType NodeId="i=1002" BrowseName="MSSControllerType">
     <DisplayName>MSSControllerType</DisplayName>
     <References>

@@ -9,7 +9,6 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-import pytest
 from lxml.etree import XMLSchema
 
 from nodeset_linker.config.schema import load_config
@@ -162,25 +161,11 @@ def test_showcase_with_official_companion_models(tmp_path: Path) -> None:
         ]
     diff = diff_models(reloaded, split_model)
     assert not diff.added and not diff.removed and not diff.renumbered
-    # Known limitation: raw namespace indexes in values and method arguments are still
-    # compared as text, despite their resolved identities matching above. Do not mask
-    # unrelated changes or claim full semantic equivalence until that is fixed.
-    allowed = {
-        ("node", "value", None),
-        ("node", "attributes", "ValueDependencies"),
-        ("node", "attributes", "MethodDeclarationId"),
-        ("method", "changed", "InputArguments"),
-        ("method", "changed", "OutputArguments"),
-    }
-    assert all((c.area, c.kind, c.subject) in allowed for m in diff.modified for c in m.changes)
+    assert diff.is_empty
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="merged/split diff compares document-local indexes inside values",
-)
 def test_showcase_merged_split_semantic_diff(tmp_path: Path) -> None:
-    """Keep the desired full equivalence visible until value comparison is fixed."""
+    """Merged and namespace-split exports are semantically identical after reindexing."""
     merged = load_config(ROOT / "examples/companion-showcase/config.yaml")
     split = load_config(ROOT / "examples/companion-showcase/config_split.yaml")
     assert split.export is not None

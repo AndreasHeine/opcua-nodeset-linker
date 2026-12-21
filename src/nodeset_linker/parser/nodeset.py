@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self
+from urllib.parse import urlsplit
 
 from lxml.etree import _Element, tostring
 
@@ -32,6 +33,7 @@ from nodeset_linker.models.namespace import (
     DocumentInfo,
     ModelInfo,
     Namespace,
+    RolePermission,
     alias_from_uri,
 )
 from nodeset_linker.models.namespace_metadata import NAMESPACE_METADATA_TYPE_ID
@@ -75,6 +77,7 @@ REFERENCE_TYPE_NODE_ID = 37
 # spellings readable as legacy input, but always export the standard identifiers.
 MANDATORY_RULE_IDS = {"78": ModellingRule.MANDATORY, "11510": ModellingRule.MANDATORY_PLACEHOLDER}
 OPTIONAL_RULE_IDS = {"80": ModellingRule.OPTIONAL, "11508": ModellingRule.OPTIONAL_PLACEHOLDER}
+OTHER_RULE_IDS = {"83": ModellingRule.EXPOSES_ITS_ARRAY}
 LEGACY_RULE_IDS = {
     "290": ModellingRule.MANDATORY,
     "387": ModellingRule.OPTIONAL,
@@ -84,6 +87,7 @@ LEGACY_RULE_IDS = {
 RULE_IDS: Mapping[str, ModellingRule] = {
     **MANDATORY_RULE_IDS,
     **OPTIONAL_RULE_IDS,
+    **OTHER_RULE_IDS,
     **LEGACY_RULE_IDS,
 }
 
@@ -119,6 +123,17 @@ STANDARD_REFERENCE_TYPE_IDS: Mapping[str, int] = {
     "HasDictionaryEntry": 17597,
     "HasInterface": 17603,
     "HasAddIn": 17604,
+    # OPC 10000-3 1.05 additions: DataTypeRefinement family, IsDeprecated, AssociatedWith.
+    "UsesDataTypeRefinement": 19814,
+    "HasFieldDescription": 19815,
+    "HasFieldDescriptionSetMandatory": 19816,
+    "IsDisabledOptionalField": 19817,
+    "UsesSubtypeRestriction": 19818,
+    "AllowedSubtype": 19819,
+    "HasDataTypeRefinement": 19846,
+    "IsDeprecated": 23562,
+    "HasStructuredComponent": 24136,
+    "AssociatedWith": 24137,
 }
 
 #: Standard datatypes, so ``DataType="String"`` works without an ``Aliases`` table.
@@ -144,6 +159,31 @@ def _local(tag: object) -> str:
     if not isinstance(tag, str):
         return ""
     return tag.rsplit("}", 1)[-1]
+
+
+def _absolute_uri(value: str) -> bool:
+    """Whether a ModelUri has an absolute URI scheme (including non-HTTP URNs)."""
+    if not value or any(character.isspace() for character in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return False
+    if not parsed.scheme:
+        return False
+    return parsed.scheme.lower() not in {"http", "https"} or bool(parsed.netloc)
+
+
+def _xml_boolean(raw: str | None, *, default: bool, context: str) -> bool:
+    """Parse the four XML Schema boolean spellings, rejecting other lexical values."""
+    if raw is None:
+        return default
+    value = raw.strip()
+    if value in {"true", "1"}:
+        return True
+    if value in {"false", "0"}:
+        return False
+    raise ParseError(f"{context} must be an XML boolean, got {raw!r}")
 
 
 #: An encoding declaration is named after what it encodes: ``<DataType> Binary Encoding``.
@@ -272,10 +312,15 @@ class NamespaceResolver:
         )
 
 
-#: The header tables a streamed parse must read before any node: the namespace and server
-#: tables, the alias table, the model table and the legacy ``NamespaceMetadata`` header
-#: element.  Everything else is a node element.
-_HEADER_TAGS = ("NamespaceUris", "ServerUris", "Aliases", "Models", "NamespaceMetadata")
+#: Root-level document metadata that a streamed parse must read before any node.
+_HEADER_TAGS = (
+    "NamespaceUris",
+    "ServerUris",
+    "Aliases",
+    "Models",
+    "Extensions",
+    "NamespaceMetadata",
+)
 
 
 class NodeSetParser:
@@ -287,6 +332,8 @@ class NodeSetParser:
         self.models: tuple[ModelInfo, ...] = ()
         self.nodes: list[UANode] = []
         self.aliases: dict[str, ExpandedNodeId] = {}
+        self.root_extensions: tuple[str, ...] = ()
+        self.root_extension_namespaces: tuple[str, ...] = ()
         self.source_path: str | None = None
         self._resolver: NamespaceResolver = NamespaceResolver(())
 
@@ -306,6 +353,7 @@ class NodeSetParser:
         resolver = self._resolver
         self.aliases = self._parse_aliases(root, resolver)
         self.models = self._parse_models(root)
+        self.root_extensions = self._serialized_children(root, "Extensions", "Extension")
         self._attach_model_version_info()
         self.nodes = [
             self._parse_node(el, resolver)
@@ -342,6 +390,7 @@ class NodeSetParser:
         resolver = self._resolver
         self.aliases = self._parse_aliases(header, resolver)
         self.models = self._parse_models(header)
+        self.root_extensions = self._serialized_children(header, "Extensions", "Extension")
         self._attach_model_version_info()
         for element in iter_root_children(
             path, tags=tuple(NODE_CLASS_BY_XML_TAG), root_tag="UANodeSet", cap=cap, release=True
@@ -352,11 +401,32 @@ class NodeSetParser:
     def document_info(self) -> DocumentInfo:
         if self.source_path is None:
             raise ParseError("parser has not parsed a document yet")
+        model_namespaces = tuple(
+            dict.fromkeys(
+                info.namespace_uri
+                for info in self.models
+                if info.namespace_uri != UA_NAMESPACE_URI
+            )
+        )
+        owned_namespaces = tuple(
+            dict.fromkeys(
+                namespace.uri
+                for namespace in self.namespaces
+                if namespace.uri != UA_NAMESPACE_URI
+            )
+        )
+        candidates = model_namespaces or owned_namespaces
+        if len(candidates) == 1:
+            extension_namespaces = (candidates[0],) * len(self.root_extensions)
+        else:
+            extension_namespaces = ()
         return DocumentInfo(
             source_path=self.source_path,
             namespaces=tuple(self.namespaces),
             models=self.models,
             server_uris=self.server_uris,
+            extensions_xml=self.root_extensions,
+            extension_namespaces=extension_namespaces,
         )
 
     def _parse_namespaces(self, root: _Element) -> list[Namespace]:
@@ -430,37 +500,13 @@ class NodeSetParser:
                         uri = (legacy.text or "").strip()
                     else:
                         uri = model.get("NamespaceUri") or ""
-                if not uri.startswith("http"):
+                if not _absolute_uri(uri):
                     name = model.get("ModelName") or ""
                     raise ParseError(
-                        f"Model {name!r} has no ModelUri/NamespaceUri URI: {uri!r}"
+                        f"Model {name!r} has no absolute ModelUri/NamespaceUri URI: {uri!r}"
                     )
                 name = model.get("ModelName") or alias_from_uri(uri) or ""
-                entries: list[ModelInfo] = []
-                for entry in _children(model, "RequiredModel"):
-                    entry_uri = entry.get("ModelUri") or (entry.text or "").strip()
-                    if not entry_uri:
-                        continue
-                    entries.append(
-                        ModelInfo(
-                            namespace_uri=entry_uri,
-                            model_name=alias_from_uri(entry_uri) or "",
-                            xml_schema_uri=entry.get("XmlSchemaUri"),
-                            version=entry.get("Version"),
-                            publication_date=entry.get("PublicationDate"),
-                            model_version=entry.get("ModelVersion"),
-                        )
-                    )
-                for entry in _children(model, "RequiredModels"):
-                    # A pre-schema spelling that listed the URIs as text.
-                    entry_uri = (entry.text or "").strip()
-                    if entry_uri:
-                        entries.append(
-                            ModelInfo(
-                                namespace_uri=entry_uri,
-                                model_name=alias_from_uri(entry_uri) or "",
-                            )
-                        )
+                entries = self._parse_required_model_entries(model)
                 infos.append(
                     ModelInfo(
                         namespace_uri=uri,
@@ -470,13 +516,19 @@ class NodeSetParser:
                         publication_date=model.get("PublicationDate"),
                         model_version=model.get("ModelVersion"),
                         required_models=tuple(entry.namespace_uri for entry in entries),
-                        required_model_entries=tuple(entries),
+                        required_model_entries=entries,
+                        role_permissions=self._parse_role_permissions(model, self._resolver),
+                        access_restrictions=self._unsigned_attribute(
+                            model.get("AccessRestrictions"),
+                            name="AccessRestrictions",
+                            maximum=65535,
+                        ),
                     )
                 )
         for metadata in _children(root, "NamespaceMetadata"):
             # A pre-schema spelling some projects used to state a namespace version.
             uri = metadata.get("Uri") or ""
-            if not uri.startswith("http"):
+            if not _absolute_uri(uri):
                 continue
             infos.append(
                 ModelInfo(
@@ -487,6 +539,84 @@ class NodeSetParser:
                 )
             )
         return tuple(infos)
+
+    def _parse_required_model_entries(self, parent: _Element) -> tuple[ModelInfo, ...]:
+        """Keep every RequiredModel entry, including currently invalid nested metadata."""
+        entries: list[ModelInfo] = []
+        for entry in _children(parent, "RequiredModel"):
+            if _child(entry, "RolePermissions") is not None:
+                raise ParseError("RequiredModel entries must not contain RolePermissions")
+            if _children(entry, "RequiredModel"):
+                raise ParseError("RequiredModel entries must not contain nested RequiredModels")
+            uri = entry.get("ModelUri") or (entry.text or "").strip()
+            if not uri:
+                continue
+            nested = self._parse_required_model_entries(entry)
+            entries.append(
+                ModelInfo(
+                    namespace_uri=uri,
+                    model_name=alias_from_uri(uri) or "",
+                    xml_schema_uri=entry.get("XmlSchemaUri"),
+                    version=entry.get("Version"),
+                    publication_date=entry.get("PublicationDate"),
+                    model_version=entry.get("ModelVersion"),
+                    required_models=tuple(child.namespace_uri for child in nested),
+                    required_model_entries=nested,
+                    role_permissions=self._parse_role_permissions(entry, self._resolver),
+                    access_restrictions=self._unsigned_attribute(
+                        entry.get("AccessRestrictions"),
+                        name="RequiredModel AccessRestrictions",
+                        maximum=65535,
+                    ),
+                )
+            )
+        for entry in _children(parent, "RequiredModels"):
+            # A pre-schema spelling that listed the URIs as text.
+            uri = (entry.text or "").strip()
+            if uri:
+                entries.append(ModelInfo(namespace_uri=uri, model_name=alias_from_uri(uri) or ""))
+        return tuple(entries)
+
+    def _parse_role_permissions(
+        self, element: _Element, resolver: NamespaceResolver
+    ) -> tuple[RolePermission, ...]:
+        wrapper = _child(element, "RolePermissions")
+        if wrapper is None:
+            return ()
+        permissions: list[RolePermission] = []
+        for child in _children(wrapper, "RolePermission"):
+            raw_id = (child.text or "").strip()
+            if not raw_id:
+                raise ParseError("RolePermission without a RoleId")
+            role_id = self.aliases.get(raw_id)
+            if role_id is None:
+                try:
+                    role_id = resolver.resolve(raw_id)
+                except ValueError as exc:
+                    raise ParseError(f"invalid RolePermission RoleId {raw_id!r}: {exc}") from exc
+            if role_id.server_uri is not None:
+                raise ParseError(
+                    f"RolePermission RoleId {raw_id!r} must not use a ServerUri"
+                )
+            mask = self._unsigned_attribute(
+                child.get("Permissions"), name="RolePermission Permissions", maximum=2**32 - 1
+            )
+            permissions.append(RolePermission(role_id, mask or 0))
+        return tuple(permissions)
+
+    @staticmethod
+    def _unsigned_attribute(
+        raw: str | None, *, name: str, maximum: int
+    ) -> int | None:
+        if raw is None:
+            return None
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ParseError(f"{name} must be an unsigned integer, got {raw!r}") from exc
+        if not 0 <= value <= maximum:
+            raise ParseError(f"{name} is outside 0..{maximum}: {raw!r}")
+        return value
 
     def _attach_model_version_info(self) -> None:
         """Version information comes from the ``ModelTableEntry`` (OPC 10000-6/5)."""
@@ -521,7 +651,9 @@ class NodeSetParser:
         browse_name = self._parse_browse_name(element.get("BrowseName") or "", resolver)
         references, modelling_rule = self._parse_references(element, resolver)
         definition = (
-            self._parse_definition(element) if node_class is NodeClass.DATA_TYPE else None
+            self._parse_definition(element, resolver)
+            if node_class is NodeClass.DATA_TYPE
+            else None
         )
         type_definition = next(
             (ref.target for ref in references if ref.type_name == "HasTypeDefinition"), None
@@ -529,6 +661,10 @@ class NodeSetParser:
         role = self._derive_role(
             node_class, references, browse_name, element, definition, type_definition
         )
+        value = _child(element, "Value")
+        value_dependencies = self._value_dependencies(value)
+        value_identifiers = self._value_identifiers(value, resolver)
+        value_qualified_names = self._value_qualified_names(value, resolver)
 
         common: dict[str, Any] = {
             "node_id": node_id,
@@ -540,7 +676,9 @@ class NodeSetParser:
             "descriptions": self._localized_texts(element, "Description"),
             "references": references,
             "modelling_rule": modelling_rule,
-            "is_abstract": (element.get("IsAbstract") or "false").lower() == "true",
+            "is_abstract": _xml_boolean(
+                element.get("IsAbstract"), default=False, context=f"IsAbstract of {node_id}"
+            ),
             "attributes": {key: (value or "") for key, value in element.attrib.items()},
             "symbolic_name": element.get("SymbolicName"),
             "parent_node_id": self._required_id(
@@ -553,19 +691,24 @@ class NodeSetParser:
                 text for text in (self._text(el) for el in _children(element, "Category")) if text
             ),
             "documentation": self._text(_child(element, "Documentation")),
-            "value_xml": self._serialize(_child(element, "Value")),
-            "value_dependencies": self._value_dependencies(_child(element, "Value")),
-            "value_identifiers": self._value_identifiers(_child(element, "Value"), resolver),
-            "value_qualified_names": self._value_qualified_names(
-                _child(element, "Value"), resolver
+            "value_xml": self._serialize(value),
+            "value_semantics_key": _semantic_value_key(
+                value, dict(value_identifiers), dict(value_qualified_names)
             ),
+            "value_dependencies": value_dependencies,
+            "value_identifiers": value_identifiers,
+            "value_qualified_names": value_qualified_names,
             "extensions_xml": self._serialized_children(element, "Extensions", "Extension"),
             "role_permissions_xml": self._serialized_children(
                 element, "RolePermissions", "RolePermission"
             ),
+            "role_permissions": self._parse_role_permissions(element, resolver),
             "inverse_name": self._text(_child(element, "InverseName")),
             "inverse_names": self._localized_texts(element, "InverseName"),
             "translations_xml": self._serialized_elements(element, "Translation"),
+            "argument_descriptions_xml": self._serialized_elements(
+                element, "ArgumentDescription"
+            ),
         }
         match node_class:
             case NodeClass.DATA_TYPE:
@@ -593,20 +736,21 @@ class NodeSetParser:
                 return UANode(role=role, **common)
 
     def _parse_browse_name(self, text: str, resolver: NamespaceResolver) -> QualifiedName:
-        """Resolve a ``BrowseName`` onto the namespace its index points at.
+        """Resolve a ``BrowseName`` onto the namespace its index points at."""
+        return self._resolve_qualified_name(text, resolver, context="BrowseName")
 
-        A qualified name ``1:Foo`` names *Foo inside the namespace at index 1*; the index is
-        table position, so it only means something inside this document.  Resolving it now
-        keeps the name attached to the URI across a merge, and the exporter writes the index
-        of the *export* table instead of guessing it from the node's own NodeId.
-        """
+    @staticmethod
+    def _resolve_qualified_name(
+        text: str, resolver: NamespaceResolver, *, context: str
+    ) -> QualifiedName:
+        """Resolve a serialized QualifiedName while retaining its source-index hint."""
         head, sep, name = text.partition(":")
         if sep and head.isdigit():
             index = int(head)
             uri = resolver.uri_for_index(index)
             if uri is None:
                 raise ParseError(
-                    f"BrowseName {text!r} uses namespace index {head},"
+                    f"{context} {text!r} uses namespace index {head},"
                     " which this document does not declare in NamespaceUris"
                 )
             return QualifiedName(name=name, namespace_index=index, namespace_uri=uri)
@@ -624,6 +768,7 @@ class NodeSetParser:
         """
         refs: list[Reference] = []
         rule = ModellingRule.NO_RULE
+        has_rule_reference = False
         for refs_el in _children(element, "References"):
             if refs_el.get("TargetId") or refs_el.get("TypeId") or refs_el.get("ReferenceType"):
                 refs.append(self._legacy_reference(refs_el, resolver))
@@ -639,6 +784,17 @@ class NodeSetParser:
                     raise ParseError(f"Reference {raw_type!r} without target")
                 reference_type, type_name = self._reference_type(raw_type, None, resolver)
                 target = resolver.resolve(target_text)
+                is_modelling_rule_reference = type_name == "HasModellingRule" or (
+                    reference_type is not None
+                    and reference_type.namespace == UA_NAMESPACE_URI
+                    and reference_type.identifier.numeric == REFERENCE_TYPE_NODE_ID
+                )
+                if is_modelling_rule_reference:
+                    if has_rule_reference:
+                        raise ParseError(
+                            "node has more than one HasModellingRule reference"
+                        )
+                    has_rule_reference = True
                 parsed_rule = self._modelling_rule(reference_type, type_name, target)
                 if parsed_rule is not None:
                     rule = parsed_rule
@@ -648,7 +804,11 @@ class NodeSetParser:
                         target=target,
                         reference_type=reference_type,
                         type_name=type_name,
-                        is_forward=(ref_el.get("IsForward") or "true").lower() != "false",
+                        is_forward=_xml_boolean(
+                            ref_el.get("IsForward"),
+                            default=True,
+                            context=f"IsForward of reference {raw_type!r}",
+                        ),
                     )
                 )
         legacy_rule_el = _child(element, "ModellingRule")
@@ -671,7 +831,11 @@ class NodeSetParser:
             target=resolver.resolve(target_text),
             reference_type=reference_type,
             type_name=type_name,
-            is_forward=(element.get("IsForward") or "true").lower() != "false",
+            is_forward=_xml_boolean(
+                element.get("IsForward"),
+                default=True,
+                context=f"IsForward of reference {type_name or raw_type!r}",
+            ),
         )
 
     def _reference_type(
@@ -857,7 +1021,9 @@ class NodeSetParser:
             return NodeRole.VIEW
         return NodeRole.INSTANCE
 
-    def _parse_definition(self, element: _Element) -> Definition | None:
+    def _parse_definition(
+        self, element: _Element, resolver: NamespaceResolver
+    ) -> Definition | None:
         """Read a datatype definition in both the schema form and the older spelling.
 
         The schema form is ``<Definition Name="…" IsUnion IsOptionSet><Field …/></Definition>``:
@@ -866,10 +1032,24 @@ class NodeSetParser:
         def_el = _child(element, "Definition")
         if def_el is None:
             return None
+        raw_name = def_el.get("Name")
+        qualified_name = (
+            self._resolve_qualified_name(
+                raw_name, resolver, context="DataTypeDefinition Name"
+            )
+            if raw_name
+            else None
+        )
         fields_el = _children(def_el, "Field")
         legacy_kind = def_el.get("DefinitionType")
-        is_union = (def_el.get("IsUnion") or "false").lower() == "true"
-        is_option_set = (def_el.get("IsOptionSet") or "false").lower() == "true"
+        is_union = _xml_boolean(
+            def_el.get("IsUnion"), default=False, context="DataTypeDefinition IsUnion"
+        )
+        is_option_set = _xml_boolean(
+            def_el.get("IsOptionSet"),
+            default=False,
+            context="DataTypeDefinition IsOptionSet",
+        )
         enum_only = bool(fields_el) and all(
             el.get("Value") is not None and el.get("DataType") is None for el in fields_el
         )
@@ -892,7 +1072,11 @@ class NodeSetParser:
                 or ua_number(BASE_DATA_TYPE_ID),
                 description=self._text(_child(el, "Description")),
                 display_name=self._text(_child(el, "DisplayName")),
-                is_optional=(el.get("IsOptional") or "false").lower() == "true",
+                is_optional=_xml_boolean(
+                    el.get("IsOptional"),
+                    default=False,
+                    context=f"IsOptional of field {el.get('Name')!r}",
+                ),
                 metadata=self._field_metadata(el),
                 display_names=self._localized_texts(el, "DisplayName"),
                 descriptions=self._localized_texts(el, "Description"),
@@ -954,6 +1138,11 @@ class NodeSetParser:
                     description=self._text(_child(el, "Description")),
                     display_name=self._text(_child(el, "DisplayName")),
                     metadata=self._field_metadata(el),
+                    is_optional=_xml_boolean(
+                        el.get("IsOptional"),
+                        default=False,
+                        context=f"IsOptional of union alternative {el.get('Name')!r}",
+                    ),
                     display_names=self._localized_texts(el, "DisplayName"),
                     descriptions=self._localized_texts(el, "Description"),
                 )
@@ -972,8 +1161,14 @@ class NodeSetParser:
             enum_values=enum_values,
             union_alternatives=alternatives,
             option_set_values=option_values,
-            name=def_el.get("Name") or None,
+            name=qualified_name.name if qualified_name is not None else None,
             symbolic_name=def_el.get("SymbolicName") or None,
+            name_namespace_uri=(
+                qualified_name.namespace_uri if qualified_name is not None else None
+            ),
+            name_namespace_index=(
+                qualified_name.namespace_index if qualified_name is not None else None
+            ),
         )
 
     def _value_dependencies(
@@ -1013,7 +1208,14 @@ class NodeSetParser:
                 text = self._text(_child(element, "Identifier"))
                 if text is None:
                     continue
-                resolved = self.aliases.get(text) or resolver.resolve(text)
+                resolved = self.aliases.get(text)
+                if resolved is None:
+                    try:
+                        resolved = resolver.resolve(text)
+                    except ValueError as exc:
+                        raise ParseError(
+                            f"identifier inside <Value> {text!r} is invalid: {exc}"
+                        ) from exc
                 identifiers[text] = resolved
         return tuple(identifiers.items())
 
@@ -1053,12 +1255,25 @@ class NodeSetParser:
         rank_raw = element.get("ValueRank")
         dims_raw = element.get("ArrayDimensions")
         max_raw = element.get("MaxStringLength")
+        value_raw = element.get("Value")
+        value = int(value_raw) if value_raw is not None else None
+        is_optional = _xml_boolean(
+            element.get("IsOptional"),
+            default=False,
+            context=f"IsOptional of field {element.get('Name')!r}",
+        )
         return FieldMetadata(
             symbolic_name=element.get("SymbolicName"),
             value_rank=int(rank_raw) if rank_raw is not None else None,
             array_dimensions=tuple(part for part in (dims_raw or "").split(",") if part),
             max_string_length=int(max_raw) if max_raw is not None else None,
-            allow_sub_types=(element.get("AllowSubTypes") or "false").lower() == "true",
+            allow_sub_types=_xml_boolean(
+                element.get("AllowSubTypes"),
+                default=False,
+                context=f"AllowSubTypes of field {element.get('Name')!r}",
+            ),
+            value=value,
+            is_optional=is_optional,
         )
 
     def _localized_texts(self, element: _Element, name: str) -> tuple[LocalizedText, ...]:
@@ -1088,6 +1303,54 @@ class NodeSetParser:
             return None
         serialized = tostring(element)
         return str(serialized.decode("utf-8"))
+
+
+def _semantic_value_key(
+    value: _Element | None,
+    identifiers: dict[str, ExpandedNodeId],
+    qualified_names: dict[str, str],
+) -> tuple[object, ...] | None:
+    """Return a value-tree key with document-local NodeId/QName indexes resolved.
+
+    This is comparison metadata only: the original fragment is retained for export. XML
+    namespace prefixes, attribute order and indentation between elements do not affect the key.
+    """
+    if value is None:
+        return None
+
+    identifier_wrappers = {"TypeId", "DataType", "NodeId", "ExpandedNodeId"}
+
+    def significant_text(text: str | None, *, has_children: bool) -> str | None:
+        if has_children and text is not None and not text.strip():
+            return None
+        return text
+
+    def key(element: _Element, parent_name: str = "") -> tuple[object, ...]:
+        name = _local(element.tag)
+        children = list(element)
+        text = significant_text(element.text, has_children=bool(children))
+        if name == "Identifier" and parent_name in identifier_wrappers:
+            raw = (element.text or "").strip()
+            resolved = identifiers.get(raw)
+            text_key: object = ("expanded-node-id", resolved) if resolved else ("raw", raw)
+        elif name == "NamespaceIndex" and parent_name == "QualifiedName":
+            raw = (element.text or "").strip()
+            uri = qualified_names.get(raw)
+            text_key = ("namespace-uri", uri) if uri is not None else ("index", raw)
+        else:
+            text_key = text
+        tail = element.tail
+        if tail is not None and not tail.strip():
+            tail = None
+        return (
+            str(element.tag),
+            tuple(sorted(element.attrib.items())),
+            text_key,
+            tuple(key(child, name) for child in children),
+            tail,
+        )
+
+    return key(value)
 
 
 def _name_of_standard_reference(number: int) -> str:

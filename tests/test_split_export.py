@@ -31,10 +31,12 @@ from nodeset_linker.exporter import (
     export_split,
     split_output_files,
 )
-from nodeset_linker.models.identifiers import QualifiedName
+from nodeset_linker.models.identifiers import ExpandedNodeId, NodeId, QualifiedName
+from nodeset_linker.models.namespace import ModelInfo, Namespace, RolePermission
 from nodeset_linker.models.node import UANode, referenced_identifiers
+from nodeset_linker.models.node_class import NodeClass, NodeRole
 from nodeset_linker.pipeline import LinkerPipeline
-from nodeset_linker.repository.model import SemanticModel, load_nodesets
+from nodeset_linker.repository.model import SemanticModel, build_model, load_nodesets
 from nodeset_linker.utils.errors import ExportError
 from nodeset_linker.validator.semantic import SemanticValidator
 
@@ -126,6 +128,83 @@ def test_pipeline_partition_equivalence(tmp_path, mode, external) -> None:
         result.namespace_report.output_files
     )
     assert manifest["external_models"] == external
+
+
+def test_split_export_routes_root_level_extensions_to_their_source_namespace(tmp_path) -> None:
+    source = tmp_path / "source.xml"
+    source.write_text(
+        '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+        '<NamespaceUris><Uri>urn:vendor:model</Uri></NamespaceUris>'
+        '<Extensions><Extension><VendorInfo xmlns="urn:vendor">owned</VendorInfo>'
+        '</Extension></Extensions>'
+        '<UAObject NodeId="ns=1;i=1" BrowseName="1:Node"/>'
+        '</UANodeSet>',
+        encoding="utf-8",
+    )
+    model = load_nodesets([source])
+
+    output = tmp_path / "split-owned-extension"
+    files = export_split(model, set(model.nodes), output, validate=False)
+
+    owner = next(iter(files))
+    xml = files[owner].read_text(encoding="utf-8")
+    assert "owned" in xml
+    assert "Extensions" in xml
+
+
+def test_split_export_refuses_unowned_root_level_extensions(tmp_path) -> None:
+    source = tmp_path / "source.xml"
+    source.write_text(
+        '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+        '<NamespaceUris><Uri>urn:vendor:one</Uri><Uri>urn:vendor:two</Uri></NamespaceUris>'
+        '<Extensions><Extension><VendorInfo xmlns="urn:vendor">ambiguous</VendorInfo>'
+        '</Extension></Extensions>'
+        '<UAObject NodeId="ns=1;i=1" BrowseName="1:Node"/>'
+        '<UAObject NodeId="ns=2;i=2" BrowseName="2:Sibling"/>'
+        '</UANodeSet>',
+        encoding="utf-8",
+    )
+    model = load_nodesets([source])
+    output = tmp_path / "split"
+
+    with pytest.raises(ExportError, match="cannot safely distribute"):
+        export_split(model, set(model.nodes), output, validate=False)
+
+    assert not output.exists()
+
+
+def test_split_export_preserves_cross_namespace_model_role_permissions(tmp_path) -> None:
+    owner_uri = "http://example.org/UA/Owner/"
+    role_uri = "http://example.org/UA/Roles/"
+    role_id = ExpandedNodeId.local(NodeId.numeric_id(2), role_uri)
+    owner = UANode(
+        node_id=ExpandedNodeId.local(NodeId.numeric_id(1), owner_uri),
+        browse_name=QualifiedName(name="Owner", namespace_uri=owner_uri),
+        node_class=NodeClass.OBJECT,
+        role=NodeRole.INSTANCE,
+    )
+    role = UANode(
+        node_id=role_id,
+        browse_name=QualifiedName(name="MachineOperator", namespace_uri=role_uri),
+        node_class=NodeClass.OBJECT,
+        role=NodeRole.INSTANCE,
+    )
+    model = build_model([owner, role], namespaces={
+        owner_uri: Namespace(uri=owner_uri), role_uri: Namespace(uri=role_uri)
+    })
+    model.models[owner_uri] = ModelInfo(
+        namespace_uri=owner_uri,
+        role_permissions=(RolePermission(role_id, 0x20),),
+    )
+
+    directory = tmp_path / "split-role-permissions"
+    files = export_split(model, {owner.node_id, role.node_id}, directory, validate=False)
+
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["dependencies"][owner_uri] == [role_uri]
+    reloaded = load_nodesets(list(files.values()))
+    assert reloaded.models[owner_uri].role_permissions == (RolePermission(role_id, 0x20),)
+    assert role_id in reloaded.nodes
 
 
 def test_split_manifest_validates_against_published_schema(tmp_path) -> None:
