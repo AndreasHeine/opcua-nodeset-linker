@@ -28,12 +28,14 @@ from nodeset_linker.models.namespace_metadata import (
     metadata_objects,
 )
 from nodeset_linker.models.node import (
+    Definition,
     EnumValue,
     Reference,
     StructureField,
     UADataType,
     UANode,
     UAVariable,
+    UnionAlternative,
     referenced_identifiers,
 )
 from nodeset_linker.models.node_class import (
@@ -427,6 +429,7 @@ class SemanticValidator:
         self._check_reference_class_constraints(report)
         self._check_event_source_cycles(report)
         self._check_refinement_constraints(report)
+        self._check_refinement_semantics(report)
         self._check_method_argument_descriptions(report)
         self._check_cardinality(report)
         self._check_model_metadata(report)
@@ -1640,10 +1643,11 @@ class SemanticValidator:
         accepts a correctly-typed ObjectType exactly as the GeneratesEvent source
         rule accepts ObjectType sources in the pinned MachineTool corpus.
 
-        Deliberately not enforced (documented follow-ups, they need the structure and
-        value bridge rather than the reference graph): the "identical DataType" rule of
-        §7.24/§7.28, the optional-field conditions of §7.26/§7.27 and the BrowseName /
-        DataType / ValueRank matching of §7.22/§7.25/§7.29 against the refined fields.
+        The value-bearing clauses of the family — the "identical DataType" rule of
+        §7.24/§7.28, the field matching and optional-field conditions of
+        §7.25-§7.27, the bound-DataType rule of §7.29 and the §7.22 exposure rules —
+        are judged by ``_check_refinement_semantics``, which bridges these edges
+        onto the parsed DataType definitions.
         """
         # §7.24/§7.28: a Variable that is used as InstanceDeclaration may not source a
         # refinement.  A declaration carries a ModellingRule or is hierarchically
@@ -1837,13 +1841,11 @@ class SemanticValidator:
                                 )
                             )
                         if target is not None:
-                            self._report_refinement_object_target(
-                                report,
-                                node,
-                                target,
-                                _DATA_TYPE_REFINEMENT_TYPE_ID,
-                                "DataTypeRefinementType",
-                                type_label,
+                            # §5.8.5.2/§5.8.6.1: the edge binds a refinement Object to
+                            # the DataType it refines — either refinement type may be the
+                            # target, so the lineage accepts both anchors.
+                            self._report_refinement_binding_target(
+                                report, node, target, type_label
                             )
                     case 24136:  # §7.22 HasStructuredComponent exposes structure fields.
                         if source is not None and source.node_class not in {
@@ -1869,6 +1871,583 @@ class SemanticValidator:
                                     node.node_id,
                                 )
                             )
+
+    def _resolved_reference_number(self, reference: Reference) -> int | None:
+        """The standard number of a reference's type, inherited through vendor subtypes.
+
+        §5.3.3.3(3) inherits the §7 constraints to declared subtypes, so the semantic
+        pass keys a vendor ReferenceType on its nearest standard ancestor just like
+        the class-matrix pass; an undecidable lineage is already reported there.
+        """
+        number = self._standard_reference_number(reference)
+        if number is None and reference.reference_type is not None:
+            ancestor, _ = self._standard_ancestor(reference.reference_type)
+            number = ancestor
+        return number
+
+    def _check_refinement_semantics(self, report: ValidationReport) -> None:
+        """Value/structure semantics of the refinement family (Part 3 §7.22, §7.24-§7.29).
+
+        ``_check_refinement_constraints`` judges the reference graph — source and
+        target classes, cardinality, lineage.  This pass bridges the clauses that
+        need the *values* behind those edges onto the parsed DataType definitions:
+        §7.24/§7.28 require the using Variable to carry the refined DataType itself;
+        §7.25-§7.27 match the HasFieldDescription targets against the fields of the
+        refined DataType (name, same-or-subtype DataType, ValueRank,
+        ArrayDimensions, optionality); §7.29 matches the AllowedSubtype targets
+        against the bound DataType; §7.22 exposes structure fields or array entries
+        of the source's DataType.
+
+        The refined DataType of a refinement Object is the source of its
+        HasDataTypeRefinement (i=19846) edge — §5.8.5.2/§5.8.6.1 bind "exactly one
+        DataType Node", so more than one distinct binding fails and a missing
+        binding leaves the dependent checks INDETERMINATE (a split document may ship
+        the usage without the binding).  The §7.25 name matching ignores the
+        BrowseName namespace, an operational override of the clause's same-namespace
+        wording, as §5.8.5.2 matches fields by name.  The StructureType-conditional
+        rows of Table 17, MaxStringLength on Variables, NoSubDataTypes and
+        AccessLevelEx stay unchecked: the NodeSet instance format cannot carry
+        StructureType and the parser retains neither attribute, so there is no
+        evidence to judge against.
+        """
+        # §5.8.5.2/§5.8.6.1: the binding map.  The same edge written from both ends
+        # counts once; a dangling, non-DataType or non-Object endpoint stays with
+        # the class-matrix checks instead.
+        refined_datatypes: dict[ExpandedNodeId, set[ExpandedNodeId]] = {}
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                if self._resolved_reference_number(reference) != 19846:
+                    continue
+                source_id = node.node_id if reference.is_forward else reference.target
+                target_id = reference.target if reference.is_forward else node.node_id
+                source = node if reference.is_forward else self._resolve(source_id)
+                target = self._resolve(target_id)
+                if (
+                    source is None
+                    or source.node_class is not NodeClass.DATA_TYPE
+                    or target is None
+                    or target.node_class is not NodeClass.OBJECT
+                ):
+                    continue
+                refined_datatypes.setdefault(target.node_id, set()).add(source.node_id)
+        for object_id, datatype_ids in sorted(refined_datatypes.items()):
+            if len(datatype_ids) > 1:
+                report.errors.append(
+                    Finding(
+                        "REFINEMENT_DATATYPE_AMBIGUOUS",
+                        f"refinement Object {object_id} is bound by HasDataTypeRefinement "
+                        f"to {len(datatype_ids)} distinct DataTypes; Part 3 §5.8.5.2/§5.8.6.1 "
+                        "allow exactly one",
+                        object_id,
+                    )
+                )
+
+        # §7.24/§7.28: the Variable that uses a refinement carries the refined
+        # DataType itself — an exact NodeId comparison; the clause names the
+        # identical DataType, so a subtype of it does not satisfy the rule.
+        for number, clause in ((19814, "§7.24"), (19818, "§7.28")):
+            seen_uses: set[tuple[ExpandedNodeId, ExpandedNodeId]] = set()
+            for node in self._model.iter_nodes():
+                for reference in node.references:
+                    if self._resolved_reference_number(reference) != number:
+                        continue
+                    source_id = node.node_id if reference.is_forward else reference.target
+                    target_id = reference.target if reference.is_forward else node.node_id
+                    if (source_id, target_id) in seen_uses:
+                        continue
+                    seen_uses.add((source_id, target_id))
+                    source = node if reference.is_forward else self._resolve(source_id)
+                    target = self._resolve(target_id)
+                    if (
+                        not isinstance(source, UAVariable)
+                        or target is None
+                        or target.node_class is not NodeClass.OBJECT
+                    ):
+                        continue  # class mismatches stay with the reference-graph pass
+                    bindings = refined_datatypes.get(target.node_id, set())
+                    if len(bindings) > 1:
+                        continue  # the ambiguous binding is already reported
+                    if not bindings:
+                        report.indeterminate.append(
+                            Finding(
+                                "REFINEMENT_DATATYPE_INDETERMINATE",
+                                f"{source_id} uses the refinement {target_id}, but no "
+                                "HasDataTypeRefinement edge binds it to a DataType; "
+                                f"Part 3 {clause} cannot be confirmed without the refined "
+                                "DataType",
+                                source_id,
+                            )
+                        )
+                        continue
+                    refined_id = next(iter(bindings))
+                    if source.data_type is None:
+                        report.indeterminate.append(
+                            Finding(
+                                "REFINEMENT_DATATYPE_INDETERMINATE",
+                                f"{source_id} declares no DataType; Part 3 {clause} "
+                                f"requires it to be the refined DataType {refined_id}",
+                                source_id,
+                            )
+                        )
+                        continue
+                    if source.data_type != refined_id:
+                        report.errors.append(
+                            Finding(
+                                "REFINEMENT_DATATYPE_MISMATCH",
+                                f"{source_id} carries DataType {source.data_type}, but the "
+                                f"refinement {target_id} refines {refined_id}; Part 3 "
+                                f"{clause} requires the identical DataType",
+                                source_id,
+                            )
+                        )
+
+        self._check_refinement_field_semantics(report, refined_datatypes)
+        self._check_structured_component_semantics(report)
+
+    def _check_refinement_field_semantics(
+        self,
+        report: ValidationReport,
+        refined_datatypes: dict[ExpandedNodeId, set[ExpandedNodeId]],
+    ) -> None:
+        """§7.25-§7.27/§7.29: declared targets matched against the refined DataType.
+
+        A type declaration (ObjectType source) without a binding carries no refined
+        DataType — the pinned official corpus writes these declaration edges from the
+        type node itself — and stays an unjudged skip; an instance (Object) source
+        without one reports INDETERMINATE instead of silently passing.
+        """
+        seen: set[tuple[int, ExpandedNodeId, ExpandedNodeId]] = set()
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                number = self._resolved_reference_number(reference)
+                if number not in {19815, 19816, 19817, 19819}:
+                    continue
+                source_id = node.node_id if reference.is_forward else reference.target
+                target_id = reference.target if reference.is_forward else node.node_id
+                if (number, source_id, target_id) in seen:
+                    continue
+                seen.add((number, source_id, target_id))
+                source = node if reference.is_forward else self._resolve(source_id)
+                target = self._resolve(target_id)
+                if source is None or target is None:
+                    continue  # dangling endpoints stay with the reference checks
+                if source.node_class is NodeClass.OBJECT_TYPE:
+                    if source.node_id not in refined_datatypes:
+                        continue  # a type declaration without a binding: nothing to match
+                elif source.node_class is NodeClass.OBJECT:
+                    if source.node_id not in refined_datatypes:
+                        if number == 19819:
+                            report.indeterminate.append(
+                                Finding(
+                                    "REFINEMENT_SUBTYPE_INDETERMINATE",
+                                    f"{source_id} is a SubtypeRestriction instance, but no "
+                                    "HasDataTypeRefinement edge binds it to a DataType; "
+                                    "Part 3 §7.29 cannot be confirmed",
+                                    source_id,
+                                )
+                            )
+                        else:
+                            report.indeterminate.append(
+                                Finding(
+                                    "REFINEMENT_FIELDS_INDETERMINATE",
+                                    f"{source_id} is a refinement instance, but no "
+                                    "HasDataTypeRefinement edge binds it to a DataType; "
+                                    "Part 3 §7.25 cannot match the declared fields",
+                                    source_id,
+                                )
+                            )
+                        continue
+                else:
+                    continue  # the source class matrix owns other classes
+                bindings = refined_datatypes[source.node_id]
+                if len(bindings) > 1:
+                    continue  # the ambiguous binding is already reported
+                refined = self._resolve(next(iter(bindings)))
+                if not isinstance(refined, UADataType):
+                    continue  # unreachable: the map is built from resolved DataType nodes
+                if number == 19819:
+                    # §7.29/§5.8.6.1: the target's DataType is the bound DataType or
+                    # a subtype of it; the user-side ValueRank/ArrayDimensions
+                    # compatibility rule stays a documented gap.
+                    if not isinstance(target, UAVariable):
+                        continue  # the target class matrix owns non-Variables
+                    if target.data_type is None:
+                        report.indeterminate.append(
+                            Finding(
+                                "REFINEMENT_SUBTYPE_INDETERMINATE",
+                                f"{target_id} declares no DataType; Part 3 §7.29 cannot "
+                                f"compare it with the DataType {refined.node_id} bound to "
+                                f"{source_id}",
+                                target_id,
+                            )
+                        )
+                        continue
+                    if self._is_external(target.data_type):
+                        continue  # external endpoints stay with the reference checks
+                    verdict = self._is_subtype_of_data_type(target.data_type, refined.node_id)
+                    if verdict is False:
+                        report.errors.append(
+                            Finding(
+                                "REFINEMENT_SUBTYPE_DATATYPE_MISMATCH",
+                                f"{target_id} carries DataType {target.data_type}, neither "
+                                f"the DataType {refined.node_id} bound to {source_id} nor a "
+                                "subtype of it (Part 3 §7.29)",
+                                target_id,
+                            )
+                        )
+                    elif verdict is None:
+                        report.indeterminate.append(
+                            Finding(
+                                "REFINEMENT_SUBTYPE_INDETERMINATE",
+                                f"cannot determine whether {target.data_type} is a subtype "
+                                f"of the DataType {refined.node_id} bound to {source_id}",
+                                target_id,
+                            )
+                        )
+                    continue
+                definition = refined.definition
+                members = _refined_members(definition)
+                if definition is None or members is None:
+                    reason = (
+                        "carries no DataTypeDefinition"
+                        if definition is None
+                        else f"is a {definition.kind} definition"
+                    )
+                    report.indeterminate.append(
+                        Finding(
+                            "REFINEMENT_FIELDS_INDETERMINATE",
+                            f"the DataType {refined.node_id} bound to {source_id} {reason}; "
+                            "Part 3 §7.25 cannot match the declared fields against a "
+                            "structure or union",
+                            source_id,
+                        )
+                    )
+                    continue
+                if not isinstance(target, UAVariable):
+                    continue  # the target class matrix owns non-Variables
+                # §7.26: a union has no optional fields to make mandatory.
+                if number == 19816 and definition.kind == "Union":
+                    report.errors.append(
+                        Finding(
+                            "REFINEMENT_MANDATORY_ON_UNION_FORBIDDEN",
+                            f"{source_id} marks a field of the union {refined.node_id} "
+                            "mandatory; Part 3 §7.26 forbids HasFieldDescriptionSetMandatory "
+                            "on unions",
+                            source_id,
+                        )
+                    )
+                field = next((m for m in members if m.name == target.browse_name.name), None)
+                if field is None:
+                    report.errors.append(
+                        Finding(
+                            "REFINEMENT_FIELD_NAME_MISMATCH",
+                            f"{target_id} is declared as a field of the refinement "
+                            f"{source_id}, but the refined DataType {refined.node_id} has "
+                            f"no field named {target.browse_name.name!r} (Part 3 §7.25)",
+                            source_id,
+                        )
+                    )
+                    continue
+                if number == 19816 and not field.is_optional:
+                    report.errors.append(
+                        Finding(
+                            "REFINEMENT_MANDATORY_FIELD_NOT_OPTIONAL",
+                            f"{source_id} makes the field {field.name!r} of "
+                            f"{refined.node_id} mandatory, but the field is not optional; "
+                            "Part 3 §7.26 applies to optional fields only",
+                            source_id,
+                        )
+                    )
+                if number == 19817 and not field.is_optional:
+                    report.errors.append(
+                        Finding(
+                            "REFINEMENT_DISABLED_FIELD_NOT_OPTIONAL",
+                            f"{source_id} disables the field {field.name!r} of "
+                            f"{refined.node_id}, but the field is not optional; Part 3 "
+                            "§7.27 applies to optional fields only",
+                            source_id,
+                        )
+                    )
+                # §7.25/Table 17: the target's DataType is the field's DataType or a
+                # subtype of it; ValueRank and ArrayDimensions must match (a field
+                # without ArrayDimensions leaves the Variable's dimensions free).
+                if target.data_type is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "REFINEMENT_FIELDS_INDETERMINATE",
+                            f"{target_id} declares no DataType; Part 3 §7.25 cannot "
+                            f"compare it with the field {field.name!r} of "
+                            f"{refined.node_id}",
+                            target_id,
+                        )
+                    )
+                elif self._is_external(target.data_type) or self._is_external(field.data_type):
+                    pass  # external endpoints stay with the reference checks
+                else:
+                    verdict = self._is_subtype_of_data_type(target.data_type, field.data_type)
+                    if verdict is False:
+                        report.errors.append(
+                            Finding(
+                                "REFINEMENT_FIELD_DATATYPE_MISMATCH",
+                                f"{target_id} carries DataType {target.data_type}, neither "
+                                f"the field {field.name!r} DataType {field.data_type} nor a "
+                                "subtype of it (Part 3 §7.25)",
+                                target_id,
+                            )
+                        )
+                    elif verdict is None:
+                        report.indeterminate.append(
+                            Finding(
+                                "REFINEMENT_FIELDS_INDETERMINATE",
+                                f"cannot determine whether {target.data_type} is a subtype "
+                                f"of the field {field.name!r} DataType {field.data_type}",
+                                target_id,
+                            )
+                        )
+                target_rank = -1 if target.value_rank is None else target.value_rank
+                field_rank = (
+                    -1 if field.metadata.value_rank is None else field.metadata.value_rank
+                )
+                if target_rank != field_rank:
+                    report.errors.append(
+                        Finding(
+                            "REFINEMENT_FIELD_VALUE_RANK_MISMATCH",
+                            f"{target_id} has ValueRank {target_rank}, but the field "
+                            f"{field.name!r} of {refined.node_id} has ValueRank "
+                            f"{field_rank}; Part 3 §7.25 requires them to match",
+                            target_id,
+                        )
+                    )
+                if (
+                    field.metadata.array_dimensions
+                    and tuple(target.array_dimensions) != field.metadata.array_dimensions
+                ):
+                    report.errors.append(
+                        Finding(
+                            "REFINEMENT_FIELD_ARRAY_DIMENSIONS_MISMATCH",
+                            f"{target_id} has ArrayDimensions "
+                            f"{tuple(target.array_dimensions)!r}, but the field "
+                            f"{field.name!r} of {refined.node_id} has "
+                            f"{field.metadata.array_dimensions!r}; Part 3 §7.25 requires "
+                            "them to match dimension by dimension",
+                            target_id,
+                        )
+                    )
+
+    def _check_structured_component_semantics(self, report: ValidationReport) -> None:
+        """§7.22: what a HasStructuredComponent target exposes about its source.
+
+        A scalar source (ValueRank -1) exposes structure fields: the target's
+        BrowseName is the field name and its DataType and ValueRank equal the
+        field's exactly (§7.22.1).  An array source (ValueRank > 0) exposes its
+        entries as ``<Source>[dim]…`` subvariables, one bracket group per
+        dimension (§7.22.2) — a naming rule the source's own DataType cannot
+        affect.  Any other rank, or — for a scalar source — a missing DataType
+        or missing structure definition, leaves the exposure unjudged
+        (INDETERMINATE).
+        """
+        seen: set[tuple[ExpandedNodeId, ExpandedNodeId]] = set()
+        for node in self._model.iter_nodes():
+            for reference in node.references:
+                if self._resolved_reference_number(reference) != 24136:
+                    continue
+                source_id = node.node_id if reference.is_forward else reference.target
+                target_id = reference.target if reference.is_forward else node.node_id
+                if (source_id, target_id) in seen:
+                    continue
+                seen.add((source_id, target_id))
+                source = node if reference.is_forward else self._resolve(source_id)
+                target = self._resolve(target_id)
+                if source is None or target is None:
+                    continue  # dangling endpoints stay with the reference checks
+                if source.node_class not in {NodeClass.VARIABLE, NodeClass.VARIABLE_TYPE}:
+                    continue  # the source class matrix owns other classes
+                if not isinstance(target, UAVariable):
+                    continue  # the target class matrix owns non-Variables
+                rank_raw: int | None = getattr(source, "value_rank", None)
+                rank = -1 if rank_raw is None else rank_raw
+                data_type: ExpandedNodeId | None = getattr(source, "data_type", None)
+                if rank > 0:
+                    # §7.22.2: array-entry exposure follows the naming convention;
+                    # the entries' own DataType/ValueRank and the source's DataType
+                    # stay unchecked (documented gap).
+                    if not _array_component_name(
+                        source.browse_name.name, target.browse_name.name, rank
+                    ):
+                        report.errors.append(
+                            Finding(
+                                "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH",
+                                f"{target_id} exposes an entry of the array {source_id}, "
+                                f"but its BrowseName {target.browse_name.name!r} does not "
+                                f"follow <{source.browse_name.name}>[dim] with {rank} "
+                                "dimension group(s) (Part 3 §7.22.2)",
+                                target_id,
+                            )
+                        )
+                    continue
+                if rank != -1:
+                    report.indeterminate.append(
+                        Finding(
+                            "HASSTRUCTUREDCOMPONENT_INDETERMINATE",
+                            f"{source_id} has ValueRank {rank}; Part 3 §7.22 distinguishes "
+                            "field exposure (scalar) from entry exposure (array) only for "
+                            "a scalar (-1) or array (>0) rank",
+                            source_id,
+                        )
+                    )
+                    continue
+                # §7.22.1: scalar field exposure — DataType and ValueRank must equal
+                # the field's exactly (ArrayDimensions matching is a §7.25 rule).
+                if data_type is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "HASSTRUCTUREDCOMPONENT_INDETERMINATE",
+                            f"{source_id} declares no DataType; Part 3 §7.22 cannot match "
+                            "the exposed components against a structure definition",
+                            source_id,
+                        )
+                    )
+                    continue
+                if self._is_external(data_type):
+                    continue  # external endpoints stay with the reference checks
+                refined = self._resolve(data_type)
+                members = _refined_members(
+                    refined.definition if isinstance(refined, UADataType) else None
+                )
+                if members is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "HASSTRUCTUREDCOMPONENT_INDETERMINATE",
+                            f"the DataType {data_type} of {source_id} carries no structure "
+                            "or union definition; Part 3 §7.22.1 cannot match the exposed "
+                            "fields",
+                            source_id,
+                        )
+                    )
+                    continue
+                field = next((m for m in members if m.name == target.browse_name.name), None)
+                if field is None:
+                    report.errors.append(
+                        Finding(
+                            "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH",
+                            f"{target_id} is exposed as a structured component of "
+                            f"{source_id}, but the DataType {data_type} has no field named "
+                            f"{target.browse_name.name!r} (Part 3 §7.22.1)",
+                            target_id,
+                        )
+                    )
+                    continue
+                if target.data_type is None:
+                    report.indeterminate.append(
+                        Finding(
+                            "HASSTRUCTUREDCOMPONENT_INDETERMINATE",
+                            f"{target_id} declares no DataType; Part 3 §7.22.1 cannot "
+                            f"compare it with the field {field.name!r} of {data_type}",
+                            target_id,
+                        )
+                    )
+                elif target.data_type != field.data_type:
+                    report.errors.append(
+                        Finding(
+                            "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH",
+                            f"{target_id} carries DataType {target.data_type}, but the "
+                            f"field {field.name!r} of {data_type} has {field.data_type}; "
+                            "Part 3 §7.22.1 requires the identical DataType",
+                            target_id,
+                        )
+                    )
+                target_rank = -1 if target.value_rank is None else target.value_rank
+                field_rank = (
+                    -1 if field.metadata.value_rank is None else field.metadata.value_rank
+                )
+                if target_rank != field_rank:
+                    report.errors.append(
+                        Finding(
+                            "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH",
+                            f"{target_id} has ValueRank {target_rank}, but the field "
+                            f"{field.name!r} of {data_type} has ValueRank {field_rank}; "
+                            "Part 3 §7.22.1 requires them to match",
+                            target_id,
+                        )
+                    )
+
+    def _is_subtype_of_data_type(
+        self, child: ExpandedNodeId, parent: ExpandedNodeId
+    ) -> bool | None:
+        """Whether ``child`` is ``parent`` itself or a fully declared subtype of it.
+
+        ``None`` means the walk cannot finish — a base is missing or unresolvable —
+        so the caller must not claim conformance in either direction; the same
+        tri-state contract as :meth:`_is_subtype_of_standard`, generalized from a
+        namespace-zero number to any DataType NodeId.
+        """
+        if child == parent:
+            return True
+        seen: set[ExpandedNodeId] = set()
+        pending = [child]
+        unresolved = False
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            node = self._resolve(current)
+            if node is None:
+                unresolved = True
+                continue
+            for base in self._bases_of(node):
+                if base == parent:
+                    return True
+                pending.append(base)
+        return None if unresolved else False
+
+    def _report_refinement_binding_target(
+        self,
+        report: ValidationReport,
+        holder: UANode,
+        target: UANode,
+        type_label: str,
+    ) -> None:
+        """§5.8.5.2/§5.8.6.1: HasDataTypeRefinement binds either refinement type.
+
+        DataTypeRefinementType (§5.8.5.2) and SubtypeRestrictionType (§5.8.6.1) are
+        both bound to the DataType they refine by this edge, so the target rule
+        accepts either lineage; a vendor subtype of either satisfies it too.
+        """
+        if target.node_class is not NodeClass.OBJECT:
+            report.errors.append(
+                Finding(
+                    "REFINEMENT_TARGET_CLASS_MISMATCH",
+                    f"{type_label} target {target.node_id} is {target.node_class.value}, "
+                    "not an Object of DataTypeRefinementType or SubtypeRestrictionType",
+                    holder.node_id,
+                )
+            )
+            return
+        verdicts = [
+            self._instance_lineage(target, _DATA_TYPE_REFINEMENT_TYPE_ID),
+            self._instance_lineage(target, _SUBTYPE_RESTRICTION_TYPE_ID),
+        ]
+        if True in verdicts:
+            return
+        if None in verdicts:
+            report.indeterminate.append(
+                Finding(
+                    "REFINEMENT_TARGET_INDETERMINATE",
+                    f"cannot determine whether {target.node_id} is a DataTypeRefinementType "
+                    "or SubtypeRestrictionType subtype",
+                    holder.node_id,
+                )
+            )
+        else:
+            report.errors.append(
+                Finding(
+                    "REFINEMENT_TARGET_CLASS_MISMATCH",
+                    f"{type_label} target {target.node_id} is neither DataTypeRefinementType "
+                    "nor SubtypeRestrictionType nor a subtype of either",
+                    holder.node_id,
+                )
+            )
 
     def _instance_lineage(self, node: UANode, standard_number: int) -> bool | None:
         """The subtype lineage of an instance node, reached through its type definition.
@@ -5544,6 +6123,31 @@ class SemanticValidator:
                 f"reduced model is semantically invalid: {report.summary()}", report
             )
         return report
+
+
+def _refined_members(
+    definition: Definition | None,
+) -> tuple[StructureField | UnionAlternative, ...] | None:
+    """The matchable fields of a refined DataType, or None when the kind is out of scope.
+
+    Structure fields and union alternatives share the attributes the §7.25-§7.27
+    matching needs (name, data type, optionality, ValueRank/ArrayDimensions); enum
+    and option-set members are not field exposures, so those kinds stay out of scope
+    and the caller reports the missing evidence instead of guessing.
+    """
+    if definition is None:
+        return None
+    if definition.kind == "Structure":
+        return definition.fields
+    if definition.kind == "Union":
+        return definition.union_alternatives
+    return None
+
+
+def _array_component_name(source_name: str, target_name: str, rank: int) -> bool:
+    """§7.22.2: an exposed array entry is named ``<Source>[dim]…``, one bracket per dimension."""
+    pattern = re.compile(rf"{re.escape(source_name)}(?:\[\d+\]){{{rank}}}")
+    return pattern.fullmatch(target_name) is not None
 
 
 def declared_external_namespaces(model: SemanticModel) -> ExternalSet:

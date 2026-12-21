@@ -30,6 +30,7 @@ from nodeset_linker.models.node import (
     UADataType,
     UANode,
     UAReferenceType,
+    UAVariable,
     UAVariableType,
     UnionAlternative,
 )
@@ -3317,13 +3318,17 @@ class TestRefinementConstraints:
 
     def test_uses_data_type_refinement_source_and_target(self) -> None:
         # §7.24: a Variable sources the refinement, an Object of
-        # DataTypeRefinementType (or subtype) receives it.
+        # DataTypeRefinementType (or subtype) receives it, and the binding
+        # edge ties the refinement to the DataType the Variable carries.
         refinement = replace(
             make_object("MyRefinement", 2),
             references=(typedef_ref(node_id(19820)),),
         )
-        good = make_variable("Setting", 1, refs=(std_ref(19814, node_id(2)),))
-        report = validate_model(build_model([good, refinement]))
+        binding = make_data_type("MyBase", 9, refs=(std_ref(19846, node_id(2)),))
+        good = make_variable(
+            "Setting", 1, data_type=node_id(9), refs=(std_ref(19814, node_id(2)),)
+        )
+        report = validate_model(build_model([good, refinement, binding]))
         assert not any(
             f.code.startswith("REFINEMENT")
             for f in (*report.errors, *report.indeterminate)
@@ -3335,9 +3340,12 @@ class TestRefinementConstraints:
             make_object("VendorRefinementInstance", 4),
             references=(typedef_ref(node_id(3)),),
         )
-        good_vendor = make_variable("Setting", 5, refs=(std_ref(19814, node_id(4)),))
+        vendor_binding = make_data_type("VendorBase", 9, refs=(std_ref(19846, node_id(4)),))
+        good_vendor = make_variable(
+            "Setting", 5, data_type=node_id(9), refs=(std_ref(19814, node_id(4)),)
+        )
         report = validate_model(
-            build_model([good_vendor, vendor_type, vendor_refinement])
+            build_model([good_vendor, vendor_type, vendor_refinement, vendor_binding])
         )
         assert not any(
             f.code.startswith("REFINEMENT")
@@ -3437,8 +3445,15 @@ class TestRefinementConstraints:
             make_object("Right", 5),
             references=(typedef_ref(node_id(19822)),),
         )
-        good_source = make_variable("Setting", 6, refs=(std_ref(19818, node_id(5)),))
-        report = validate_model(build_model([good_source, right]))
+        restriction_binding = make_data_type(
+            "Restricted", 9, refs=(std_ref(19846, node_id(5)),)
+        )
+        good_source = make_variable(
+            "Setting", 6, data_type=node_id(9), refs=(std_ref(19818, node_id(5)),)
+        )
+        report = validate_model(
+            build_model([good_source, right, restriction_binding])
+        )
         assert not any(
             f.code.startswith("REFINEMENT")
             for f in (*report.errors, *report.indeterminate)
@@ -3664,8 +3679,9 @@ class TestRefinementConstraints:
                 ),
             ),
         )
-        source = make_variable("Setting", 2)
-        report = validate_model(build_model([source, refinement]))
+        binding = make_data_type("MyBase", 9, refs=(std_ref(19846, node_id(3)),))
+        source = make_variable("Setting", 2, data_type=node_id(9))
+        report = validate_model(build_model([source, refinement, binding]))
         assert not any(
             f.code.startswith("REFINEMENT")
             for f in (*report.errors, *report.indeterminate)
@@ -3898,6 +3914,619 @@ class TestRefinementConstraints:
             build_model([allowed_source, allowed_a, allowed_b])
         )
         assert any(f.code == "REFINEMENT_TARGET_BROWSENAME_DUPLICATE" for f in report.errors)
+
+
+def refinement_object(
+    browse: str,
+    number: int,
+    type_id: int = 19820,
+    refs: tuple[Reference, ...] = (),
+) -> UANode:
+    """A refinement Object: the i=19820/i=19822 instantiation plus family edges."""
+    return replace(
+        make_object(browse, number),
+        references=(typedef_ref(node_id(type_id)), *refs),
+    )
+
+
+def datatype_binding(
+    datatype_number: int, object_number: int, definition: Definition | None = None
+) -> UADataType:
+    """A DataType bound to a refinement Object via HasDataTypeRefinement (i=19846).
+
+    §5.8.5.2/§5.8.6.1: the edge's source *is* the refined DataType of the Object.
+    """
+    return make_data_type(
+        "Base",
+        datatype_number,
+        refs=(std_ref(19846, node_id(object_number)),),
+        definition=definition,
+    )
+
+
+def has_subtype_to(base: ExpandedNodeId) -> Reference:
+    """The reversed HasSubtype declaration official documents write: a subtype
+    states its base with ``IsForward="false"``."""
+    return Reference(
+        target=base, reference_type=node_id(45), type_name="HasSubtype", is_forward=False
+    )
+
+
+class TestRefinementBridge:
+    """The Value/Structure bridge: §7.22/§7.24-§7.29 judged against the binding.
+
+    The refined DataType of a refinement Object is the source of its
+    HasDataTypeRefinement (i=19846) edge; the bridge matches the using Variable,
+    the declared fields and the §7.22 exposure against that DataType.  Missing
+    binding or structure evidence surfaces as ``INDETERMINATE``, never a silent
+    pass.
+    """
+
+    def test_binding_accepts_both_refinement_types(self) -> None:
+        # §5.8.5.2/§5.8.6.1: either refinement type may be the i=19846 target,
+        # so the binding-edge target rule accepts DataTypeRefinementType (i=19820)
+        # and SubtypeRestrictionType (i=19822) Objects alike.
+        for type_id, use_id in ((19820, 19814), (19822, 19818)):
+            refinement = refinement_object("MyRefinement", 2, type_id)
+            binding = datatype_binding(9, 2)
+            usage = make_variable(
+                "Setting", 1, data_type=node_id(9), refs=(std_ref(use_id, node_id(2)),)
+            )
+            report = validate_model(build_model([usage, refinement, binding]))
+            assert not any(
+                f.code.startswith(("REFINEMENT_TARGET", "REFINEMENT_DATATYPE"))
+                for f in (*report.errors, *report.indeterminate)
+            ), f"binding to a i={type_id} Object should be accepted"
+
+    def test_two_distinct_bindings_are_ambiguous(self) -> None:
+        # §5.8.5.2/§5.8.6.1 bind exactly one DataType per refinement Object;
+        # the dependent checks stay quiet instead of cascading a guess.
+        refinement = refinement_object("MyRefinement", 2)
+        first = datatype_binding(9, 2)
+        second = make_data_type("Other", 10, refs=(std_ref(19846, node_id(2)),))
+        usage = make_variable(
+            "Setting", 1, data_type=node_id(9), refs=(std_ref(19814, node_id(2)),)
+        )
+        report = validate_model(build_model([usage, refinement, first, second]))
+        assert any(f.code == "REFINEMENT_DATATYPE_AMBIGUOUS" for f in report.errors)
+        assert not any(
+            f.code in {"REFINEMENT_DATATYPE_MISMATCH", "REFINEMENT_DATATYPE_INDETERMINATE"}
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+    def test_using_variable_must_carry_the_refined_datatype_itself(self) -> None:
+        refinement = refinement_object("MyRefinement", 2)
+        binding = datatype_binding(9, 2)
+
+        # §7.24: exact NodeId equality — the refined DataType itself passes...
+        exact = make_variable(
+            "Setting", 1, data_type=node_id(9), refs=(std_ref(19814, node_id(2)),)
+        )
+        report = validate_model(build_model([exact, refinement, binding]))
+        assert not any(
+            f.code.startswith("REFINEMENT_DATATYPE")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # ...a subtype of it does not: the clause names the identical DataType...
+        derived_type = make_data_type("Derived", 11, refs=(has_subtype_to(node_id(9)),))
+        derived = make_variable(
+            "Setting", 1, data_type=node_id(11), refs=(std_ref(19814, node_id(2)),)
+        )
+        report = validate_model(build_model([derived, refinement, binding, derived_type]))
+        assert any(f.code == "REFINEMENT_DATATYPE_MISMATCH" for f in report.errors)
+
+        # ...and without the binding edge the clause cannot be confirmed at all.
+        unbound = validate_model(build_model([exact, refinement]))
+        assert any(
+            f.code == "REFINEMENT_DATATYPE_INDETERMINATE" for f in unbound.indeterminate
+        )
+        typeless = make_variable("Setting", 1, refs=(std_ref(19814, node_id(2)),))
+        report = validate_model(build_model([typeless, refinement, binding]))
+        assert any(
+            f.code == "REFINEMENT_DATATYPE_INDETERMINATE" for f in report.indeterminate
+        )
+
+    def test_subtype_restriction_usage_follows_the_same_rule(self) -> None:
+        # §7.28 mirrors §7.24 for the SubtypeRestriction family.
+        restriction = refinement_object("MyRestriction", 2, 19822)
+        binding = datatype_binding(9, 2)
+        wrong = make_variable(
+            "Setting", 1, data_type=node_id(10), refs=(std_ref(19818, node_id(2)),)
+        )
+        other = make_data_type("Other", 10)
+        report = validate_model(build_model([wrong, restriction, binding, other]))
+        assert any(f.code == "REFINEMENT_DATATYPE_MISMATCH" for f in report.errors)
+
+    def test_field_targets_must_name_a_field_of_the_refined_datatype(self) -> None:
+        field_type = make_data_type("Scale", 30)
+        refined = datatype_binding(
+            9,
+            2,
+            Definition(
+                kind="Structure",
+                fields=(StructureField(name="Temp", data_type=node_id(30)),),
+            ),
+        )
+        refinement = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19815, node_id(20)),)
+        )
+
+        # §7.25: the name matches regardless of the BrowseName namespace (the
+        # operational override of the clause's same-namespace wording, §5.8.5.2
+        # matches fields by name), and an omitted ValueRank normalizes to -1 on
+        # both sides.
+        good = replace(
+            make_variable("Temp", 20, data_type=node_id(30)),
+            browse_name=QualifiedName(name="Temp", namespace_index=1),
+        )
+        report = validate_model(build_model([refinement, good, refined, field_type]))
+        assert not any(
+            f.code.startswith("REFINEMENT_FIELD")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # ...but the name itself must exist in the refined DataType.
+        unknown = make_variable("Pressure", 20, data_type=node_id(30))
+        report = validate_model(build_model([refinement, unknown, refined, field_type]))
+        assert any(f.code == "REFINEMENT_FIELD_NAME_MISMATCH" for f in report.errors)
+
+    def test_field_datatype_must_match_or_be_a_subtype(self) -> None:
+        field_type = make_data_type("Scale", 30)
+        refined = datatype_binding(
+            9,
+            2,
+            Definition(
+                kind="Structure",
+                fields=(StructureField(name="Temp", data_type=node_id(30)),),
+            ),
+        )
+        refinement = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19815, node_id(20)),)
+        )
+
+        # The same DataType passes...
+        same = make_variable("Temp", 20, data_type=node_id(30))
+        report = validate_model(build_model([refinement, same, refined, field_type]))
+        assert not any(
+            f.code.startswith("REFINEMENT_FIELD")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # ...a declared subtype passes (tri-state walk over HasSubtype)...
+        derived = make_data_type("Derived", 31, refs=(has_subtype_to(node_id(30)),))
+        subtyped = make_variable("Temp", 20, data_type=node_id(31))
+        report = validate_model(
+            build_model([refinement, subtyped, refined, field_type, derived])
+        )
+        assert not any(
+            f.code.startswith("REFINEMENT_FIELD")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # ...anything else is an error...
+        unrelated = make_variable("Temp", 20, data_type=node_id(32))
+        unrelated_type = make_data_type("Other", 32)
+        report = validate_model(
+            build_model([refinement, unrelated, refined, field_type, unrelated_type])
+        )
+        assert any(f.code == "REFINEMENT_FIELD_DATATYPE_MISMATCH" for f in report.errors)
+
+        # ...and an unfinished lineage is INDETERMINATE, never a silent pass.
+        broken = make_data_type("Broken", 33, refs=(has_subtype_to(node_id(999)),))
+        dangling = make_variable("Temp", 20, data_type=node_id(33))
+        report = validate_model(
+            build_model([refinement, dangling, refined, field_type, broken])
+        )
+        assert any(
+            f.code == "REFINEMENT_FIELDS_INDETERMINATE" for f in report.indeterminate
+        )
+
+        # A target without a DataType cannot be compared either.
+        bare = make_variable("Temp", 20)
+        report = validate_model(build_model([refinement, bare, refined, field_type]))
+        assert any(
+            f.code == "REFINEMENT_FIELDS_INDETERMINATE" for f in report.indeterminate
+        )
+
+    def test_field_value_rank_and_array_dimensions_must_match(self) -> None:
+        field_type = make_data_type("Scale", 30)
+        refinement = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19815, node_id(20)),)
+        )
+
+        def bound(field: StructureField) -> UADataType:
+            return datatype_binding(
+                9, 2, Definition(kind="Structure", fields=(field,))
+            )
+
+        ranked = bound(
+            StructureField(
+                name="Temp",
+                data_type=node_id(30),
+                metadata=FieldMetadata(value_rank=2, array_dimensions=("2", "3")),
+            )
+        )
+        # ValueRank and every declared dimension must match...
+        matching = replace(
+            make_variable("Temp", 20, data_type=node_id(30)),
+            value_rank=2,
+            array_dimensions=("2", "3"),
+        )
+        report = validate_model(build_model([refinement, matching, ranked, field_type]))
+        assert not any(
+            f.code.startswith("REFINEMENT_FIELD")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # ...a scalar Variable does not match a rank-2 field...
+        scalar = make_variable("Temp", 20, data_type=node_id(30))
+        report = validate_model(build_model([refinement, scalar, ranked, field_type]))
+        assert any(
+            f.code == "REFINEMENT_FIELD_VALUE_RANK_MISMATCH" for f in report.errors
+        )
+
+        # ...and neither does a different shape of the same rank.
+        reshaped = replace(
+            make_variable("Temp", 20, data_type=node_id(30)),
+            value_rank=2,
+            array_dimensions=("4", "5"),
+        )
+        report = validate_model(build_model([refinement, reshaped, ranked, field_type]))
+        assert any(
+            f.code == "REFINEMENT_FIELD_ARRAY_DIMENSIONS_MISMATCH"
+            for f in report.errors
+        )
+
+        # A field without ArrayDimensions leaves the Variable's dimensions free.
+        free = bound(
+            StructureField(
+                name="Temp",
+                data_type=node_id(30),
+                metadata=FieldMetadata(value_rank=2),
+            )
+        )
+        report = validate_model(build_model([refinement, matching, free, field_type]))
+        assert not any(
+            f.code == "REFINEMENT_FIELD_ARRAY_DIMENSIONS_MISMATCH" for f in report.errors
+        )
+
+        # The matching is exact: the XML wildcard rank -2 is no wildcard here.
+        wildcard = bound(
+            StructureField(
+                name="Temp",
+                data_type=node_id(30),
+                metadata=FieldMetadata(value_rank=-2),
+            )
+        )
+        report = validate_model(build_model([refinement, scalar, wildcard, field_type]))
+        assert any(
+            f.code == "REFINEMENT_FIELD_VALUE_RANK_MISMATCH" for f in report.errors
+        )
+
+    def test_mandatory_and_disabled_rules_apply_to_optional_fields_only(self) -> None:
+        field_type = make_data_type("Scale", 30)
+        field_var = make_variable("Temp", 20, data_type=node_id(30))
+        optional = datatype_binding(
+            9,
+            2,
+            Definition(
+                kind="Structure",
+                fields=(
+                    StructureField(name="Temp", data_type=node_id(30), is_optional=True),
+                ),
+            ),
+        )
+        required = datatype_binding(
+            9,
+            2,
+            Definition(
+                kind="Structure",
+                fields=(StructureField(name="Temp", data_type=node_id(30)),),
+            ),
+        )
+        mandatory_refinement = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19816, node_id(20)),)
+        )
+        disabled_refinement = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19817, node_id(20)),)
+        )
+
+        # §7.26: SetMandatory is clean on an optional field...
+        report = validate_model(
+            build_model([mandatory_refinement, field_var, optional, field_type])
+        )
+        assert not any(
+            f.code == "REFINEMENT_MANDATORY_FIELD_NOT_OPTIONAL" for f in report.errors
+        )
+
+        # ...and an error on a required one.
+        report = validate_model(
+            build_model([mandatory_refinement, field_var, required, field_type])
+        )
+        assert any(
+            f.code == "REFINEMENT_MANDATORY_FIELD_NOT_OPTIONAL" for f in report.errors
+        )
+
+        # §7.27: IsDisabledOptionalField follows the same optionality rule.
+        report = validate_model(
+            build_model([disabled_refinement, field_var, required, field_type])
+        )
+        assert any(
+            f.code == "REFINEMENT_DISABLED_FIELD_NOT_OPTIONAL" for f in report.errors
+        )
+        report = validate_model(
+            build_model([disabled_refinement, field_var, optional, field_type])
+        )
+        assert not any(
+            f.code == "REFINEMENT_DISABLED_FIELD_NOT_OPTIONAL" for f in report.errors
+        )
+
+        # §7.26 on a union: no alternative may be made mandatory at all.
+        union = datatype_binding(
+            9,
+            2,
+            Definition(
+                kind="Union",
+                union_alternatives=(
+                    UnionAlternative(name="Alt", data_type=node_id(30)),
+                ),
+            ),
+        )
+        report = validate_model(
+            build_model([mandatory_refinement, field_var, union, field_type])
+        )
+        assert any(
+            f.code == "REFINEMENT_MANDATORY_ON_UNION_FORBIDDEN" for f in report.errors
+        )
+
+    def test_binding_evidence_decides_how_a_source_is_judged(self) -> None:
+        field_type = make_data_type("Scale", 30)
+        field_var = make_variable("Temp", 20, data_type=node_id(30))
+
+        # A type declaration (ObjectType source) without a binding carries no
+        # refined DataType — the pinned official corpus writes its template
+        # declarations this way — and stays an unjudged skip.
+        declaration = replace(
+            make_object_type("VendorRefinement", 3),
+            references=(std_ref(19815, node_id(20)),),
+        )
+        report = validate_model(build_model([declaration, field_var, field_type]))
+        assert not any(
+            f.code.startswith("REFINEMENT_FIELDS")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # An instance (Object) source without a binding cannot be matched.
+        instance = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19815, node_id(20)),)
+        )
+        report = validate_model(build_model([instance, field_var, field_type]))
+        assert any(
+            f.code == "REFINEMENT_FIELDS_INDETERMINATE" for f in report.indeterminate
+        )
+
+        # §7.29 has its own indeterminate code for the same missing evidence.
+        restriction = refinement_object(
+            "MyRestriction", 2, 19822, refs=(std_ref(19819, node_id(20)),)
+        )
+        report = validate_model(build_model([restriction, field_var, field_type]))
+        assert any(
+            f.code == "REFINEMENT_SUBTYPE_INDETERMINATE" for f in report.indeterminate
+        )
+
+    def test_missing_structure_evidence_is_indeterminate(self) -> None:
+        field_type = make_data_type("Scale", 30)
+        refinement = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19815, node_id(20)),)
+        )
+        field_var = make_variable("Temp", 20, data_type=node_id(30))
+
+        # A refined DataType without a DataTypeDefinition carries no fields...
+        definitionless = make_data_type(
+            "Base", 9, refs=(std_ref(19846, node_id(2)),)
+        )
+        report = validate_model(
+            build_model([refinement, field_var, definitionless, field_type])
+        )
+        assert any(
+            f.code == "REFINEMENT_FIELDS_INDETERMINATE" for f in report.indeterminate
+        )
+
+        # ...nor does a kind outside Structure/Union — the message names it.
+        enum_bound = make_data_type(
+            "Base",
+            9,
+            refs=(std_ref(19846, node_id(2)),),
+            definition=Definition(
+                kind="Enum", enum_values=(EnumValue(name="On", value=0),)
+            ),
+        )
+        report = validate_model(
+            build_model([refinement, field_var, enum_bound, field_type])
+        )
+        indeterminate = [
+            f
+            for f in report.indeterminate
+            if f.code == "REFINEMENT_FIELDS_INDETERMINATE"
+        ]
+        assert indeterminate
+        assert "Enum" in indeterminate[0].message
+
+    def test_subtype_restriction_matches_the_bound_datatype(self) -> None:
+        field_type = make_data_type("Scale", 30)
+        bound = datatype_binding(9, 2)
+        restriction = refinement_object(
+            "MyRestriction", 2, 19822, refs=(std_ref(19819, node_id(20)),)
+        )
+
+        # §7.29/§5.8.6.1: the target's DataType is the bound DataType or a
+        # subtype of it...
+        same = make_variable("<Allowed>", 20, data_type=node_id(9))
+        report = validate_model(build_model([restriction, same, bound, field_type]))
+        assert not any(
+            f.code.startswith("REFINEMENT_SUBTYPE")
+            for f in (*report.errors, *report.indeterminate)
+        )
+        derived = make_data_type("Derived", 31, refs=(has_subtype_to(node_id(9)),))
+        subtyped = make_variable("<Allowed>", 20, data_type=node_id(31))
+        report = validate_model(
+            build_model([restriction, subtyped, bound, field_type, derived])
+        )
+        assert not any(
+            f.code.startswith("REFINEMENT_SUBTYPE")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # ...anything else is an error...
+        unrelated = make_variable("<Allowed>", 20, data_type=node_id(32))
+        unrelated_type = make_data_type("Other", 32)
+        report = validate_model(
+            build_model([restriction, unrelated, bound, field_type, unrelated_type])
+        )
+        assert any(
+            f.code == "REFINEMENT_SUBTYPE_DATATYPE_MISMATCH" for f in report.errors
+        )
+
+        # ...and missing evidence is INDETERMINATE.
+        bare = make_variable("<Allowed>", 20)
+        report = validate_model(build_model([restriction, bare, bound, field_type]))
+        assert any(
+            f.code == "REFINEMENT_SUBTYPE_INDETERMINATE" for f in report.indeterminate
+        )
+        broken = make_data_type("Broken", 33, refs=(has_subtype_to(node_id(999)),))
+        dangling = make_variable("<Allowed>", 20, data_type=node_id(33))
+        report = validate_model(
+            build_model([restriction, dangling, bound, field_type, broken])
+        )
+        assert any(
+            f.code == "REFINEMENT_SUBTYPE_INDETERMINATE" for f in report.indeterminate
+        )
+
+    def test_structured_component_scalar_exposure(self) -> None:
+        # §7.22.1: a scalar source exposes its structure fields — the
+        # component's BrowseName is the field name, its DataType and ValueRank
+        # equal the field's.
+        field_type = make_data_type("Scale", 30)
+        structure = make_data_type(
+            "Reading",
+            9,
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField(name="Temp", data_type=node_id(30)),),
+            ),
+        )
+
+        def source() -> UAVariable:
+            return make_variable(
+                "Reading", 1, data_type=node_id(9), refs=(std_ref(24136, node_id(20)),)
+            )
+
+        good = make_variable("Temp", 20, data_type=node_id(30))
+        report = validate_model(build_model([source(), good, structure, field_type]))
+        assert not any(
+            f.code.startswith("HASSTRUCTUREDCOMPONENT")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        # A name outside the structure is an error...
+        unknown = make_variable("Pressure", 20, data_type=node_id(30))
+        report = validate_model(build_model([source(), unknown, structure, field_type]))
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+        # ...so is a DataType that differs from the field's...
+        wrong_type = make_variable("Temp", 20, data_type=node_id(32))
+        unrelated = make_data_type("Other", 32)
+        report = validate_model(
+            build_model([source(), wrong_type, structure, field_type, unrelated])
+        )
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+        # ...or a ValueRank that differs from the field's.
+        wrong_rank = replace(
+            make_variable("Temp", 20, data_type=node_id(30)), value_rank=1
+        )
+        report = validate_model(build_model([source(), wrong_rank, structure, field_type]))
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+        # Missing evidence is INDETERMINATE: a target without a DataType, a
+        # source without one, and ranks the clause does not distinguish.
+        bare = make_variable("Temp", 20)
+        report = validate_model(build_model([source(), bare, structure, field_type]))
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        typeless = replace(
+            make_variable("Reading", 1),
+            references=(std_ref(24136, node_id(20)),),
+        )
+        report = validate_model(build_model([typeless, good, structure, field_type]))
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        enum_source = replace(
+            make_variable("Reading", 1, data_type=node_id(40)),
+            references=(std_ref(24136, node_id(20)),),
+        )
+        enum_type = make_data_type(
+            "State",
+            40,
+            definition=Definition(
+                kind="Enum", enum_values=(EnumValue(name="On", value=0),)
+            ),
+        )
+        report = validate_model(build_model([enum_source, good, enum_type, field_type]))
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_INDETERMINATE"
+            for f in report.indeterminate
+        )
+        for rank in (0, -3):
+            odd_rank = replace(
+                make_variable("Reading", 1, data_type=node_id(9)),
+                value_rank=rank,
+                references=(std_ref(24136, node_id(20)),),
+            )
+            report = validate_model(
+                build_model([odd_rank, good, structure, field_type])
+            )
+            assert any(
+                f.code == "HASSTRUCTUREDCOMPONENT_INDETERMINATE"
+                for f in report.indeterminate
+            ), f"ValueRank {rank} should stay indeterminate"
+
+    def test_structured_component_array_exposure(self) -> None:
+        # §7.22.2: an array source exposes its entries as <Source>[dim]…
+        # subvariables, one bracket group per declared dimension.
+        def array_source() -> UAVariable:
+            return replace(
+                make_variable("Comp", 1, refs=(std_ref(24136, node_id(20)),)),
+                value_rank=2,
+                array_dimensions=("3", "2"),
+            )
+
+        for target_name in ("Comp[0][1]", "Comp[2][0]"):
+            target = make_variable(target_name, 20)
+            report = validate_model(build_model([array_source(), target]))
+            assert not any(
+                f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH"
+                for f in report.errors
+            ), f"{target_name} should be a valid array-entry name"
+
+        for target_name in ("Comp[0]", "Comp[0][1][2]", "Other[0][1]", "Comp"):
+            target = make_variable(target_name, 20)
+            report = validate_model(build_model([array_source(), target]))
+            assert any(
+                f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH"
+                for f in report.errors
+            ), f"{target_name} should not be a valid array-entry name"
 
 
 class TestEventSourceConstraints:
