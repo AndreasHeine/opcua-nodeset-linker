@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -28,7 +29,6 @@ from nodeset_linker.models.namespace_metadata import (
     metadata_objects,
 )
 from nodeset_linker.models.node import (
-    Definition,
     EnumValue,
     Reference,
     StructureField,
@@ -1647,7 +1647,9 @@ class SemanticValidator:
         §7.24/§7.28, the field matching and optional-field conditions of
         §7.25-§7.27, the bound-DataType rule of §7.29 and the §7.22 exposure rules —
         are judged by ``_check_refinement_semantics``, which bridges these edges
-        onto the parsed DataType definitions.
+        onto the parsed DataType definitions.  Field matching (``_matchable_members``)
+        judges against the effective field set: a Structure's fields plus the fields
+        its HasSubtype bases declare, the same inheritance the value check applies.
         """
         # §7.24/§7.28: a Variable that is used as InstanceDeclaration may not source a
         # refinement.  A declaration carries a ModellingRule or is hierarchically
@@ -2106,8 +2108,8 @@ class SemanticValidator:
                         )
                     continue
                 definition = refined.definition
-                members = _refined_members(definition)
-                if definition is None or members is None:
+                resolved = self._matchable_members(refined)
+                if resolved is None or definition is None:
                     reason = (
                         "carries no DataTypeDefinition"
                         if definition is None
@@ -2123,6 +2125,7 @@ class SemanticValidator:
                         )
                     )
                     continue
+                members, undecidable_tail = resolved
                 if not isinstance(target, UAVariable):
                     continue  # the target class matrix owns non-Variables
                 # §7.26: a union has no optional fields to make mandatory.
@@ -2138,15 +2141,27 @@ class SemanticValidator:
                     )
                 field = next((m for m in members if m.name == target.browse_name.name), None)
                 if field is None:
-                    report.errors.append(
-                        Finding(
-                            "REFINEMENT_FIELD_NAME_MISMATCH",
-                            f"{target_id} is declared as a field of the refinement "
-                            f"{source_id}, but the refined DataType {refined.node_id} has "
-                            f"no field named {target.browse_name.name!r} (Part 3 §7.25)",
-                            source_id,
+                    if undecidable_tail:
+                        report.indeterminate.append(
+                            Finding(
+                                "REFINEMENT_FIELDS_INDETERMINATE",
+                                f"{target_id} names {target.browse_name.name!r}, but the "
+                                f"DataType {refined.node_id} bound to {source_id} carries "
+                                "no such field among the certain ones and its base lineage "
+                                "cannot finish (Part 3 §7.25)",
+                                target_id,
+                            )
                         )
-                    )
+                    else:
+                        report.errors.append(
+                            Finding(
+                                "REFINEMENT_FIELD_NAME_MISMATCH",
+                                f"{target_id} is declared as a field of the refinement "
+                                f"{source_id}, but the refined DataType {refined.node_id} has "
+                                f"no field named {target.browse_name.name!r} (Part 3 §7.25)",
+                                source_id,
+                            )
+                        )
                     continue
                 if number == 19816 and not field.is_optional:
                     report.errors.append(
@@ -2234,12 +2249,82 @@ class SemanticValidator:
                         )
                     )
 
+    def _matchable_members(
+        self, refined: UADataType
+    ) -> tuple[Sequence[StructureField | UnionAlternative], bool] | None:
+        """The members §7.22.1/§7.25 match targets against, with an inheritance tail.
+
+        Returns ``(members, undecidable_tail)``, or None when the DataType
+        carries no matchable members at all (no definition, or a kind outside
+        Structure/Union — the caller words the missing evidence).  A
+        Structure's field set is its own fields plus the fields its HasSubtype
+        bases declare; the own fields are certain either way, and
+        ``undecidable_tail`` marks a base lineage that cannot finish, so a
+        target name the certain fields do not carry stays INDETERMINATE
+        instead of an error.  A union contributes its own alternatives and has
+        no inheritance tail.
+        """
+        definition = refined.definition
+        if definition is None:
+            return None
+        if definition.kind == "Union":
+            return tuple(definition.union_alternatives), False
+        if definition.kind != "Structure":
+            return None
+        fields, tail = self._effective_structure_fields(refined, set())
+        return tuple(fields), tail
+
+    def _effective_structure_fields(
+        self, data_type: UADataType, seen: set[ExpandedNodeId]
+    ) -> tuple[list[StructureField], bool]:
+        """(fields, undecidable tail): a Structure's fields, inherited bases included.
+
+        Structure fields are inherited along HasSubtype — the value check
+        collects them the same way.  A base that resolves to a Structure
+        contributes its fields recursively; a base without a Structure
+        definition contributes nothing.  An unresolvable base marks the tail
+        when its namespace is a declared external dependency; the standard
+        space — a namespace-zero base the document need not ship, such as the
+        Structure/BaseDataType roots — contributes nothing instead (documented
+        limitation: a subtype of a fielded standard structure validated
+        without the core nodeset).  A cycle or the depth bound also marks the
+        tail.
+        """
+        if data_type.node_id in seen or len(seen) >= 16:
+            return [], True
+        seen.add(data_type.node_id)
+        fields: list[StructureField] = []
+        tail = False
+        for base_id in self._bases_of(data_type):
+            base = self._resolve(base_id)
+            if base is None:
+                if base_id.namespace == UA_NAMESPACE_URI and base_id.server_uri is None:
+                    continue  # standard space; the roots carry no fields
+                if base_id.namespace in self._external:
+                    tail = True
+                continue  # dangling: the reference checks own it
+            if (
+                isinstance(base, UADataType)
+                and base.definition is not None
+                and base.definition.kind == "Structure"
+            ):
+                inherited, base_tail = self._effective_structure_fields(base, seen)
+                fields.extend(inherited)
+                tail = tail or base_tail
+        if data_type.definition is not None:
+            fields.extend(data_type.definition.fields)
+        return fields, tail
+
     def _check_structured_component_semantics(self, report: ValidationReport) -> None:
         """§7.22: what a HasStructuredComponent target exposes about its source.
 
         A scalar source (ValueRank -1) exposes structure fields: the target's
         BrowseName is the field name and its DataType and ValueRank equal the
-        field's exactly (§7.22.1).  An array source (ValueRank > 0) exposes its
+        field's exactly (§7.22.1).  The field set is the DataType's effective
+        one — a Structure's fields include the fields its HasSubtype bases
+        declare (``_effective_structure_fields``); a base lineage that cannot
+        finish leaves a name the certain fields do not carry INDETERMINATE
+        instead of an error.  An array source (ValueRank > 0) exposes its
         entries as ``<Source>[dim]…`` subvariables, one bracket group per
         dimension (§7.22.2) — a naming rule the source's own DataType cannot
         affect.  Any other rank, or — for a scalar source — a missing DataType
@@ -2311,10 +2396,12 @@ class SemanticValidator:
                 if self._is_external(data_type):
                     continue  # external endpoints stay with the reference checks
                 refined = self._resolve(data_type)
-                members = _refined_members(
-                    refined.definition if isinstance(refined, UADataType) else None
+                resolved = (
+                    self._matchable_members(refined)
+                    if isinstance(refined, UADataType)
+                    else None
                 )
-                if members is None:
+                if resolved is None:
                     report.indeterminate.append(
                         Finding(
                             "HASSTRUCTUREDCOMPONENT_INDETERMINATE",
@@ -2325,17 +2412,30 @@ class SemanticValidator:
                         )
                     )
                     continue
+                members, undecidable_tail = resolved
                 field = next((m for m in members if m.name == target.browse_name.name), None)
                 if field is None:
-                    report.errors.append(
-                        Finding(
-                            "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH",
-                            f"{target_id} is exposed as a structured component of "
-                            f"{source_id}, but the DataType {data_type} has no field named "
-                            f"{target.browse_name.name!r} (Part 3 §7.22.1)",
-                            target_id,
+                    if undecidable_tail:
+                        report.indeterminate.append(
+                            Finding(
+                                "HASSTRUCTUREDCOMPONENT_INDETERMINATE",
+                                f"{target_id} names {target.browse_name.name!r}, but the "
+                                f"DataType {data_type} of {source_id} carries no such field "
+                                "among the certain ones and its base lineage cannot finish "
+                                "(Part 3 §7.22.1)",
+                                target_id,
+                            )
                         )
-                    )
+                    else:
+                        report.errors.append(
+                            Finding(
+                                "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH",
+                                f"{target_id} is exposed as a structured component of "
+                                f"{source_id}, but the DataType {data_type} has no field named "
+                                f"{target.browse_name.name!r} (Part 3 §7.22.1)",
+                                target_id,
+                            )
+                        )
                     continue
                 if target.data_type is None:
                     report.indeterminate.append(
@@ -6123,25 +6223,6 @@ class SemanticValidator:
                 f"reduced model is semantically invalid: {report.summary()}", report
             )
         return report
-
-
-def _refined_members(
-    definition: Definition | None,
-) -> tuple[StructureField | UnionAlternative, ...] | None:
-    """The matchable fields of a refined DataType, or None when the kind is out of scope.
-
-    Structure fields and union alternatives share the attributes the §7.25-§7.27
-    matching needs (name, data type, optionality, ValueRank/ArrayDimensions); enum
-    and option-set members are not field exposures, so those kinds stay out of scope
-    and the caller reports the missing evidence instead of guessing.
-    """
-    if definition is None:
-        return None
-    if definition.kind == "Structure":
-        return definition.fields
-    if definition.kind == "Union":
-        return definition.union_alternatives
-    return None
 
 
 def _array_component_name(source_name: str, target_name: str, rank: int) -> bool:
