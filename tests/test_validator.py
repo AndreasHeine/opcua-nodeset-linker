@@ -4353,6 +4353,189 @@ class TestRefinementBridge:
         assert indeterminate
         assert "Enum" in indeterminate[0].message
 
+    def test_structured_component_matches_inherited_structure_fields(self) -> None:
+        # Part 3 structure subtyping: a Structure's effective field set includes
+        # the fields its HasSubtype bases declare (the value check collects them
+        # the same way), so a component may expose an inherited field.
+        field_type = make_data_type("Scale", 30)
+        base = make_data_type(
+            "ResultMeta",
+            9,
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField(name="ResultId", data_type=node_id(30)),),
+            ),
+        )
+        subtype = make_data_type(
+            "JoiningMeta",
+            11,
+            refs=(has_subtype_to(node_id(9)),),
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField(name="SequenceNumber", data_type=node_id(30)),),
+            ),
+        )
+
+        def source() -> UAVariable:
+            return make_variable(
+                "Reading", 1, data_type=node_id(11), refs=(std_ref(24136, node_id(20)),)
+            )
+
+        # The inherited field passes...
+        inherited = make_variable("ResultId", 20, data_type=node_id(30))
+        report = validate_model(
+            build_model([source(), inherited, base, subtype, field_type])
+        )
+        assert not any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+        # ...as does the subtype's own field...
+        own = make_variable("SequenceNumber", 21, data_type=node_id(30))
+        report = validate_model(
+            build_model([source(), own, base, subtype, field_type])
+        )
+        assert not any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+        # ...while a name outside the effective field set stays an error.
+        unknown = make_variable("Pressure", 20, data_type=node_id(30))
+        report = validate_model(
+            build_model([source(), unknown, base, subtype, field_type])
+        )
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+    def test_structured_component_external_base_is_indeterminate(self) -> None:
+        # The base lineage is undecidable when the base lives in a namespace the
+        # document does not ship: INDETERMINATE, never a guessed mismatch.
+        field_type = make_data_type("Scale", 30)
+        subtype = make_data_type(
+            "JoiningMeta",
+            11,
+            refs=(has_subtype_to(node_id(999, VENDOR_NS)),),
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField(name="Extra", data_type=node_id(30)),),
+            ),
+        )
+        source = make_variable(
+            "Reading", 1, data_type=node_id(11), refs=(std_ref(24136, node_id(20)),)
+        )
+        inherited = make_variable("ResultId", 20, data_type=node_id(30))
+        report = validate_model(
+            build_model([source, inherited, subtype, field_type]),
+            frozenset({VENDOR_NS}),
+        )
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_INDETERMINATE" for f in report.indeterminate
+        )
+        assert not any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+    def test_structured_component_standard_space_base_contributes_no_fields(self) -> None:
+        # A namespace-zero base the document does not ship is the standard
+        # space: the Structure/BaseDataType roots carry no fields, so the
+        # certain field set is the DataType's own and a name outside it stays
+        # an error — a documented limitation for subtypes of fielded standard
+        # structures validated without the core nodeset.
+        field_type = make_data_type("Scale", 30)
+        subtype = make_data_type(
+            "Endpoint",
+            11,
+            refs=(has_subtype_to(node_id(22)),),
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField(name="Extra", data_type=node_id(30)),),
+            ),
+        )
+        source = make_variable(
+            "Reading", 1, data_type=node_id(11), refs=(std_ref(24136, node_id(20)),)
+        )
+
+        own = make_variable("Extra", 20, data_type=node_id(30))
+        report = validate_model(build_model([source, own, subtype, field_type]))
+        assert not any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+        unknown = make_variable("ResultId", 20, data_type=node_id(30))
+        report = validate_model(build_model([source, unknown, subtype, field_type]))
+        assert any(
+            f.code == "HASSTRUCTUREDCOMPONENT_FIELD_MISMATCH" for f in report.errors
+        )
+
+    def test_refinement_fields_match_inherited_structure_fields(self) -> None:
+        # The same inheritance rule governs the §7.25 field matching: the bound
+        # DataType's effective field set includes its bases' fields.
+        field_type = make_data_type("Scale", 30)
+        base = make_data_type(
+            "ResultMeta",
+            9,
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField(name="ResultId", data_type=node_id(30)),),
+            ),
+        )
+        bound = make_data_type(
+            "JoiningMeta",
+            11,
+            refs=(std_ref(19846, node_id(2)), has_subtype_to(node_id(9))),
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField(name="SequenceNumber", data_type=node_id(30)),),
+            ),
+        )
+        refinement = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19815, node_id(20)),)
+        )
+
+        inherited = make_variable("ResultId", 20, data_type=node_id(30))
+        report = validate_model(
+            build_model([refinement, inherited, bound, base, field_type])
+        )
+        assert not any(
+            f.code.startswith("REFINEMENT_FIELD")
+            for f in (*report.errors, *report.indeterminate)
+        )
+
+        unknown = make_variable("Pressure", 20, data_type=node_id(30))
+        report = validate_model(
+            build_model([refinement, unknown, bound, base, field_type])
+        )
+        assert any(f.code == "REFINEMENT_FIELD_NAME_MISMATCH" for f in report.errors)
+
+    def test_refinement_fields_external_base_is_indeterminate(self) -> None:
+        # An unresolvable base lineage is missing evidence, not a name mismatch:
+        # the field target stays INDETERMINATE.
+        field_type = make_data_type("Scale", 30)
+        bound = make_data_type(
+            "JoiningMeta",
+            11,
+            refs=(std_ref(19846, node_id(2)), has_subtype_to(node_id(999, VENDOR_NS))),
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField(name="SequenceNumber", data_type=node_id(30)),),
+            ),
+        )
+        refinement = refinement_object(
+            "MyRefinement", 2, refs=(std_ref(19815, node_id(20)),)
+        )
+        field_var = make_variable("ResultId", 20, data_type=node_id(30))
+        report = validate_model(
+            build_model([refinement, field_var, bound, field_type]),
+            frozenset({VENDOR_NS}),
+        )
+        assert any(
+            f.code == "REFINEMENT_FIELDS_INDETERMINATE" for f in report.indeterminate
+        )
+        assert not any(
+            f.code == "REFINEMENT_FIELD_NAME_MISMATCH" for f in report.errors
+        )
+
     def test_subtype_restriction_matches_the_bound_datatype(self) -> None:
         field_type = make_data_type("Scale", 30)
         bound = datatype_binding(9, 2)
