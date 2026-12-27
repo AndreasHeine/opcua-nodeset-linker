@@ -46,7 +46,7 @@ PyYAML==6.0.3
 referencing==0.37.0
 rich==15.0.0
 rpds-py==2026.9.1
-ruff==0.17.3
+ruff==0.17.8
 sortedcontainers==2.4.0
 tomlkit==0.15.3
 trove-classifiers==2026.9.21.13
