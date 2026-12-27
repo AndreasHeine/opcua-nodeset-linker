@@ -42,7 +42,7 @@ pytest==9.2.0
 pytest-cov==7.1.0
 python-dateutil==4.0.0
 pytz==2026.6
-PyYAML==6.0.3
+PyYAML==6.0.5
 referencing==0.37.0
 rich==15.0.0
 rpds-py==2026.9.1
