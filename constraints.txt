@@ -31,7 +31,7 @@ mdurl==0.1.2
 mypy==2.4.1
 mypy_extensions==1.2.0
 networkx==3.7
-packaging==26.3
+packaging==26.4
 pathspec==1.1.1
 pluggy==1.7.0
 pycparser==3.12
