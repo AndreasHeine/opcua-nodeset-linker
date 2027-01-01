@@ -421,6 +421,9 @@ class SemanticValidator:
         self._check_datatype_references(report)
         self._check_data_type_definition_bases(report)
         self._check_enum_subtypes(report)
+        self._check_datatype_definition_flags(report)
+        self._check_datatype_field_flags(report)
+        self._check_optionset_subtypes(report)
         self._check_value_datatypes(report)
         self._check_method_argument_values(report)
         self._check_method_declarations(report)
@@ -3677,6 +3680,164 @@ class SemanticValidator:
                                 "ENUM_SUBTYPE_TEXT_CHANGED",
                                 f"Enumeration subtype {node.browse_name.name} changes the "
                                 f"text for base value {value}",
+                                node.node_id,
+                            )
+                        )
+
+    def _check_datatype_definition_flags(self, report: ValidationReport) -> None:
+        """Structure/Union definitions may only state flag combinations Table F.13 maps.
+
+        Part 6 F.12 (Table F.12) defines the IsUnion flag and the per-field IsOptional and
+        AllowSubTypes flags; Table F.13 lists the five combinations a DataTypeDefinition may
+        map and states that any combination without a mapping is invalid.  Only the
+        definition's own fields count: Table F.12 excludes fields inherited from a base.
+        """
+        for node in self._model.iter_nodes():
+            if not isinstance(node, UADataType) or node.definition is None:
+                continue
+            definition = node.definition
+            kind = definition.kind
+            if kind not in {"Structure", "Union"}:
+                continue
+            # A union states its members as fields and as alternatives; the parser mirrors
+            # both lists, and reading either shape also checks a hand-built definition.
+            any_optional = any(
+                field.is_optional or field.metadata.is_optional
+                for field in definition.fields
+            ) or any(
+                alternative.is_optional or alternative.metadata.is_optional
+                for alternative in definition.union_alternatives
+            )
+            any_subtypes = any(
+                field.metadata.allow_sub_types for field in definition.fields
+            ) or any(
+                alternative.metadata.allow_sub_types
+                for alternative in definition.union_alternatives
+            )
+            if any_optional and (any_subtypes or kind == "Union"):
+                report.errors.append(
+                    Finding(
+                        "DATATYPE_DEFINITION_FLAGS_UNMAPPED",
+                        f"{kind} DataType {node.browse_name.name} combines optional fields "
+                        "with subtyped values or union encoding; Table F.13 has no mapping "
+                        "for this combination of definition flags",
+                        node.node_id,
+                    )
+                )
+
+    def _check_datatype_field_flags(self, report: ValidationReport) -> None:
+        """Member flags Table F.14 forbids for non-Structure members.
+
+        IsOptional "is not specified for Enumeration, Union or OptionSet DataTypes" and
+        AllowSubTypes "is omitted for Enumeration or OptionSet DataTypes" (Part 6 F.13,
+        Table F.14).  Union alternatives may carry AllowSubTypes — Table F.13 maps
+        UnionWithSubtypedValues — but never IsOptional.
+        """
+        for node in self._model.iter_nodes():
+            if not isinstance(node, UADataType) or node.definition is None:
+                continue
+            definition = node.definition
+            if definition.kind == "Enum":
+                for value in definition.enum_values:
+                    if value.metadata.is_optional:
+                        report.errors.append(
+                            Finding(
+                                "DATATYPE_FIELD_OPTIONAL_FORBIDDEN",
+                                f"enum datatype {node.browse_name.name} marks value "
+                                f"{value.name!r} IsOptional; the flag is not specified "
+                                "for Enumeration DataTypes",
+                                node.node_id,
+                            )
+                        )
+                    if value.metadata.allow_sub_types:
+                        report.errors.append(
+                            Finding(
+                                "DATATYPE_FIELD_ALLOW_SUBTYPES_FORBIDDEN",
+                                f"enum datatype {node.browse_name.name} marks value "
+                                f"{value.name!r} AllowSubTypes; the flag is omitted "
+                                "for Enumeration DataTypes",
+                                node.node_id,
+                            )
+                        )
+            elif definition.kind == "OptionSet":
+                for option_value in definition.option_set_values:
+                    if option_value.metadata.is_optional:
+                        report.errors.append(
+                            Finding(
+                                "DATATYPE_FIELD_OPTIONAL_FORBIDDEN",
+                                f"OptionSet datatype {node.browse_name.name} marks value "
+                                f"{option_value.name!r} IsOptional; the flag is not "
+                                "specified for OptionSet DataTypes",
+                                node.node_id,
+                            )
+                        )
+                    if option_value.metadata.allow_sub_types:
+                        report.errors.append(
+                            Finding(
+                                "DATATYPE_FIELD_ALLOW_SUBTYPES_FORBIDDEN",
+                                f"OptionSet datatype {node.browse_name.name} marks value "
+                                f"{option_value.name!r} AllowSubTypes; the flag is omitted "
+                                "for OptionSet DataTypes",
+                                node.node_id,
+                            )
+                        )
+            elif definition.kind == "Union":
+                for alternative in definition.union_alternatives:
+                    if alternative.is_optional or alternative.metadata.is_optional:
+                        report.errors.append(
+                            Finding(
+                                "DATATYPE_FIELD_OPTIONAL_FORBIDDEN",
+                                f"union datatype {node.browse_name.name} marks alternative "
+                                f"{alternative.name!r} IsOptional; the flag is not "
+                                "specified for Union DataTypes",
+                                node.node_id,
+                            )
+                        )
+
+    def _check_optionset_subtypes(self, report: ValidationReport) -> None:
+        """OptionSet subtypes repeat every bit of their supertype (Part 3 §8.40).
+
+        A subtype may refine the semantics of a bit and may add bits of its own, but each
+        entry of the supertype's OptionSetValues must be repeated or refined, so a bit the
+        supertype defines may not go missing.  The semantic half of "repeated or refined"
+        is not checkable from the document, and the length-stability rule needs the
+        OptionSetLength Property, which the model does not carry.
+        """
+        for node in self._model.iter_nodes():
+            if (
+                not isinstance(node, UADataType)
+                or node.definition is None
+                or node.definition.kind != "OptionSet"
+            ):
+                continue
+            child_bits = {item.value for item in node.definition.option_set_values}
+            for base_id in self._bases_of(node):
+                base = self._resolve(base_id)
+                if base is None:
+                    if self._is_external(base_id):
+                        report.indeterminate.append(
+                            Finding(
+                                "OPTIONSET_SUBTYPE_INDETERMINATE",
+                                f"cannot check OptionSet bit inclusion against external "
+                                f"base {base_id}",
+                                node.node_id,
+                            )
+                        )
+                    continue
+                if (
+                    not isinstance(base, UADataType)
+                    or base.definition is None
+                    or base.definition.kind != "OptionSet"
+                ):
+                    continue
+                for value in base.definition.option_set_values:
+                    if value.value not in child_bits:
+                        report.errors.append(
+                            Finding(
+                                "OPTIONSET_SUBTYPE_VALUE_MISSING",
+                                f"OptionSet subtype {node.browse_name.name} does not repeat "
+                                f"or refine bit {value.value} of base "
+                                f"{base.browse_name.name}",
                                 node.node_id,
                             )
                         )
