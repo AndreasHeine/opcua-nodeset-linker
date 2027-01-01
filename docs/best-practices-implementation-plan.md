@@ -12,7 +12,7 @@ do not point at today's files. What the code does per clause today is tracked in
 [semantic-diff.md §5](semantic-diff.md).
 
 * Analysis that produced this plan: [best-practices-alignment.md](best-practices-alignment.md)
-* Source text of the paper: `docs/OPC-11030-v1.03.03.md` (v1.03.03, published 2026-03-23) — cited below
+* Source text of the paper: `docs/spec/OPC-11030-v1.03.03.md` (v1.03.03, published 2026-03-23) — cited below
   as `§3.2.5` etc. It is a whitepaper ("highly recommended"), **not** a conformance spec: every finding
   is advisory, and the paper is republished more often than the base specs, so rule ids must be
   version-tolerant (never hardcode a clause number into a user-facing error message only).

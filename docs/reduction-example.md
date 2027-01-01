@@ -1,7 +1,7 @@
 # Reduction Example
 
-The two fixtures in `tests/data` contribute 71 unique nodes: 53 in `ua_base.xml` and
-18 in `machinery.xml`. Both are reduced; neither is automatically kept intact.
+The two fixtures in `tests/data` contribute 80 unique nodes: 58 in `ua_base.xml` and
+22 in `machinery.xml`. Both are reduced; neither is automatically kept intact.
 
 ```yaml
 nodesets:
@@ -14,8 +14,8 @@ roots:
 output: out/reduced.xml
 ```
 
-The precise default traversal retains 51 nodes in STRICT (28.2% reduction) and
-49 in RUNTIME (31.0%), with no external models configured.
+The precise default traversal retains 60 nodes in STRICT (25.0% reduction) and
+58 in RUNTIME (27.5%), with no external models configured.
 
 The selected type pulls its bases, declarations and variable datatypes. The second root
 pulls its interface, method, arguments and their dependencies. JobDataType retains its

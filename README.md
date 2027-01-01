@@ -419,13 +419,15 @@ CUSTOM-retained nodes also have closure reasons and their dependencies are trave
 
 ## Validation
 
-Linking validates the reduced subset against the loaded sources with nine core semantic checks:
-reference targets, reference type declarations, type definitions, datatype references,
-ReferenceType hierarchy, subtype hierarchy including cycles, encoding references (the standard
-`Default Binary/XML/JSON` objects are accepted), namespace links (a required model that was not
-loaded is a warning), and namespace subset markers. **Errors block the run** — an invalid NodeSet
-is never written; warnings are shown and the export proceeds. A separate external-dependency
-check reports whether external models are declared, loaded, used, and versioned.
+Linking validates the reduced subset against the loaded sources with the semantic checks implemented
+in `validator/semantic.py`: reference targets, modelling rules and their overrides, reference-type
+and type declarations, ReferenceType and subtype hierarchies including cycles, datatype references
+and datatype-definition constraints (definitions, fields, enums, OptionSets), method and variable
+attribute constraints, encoding references (the standard `Default Binary/XML/JSON` objects are
+accepted), namespace links (a required model that was not loaded is a warning), model metadata and
+versions, namespace subset markers, and external-dependency diagnostics. **Errors block the run** —
+an invalid NodeSet is never written; warnings are shown and the export proceeds. A separate
+external-dependency check reports whether external models are declared, loaded, used, and versioned.
 
 A target this file does not contain is accepted **only** when it belongs to a model listed under
 `external:`; a reference into any other missing namespace is an error. Four warnings describe the
@@ -433,8 +435,8 @@ dependency itself: `EXTERNAL_MODEL_UNUSED`, `EXTERNAL_MODEL_NOT_DECLARED`,
 `EXTERNAL_MODEL_NOT_LOADED` and `EXTERNAL_MODEL_VERSION_UNKNOWN`.
 
 `nodeset-linker validate <file>` checks a written file on its own: without the source documents
-the subset-marker check has nothing to compare against, so that command runs the eight model
-checks. A `RequiredModel` whose declarations are not in the file is read as an external dependency:
+the subset-marker check has nothing to compare against, so that command runs the same model checks
+minus that comparison. A `RequiredModel` whose declarations are not in the file is read as an external dependency:
 references into it are accepted, references into a namespace the file neither contains nor declares
 are errors. It prints `validation passed - no findings` and exits non-zero on any error. Adding
 `--schema tests/data/schema/UANodeSet.xsd` *also* validates the XML against the schema and prints
@@ -645,6 +647,8 @@ applied, how many nodes depend on it:
 {
   "schema_version": "1.0",
   "old": "old.xml", "new": "new.xml",
+  "paper": "OPC 11030 v1.03.03 — Best Practices for Companion Models",
+  "validated": false,
   "summary": {"old_nodes": 18, "new_nodes": 18, "added_nodes": 1, "removed_nodes": 1,
               "modified_nodes": 0, "renumbered_nodes": 0, "breaking_changes": 1,
               "advisory_changes": 2, "advisory_nodes": 1, "info_nodes": 3,
@@ -655,7 +659,9 @@ applied, how many nodes depend on it:
 }
 ```
 
-Keys are only ever added, never dropped or renamed, and `"schema_version"` says which shape a
+`validated` is `true` only when the inputs were semantically validated (with `--validate`) and
+passed; every renderer marks a report whose inputs were not validated. Keys are only ever added,
+never dropped or renamed, and `"schema_version"` says which shape a
 consumer is reading. A split-export bundle's `manifest.json` carries its own `"schema_version"`
 for the same reason. The published schemas are included in the package:
 [diff report](src/nodeset_linker/data/diff-report.schema.json) and
@@ -749,9 +755,10 @@ how to report a vulnerability.
   BREAKING or the reverse) when a clause demands it; that changes what gates, so it ships in a minor
   and is listed in the CHANGELOG under "Changed". Rule ids and clause citations stay the same.
 - **Exit codes.** `0` means nothing gated, `1` any failure — this is the stable contract.
-  `--exit-codes-v2` (2 usage, 3 breaking, 4 advisory, 5 release verdict) is opt-in; it becomes the
-  default in 1.0, and the legacy `1` stays available as `--exit-codes-v1` for that major release so a
-  pipeline that parses `1` can migrate.
+  `--exit-codes-v2` (2 usage, 3 breaking, 4 advisory, 5 release verdict) is opt-in; it will become the
+  default in 1.0, and the legacy `1` will stay available as a `--exit-codes-v1` flag for that major
+  release so a pipeline that parses `1` can migrate. Today only `--exit-codes-v2` exists;
+  `--exit-codes-v1` is planned for 1.0, not implemented yet.
 - **JSON keys are additive.** A key is never renamed or removed in a minor release; the report payload
   on stdout is byte-for-byte reproducible for the same input, and failure records go to stderr.
 - **Library API.** Public functions in `nodeset_linker` keep their signature through a minor release;
@@ -787,15 +794,11 @@ known gaps and roadmap. The [UI concept](docs/ui-concept.md) proposes a browser-
 guided, mobile-first interface — preview tier in JS, exported artifact and CI verdict from the
 Python engine.
 The diff's breaking-change rules derive from the OPC UA best-practices whitepaper (OPC 11030,
-source text in `docs/OPC-11030-v1.03.03.md`); each finding cites its clause, and
+source text in `docs/spec/OPC-11030-v1.03.03.md`); each finding cites its clause, and
 `docs/best-practices-alignment.md` reconciles every clause of that paper against the implemented
 verdict (aligned / stricter / looser / not checked), while
 `docs/best-practices-implementation-plan.md` records the completed work packages and historical
-pre-implementation analysis. A
-clickable mockup of that interface: `docs/ui-mockup-browser.html` (a wizard you can drive entirely
-in the browser: import real `UANodeSet` files, configure roots/mode/external models, analyse,
-explain, diff, download the reduced NodeSet — simplified against the Python engine).
-`docs/UI-Mockup1.png` … `docs/UI-Mockup7.png` are the screens of that wizard, one per step.
+pre-implementation analysis.
 
 ```
 nodeset_linker/          # the package; tests live at the repository root

@@ -35,7 +35,7 @@ roots:
 output: out/reduced.xml
 ```
 
-The two input documents declare 71 nodes in total. The roots select a controller type and a
+The two input documents declare 80 nodes in total. The roots select a controller type and a
 Machinery instance. The second root uses a namespace URI rather than `ns=1`: namespace indexes
 belong to individual documents and may differ between NodeSets.
 
@@ -53,17 +53,16 @@ Run analysis first. This reports what would be retained without writing an outpu
 nodeset-linker analyze examples/config.yaml
 ```
 
-For the included example, the statistics report shows:
+For the included example, the analyze summary shows:
 
 ```text
-original_nodes: 71
-retained_nodes: 51
-removed_nodes: 20
-reduction_percent: 28.2
+nodes: 80 declared → 60 retained / 20 removed / 0 external
+reduction: 25.0%
 ```
 
-With external dependencies, `external_nodes` is shown separately and is not included in
-`removed_nodes`. The counts satisfy
+The `stats` report carries the same numbers under `original_nodes`, `retained_nodes`,
+`removed_nodes` and `reduction_percent`. With external dependencies, `external_nodes` is shown
+separately and is not included in `removed_nodes`. The counts satisfy
 `original_nodes = retained_nodes + removed_nodes + external_nodes`, and the reduction percentage
 is `removed_nodes / (original_nodes - external_nodes) * 100` (zero for an empty baseline).
 Retained counts include nodes added by CUSTOM rules; removed counts include successful exclusions.
@@ -105,7 +104,7 @@ mutually exclusive; old configurations keep their existing behavior.
 ```yaml
 export:
   mode: split
-  directory: out
+  directory: out/split
 
 external:
   - http://opcfoundation.org/UA/
@@ -113,7 +112,7 @@ external:
 
 For the small fixtures, choose a Machinery-owned root such as `browseName=JobDataType`
 when externalizing UA. A root whose own NodeId belongs to an external model is rejected.
-This configuration produces `out/Machinery.xml` and `out/manifest.json`.
+This configuration produces `out/split/Machinery.xml` and `out/split/manifest.json`.
 The complete example is [examples/config_split.yaml](../examples/config_split.yaml).
 
 Use an absent or empty output directory. A non-empty directory is refused, including one
@@ -231,9 +230,10 @@ specification (§4), the optional-field limit and the AllowSubTypes/optional com
 Structure (§7.9), mandatory self-containing declarations (§7.10), `NamespaceIndex` values written
 into text (§13.3), and extra fields on audit-event subtypes (§15). Every finding is advisory or
 information and prints the rule slug it came from; none of them change the exit code, because a
-best-practice violation is not a modelling error. The rule slugs are the ones the diff report uses
-too, so `BP-Naming-PascalCase` names one rule in both places. The Python entry point is
-`lint_model(model)` from `nodeset_linker.lint`, which returns a `LintReport`.
+best-practice violation is not a modelling error. The lint slug vocabulary is mostly distinct
+from the diff report's — the two registries share only `BP-Naming-PascalCase` and
+`BP-Filename-Convention` — so a lint slug does not necessarily name a diff rule. The Python
+entry point is `lint_model(model)` from `nodeset_linker.lint`, which returns a `LintReport`.
 
 Inspect the exported node and namespace counts with:
 
@@ -302,6 +302,7 @@ Summary
   nodes: 18 → 18
   added: 1   removed: 1   modified: 0
   breaking: 1
+  release verdict: breaking changes require review
   total impact: 1 node
 
 Removed nodes
@@ -363,6 +364,7 @@ Summary
   nodes: 18 → 18
   added: 1   removed: 1   modified: 0
   breaking: 1
+  release verdict: breaking changes require review
   advisory: 2
   waived: 1
 ```

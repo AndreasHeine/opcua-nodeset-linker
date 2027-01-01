@@ -49,10 +49,10 @@ nodeset-linker explain --node JobStateEnum config.yaml  # Why is this node in th
 nodeset-linker analyze config.yaml  # Dry run without writing
 ```
 
-- **4 reduction modes:** `STRICT` (roots only), `OPTIONAL_AWARE` (also optional declarations), `RUNTIME` (for instantiable types), `CUSTOM` (wildcard matching)
+- **4 reduction modes:** `STRICT` (keeps every mandatory and optional declaration the closure reaches), `OPTIONAL_AWARE` (same retention as `STRICT`, plus dependency classification), `RUNTIME` (can omit explicit optional declarations), `CUSTOM` (configured `retain:`/`exclude:` rules)
 - **Externalization:** Declares OPC UA Core or DI as `external:` → References remain, declarations are omitted
 - **Traceability:** Every node in the output is justified with a dependency chain
-- **In the example:** 7 Companion Specs → 1110 nodes in 8 namespaces, all dependencies resolved
+- **In the example:** 7 Companion Specs → 1110 nodes in 7 namespaces, all dependencies resolved
 
 ### B. Validation without Server (`validate`)
 
@@ -60,8 +60,8 @@ nodeset-linker analyze config.yaml  # Dry run without writing
 
 **Solution:**
 ```bash
-nodeset-linker validate reduced.xml --schema
-nodeset-linker validate reduced.xml --best-practices  # 25 additional OPC-11030 rules
+nodeset-linker validate reduced.xml --schema tests/data/schema/UANodeSet.xsd
+nodeset-linker validate reduced.xml --best-practices  # advisory best-practice review (27 checks)
 ```
 
 **Validation scope** (all without server):
@@ -70,8 +70,8 @@ nodeset-linker validate reduced.xml --best-practices  # 25 additional OPC-11030 
 - Reference type and subtype hierarchies (including cycle detection)
 - Namespace links and subset markers (§11.2 OPC-11030)
 - External dependencies (`RequiredModel`)
-- **Best Practices** (25 lint rules per OPC-11030):
-  - Recursive mandatory fields (609 occurrences in demo export — no server shows this as an error!)
+- **Best Practices** (27 lint checks — 25 cite OPC 11030 clauses, 2 are supplemental):
+  - Recursive mandatory fields (426 occurrences in the demo3 export — no server shows this as an error!)
   - Naming conventions, browse-path collisions
   - CU and profile declarations, deprecation traces (§14.2/§14.3)
   - Version consistency (`Version` vs `ModelVersion`)
@@ -92,14 +92,14 @@ nodeset-linker diff v1.xml v2.xml --impact --json > diff.json
 nodeset-linker diff v1.xml v2.xml --release-verdict --baseline baseline.json
 ```
 
-**Classification** (113 rules, each with severity, rule ID, clause):
+**Classification** (111 stable rule ids, each with severity, rationale and clause):
 - `BREAKING`: Breaks existing clients (e.g., fields removed, DataType changed)
 - `ADVISORY`: Should be noted, doesn't break (e.g., optional field added, node renamed)
 - `INFO`: Transparent change (e.g., re-indexing, reordering)
 
 **For each change, reported:**
 - What changed (node ID, old/new declaration)
-- Why it changed (rule ID: `BP-FieldOrder-Changed`, `BP-DataType-Changed`)
+- Why it changed (rule ID: `BP-FieldOrder-Encoding`, `BP-DataType-Immutable`)
 - Which clause of the spec forbids or allows it (e.g., §3.2.4 "Field order immutable")
 - Impact: How many downstream nodes are affected?
 - Namespace metadata: `Version`, `ModelVersion`, `PublicationDate`, `RequiredModel` (SemVer-aware)
@@ -120,11 +120,9 @@ nodeset-linker diff v1.xml v2.xml --release-verdict --baseline published-version
 ## 4. What It Cannot Do Yet (But Could)
 
 **Medium-term expandable:**
-1. **Split-bundle support for validation** — today only for `diff`; goal: namespace exports are releases, not files
-2. **Live-server comparison** (optional `asyncua` extra) — compare a running server's address space against NodeSet
-3. **AI integration as pipeline step** — transform JSON report into changelog; each point traceable (node ID, rule, clause)
-4. **Distinguishable exit codes** — pipeline can differentiate "breaking" from "advisory" from "baseline unknown"
-5. **Facets and feature-sets** — not covered today, but extensible within OPC UA
+1. **Live-server comparison** (optional `asyncua` extra) — compare a running server's address space against NodeSet
+2. **AI integration as pipeline step** — transform JSON report into changelog; each point traceable (node ID, rule, clause)
+3. **Facets and feature-sets** — not covered today, but extensible within OPC UA
 
 ---
 
@@ -136,7 +134,7 @@ Control System Editors (TIA-Portal, Studio 5000, CodeSys) manage millions of nod
 |----------|-------|------------|
 | **Validate model upgrade** | Manual against docs, errors possible | `diff v1 v2 --impact` shows all breaking changes with node impact |
 | **Verify dependency closure** | With stack/server or hope | `validate --best-practices` checks in build before facilities deploy |
-| **Model reduction** | Manual + hand tests | `link` with `--retain` and `--external` is declarative and justified |
+| **Model reduction** | Manual + hand tests | `link` against a `config.yaml` whose `roots`, `mode` and `external:` blocks are declarative and justified |
 | **Release notes** | Hand work or XML-diff parsing | `diff --markdown` delivers structured changelogs, `--json` input for AI-generated changelogs |
 | **Enforce versioning policy** | Hope/review | `diff --release-verdict` blocks breaking releases without new namespace |
 
@@ -191,10 +189,10 @@ Most OPC UA tools work at the XML level. This tool builds a **semantic dependenc
 ### B. Validation Without Server
 
 No other tool can **offline** check:
-- Recursive mandatory fields (609 occurrences in demo export — **not a single server catches this at instantiation!**)
+- Recursive mandatory fields (426 occurrences in the demo3 export — **not a single server catches this at instantiation!**)
 - Browse-path collisions across namespaces
 - CU membership and profile consistency
-- Compliance with 25 OPC-11030 rules
+- Compliance with the OPC 11030 lint checks
 
 All without stack, without client, without network.
 
@@ -218,29 +216,39 @@ This is the only tool that can automatically answer "can I publish this?"
 
 ### E. AI-Ready Reports
 
-The JSON report is structured:
+The JSON report is structured — a real entry from the demo4 fixture (the full contract lives in
+[semantic-diff.md §4](semantic-diff.md)):
 ```json
 {
   "schema_version": "1.0",
-  "paper": "OPC-11030-v1.03.03",
+  "old": "examples/demo4/original.xml",
+  "new": "examples/demo4/modified.xml",
+  "paper": "OPC 11030 v1.03.03 — Best Practices for Companion Models",
+  "validated": false,
   "summary": {
-    "added": 5,
-    "removed": 2,
-    "breaking_changes": 3,
-    "advisory_changes": 7
+    "old_nodes": 1110, "new_nodes": 1109,
+    "added_nodes": 0, "removed_nodes": 1, "modified_nodes": 5,
+    "renumbered_nodes": 0, "breaking_changes": 6, "advisory_changes": 0,
+    "advisory_nodes": 0, "info_nodes": 0, "namespace_changes": 1,
+    "identical": false, "waived_changes": 0
   },
-  "findings": [
+  "breaking_changes": [
     {
-      "node_id": "ns=2;i=1234",
-      "change_kind": "DataTypeChanged",
-      "rule_id": "BP-DataType-Changed",
-      "clause": "§3.2.11",
-      "severity": "BREAKING",
-      "impact": 78
+      "label": "ManufacturerUri",
+      "node_id": "nsu=http://opcfoundation.org/UA/Machinery/;i=6007",
+      "reason": "Variable removed",
+      "affected_nodes": 494,
+      "breaking": true,
+      "severity": "breaking",
+      "rule_id": "BP-Declaration-Removed-Optional",
+      "rationale": "An optional InstanceDeclaration was removed (§3.2.16): a consumer that browsed the optional declaration now finds nothing, even though it was optional.",
+      "clause": "3.2.16"
     }
   ]
 }
 ```
+Plus matching `added_nodes`, `removed_nodes`, `modified_nodes`, `renumbered_nodes`,
+`namespace_changes` and `advisory_changes` arrays.
 
 A language model can generate changelogs from this; the statements are verifiable (rule ID, node, impact).
 
@@ -293,9 +301,7 @@ The tool **does not start a server** and does not instantiate an address space:
 - Live-server comparison is on the roadmap (`--live-server`)
 
 Additional open points (see `docs/semantic-diff.md`):
-- Split-bundle support for `validate`/`stats` (today only for `diff`)
 - Facets and feature-sets (extensible, not in current state)
-- Distinguishable exit codes per error class (in backlog)
 
 All intentionally designed that way, not "not yet implemented".
 

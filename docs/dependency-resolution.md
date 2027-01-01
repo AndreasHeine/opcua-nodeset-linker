@@ -7,9 +7,9 @@ instances of shared types, and subtypes.
 
 ## Roots
 
-Selectors accept NodeIds (prefer `nsu=<namespace URI>`), browse-name globs, namespace URIs,
-and `typeDefinition=`. A namespace selector selects all its declarations; a type-definition
-selector selects the type and its instances. Unmatched selectors fail.
+Selectors accept NodeIds (prefer `nsu=<namespace URI>`), server-qualified `expandedNodeId=` ids,
+browse-name globs, namespace URIs, and `typeDefinition=`. A namespace selector selects all its
+declarations; a type-definition selector selects the type and its instances. Unmatched selectors fail.
 Document-local `ns=` indexes are ambiguous across inputs: use URI identities.
 
 CUSTOM retain rules seed additional closures, including the added nodes' dependencies and

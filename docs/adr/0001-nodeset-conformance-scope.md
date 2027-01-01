@@ -10,7 +10,7 @@
 
 „100 % OPC-UA-konform“ ist ohne Spezifikationsedition und Prüfbereich nicht prüfbar. OPC UA besteht aus mehreren Parts mit unabhängig versionierten Ausgaben. XSD-Konformität weist nicht automatisch semantische Konformität nach; die Validierung eines statischen Nodesets ist außerdem keine Runtime-/Serverkonformitätsprüfung.
 
-Der Repository-Stand enthält ein gebündeltes `UANodeSet.xsd` mit `Model Version 1.05.04` und `PublicationDate 2024-12-01`. Die Paketdatei und das Testfixture haben SHA-256 `633289e6cf4a58c6636bcc6fae9bd31afe8c6f475cdc2555cd3d2679c94529c7`. Das XSD stammt laut Dateiheader aus dem OPC Foundation `UA-Nodeset`-Repository. Der Repository-Gitlink für dieses Submodule ist `2173932ca3cf71d23488a0c3412e6beb2297683d`.
+Der Repository-Stand enthält ein gebündeltes `UANodeSet.xsd` mit `Model Version 1.05.04` und `PublicationDate 2024-12-01`. Die Paketdatei und das Testfixture haben SHA-256 `9d0630ed627ea5da98fc21623a9a79fe59e1e28e74aa99c4e2d919c0b46ef478`. Das XSD stammt laut Dateiheader aus dem OPC Foundation `UA-Nodeset`-Repository. Der Repository-Gitlink für dieses Submodule ist `2173932ca3cf71d23488a0c3412e6beb2297683d`.
 
 Die offiziellen OPC-Referenzseiten wurden am 2026-12-20 geprüft. Sie listen für den relevanten Modell-/Nodeset-Bereich die folgenden aktuellen Ausgaben:
 

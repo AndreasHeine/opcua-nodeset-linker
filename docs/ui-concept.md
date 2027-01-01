@@ -7,20 +7,20 @@ reviews analysis and diff, and downloads the reduced NodeSet — no server, no i
 The UI is a **guided process**, not a dashboard: every step states what is missing before the next
 step is possible, and nothing dead-ends (a failed import shows a diagnosis, not a blank screen).
 
-Status: **concept / design proposal**. The browser app is not built. The operable reference is
-[`ui-mockup-browser.html`](ui-mockup-browser.html) — a German wizard with real browser file import,
-live closure, validation, diff and Blob downloads. This document describes that shape as the primary
-design; the committed screens `UI-Mockup1.png` … `UI-Mockup7.png` (one per wizard step, §4.1) remain
-as the visual design probe.
+Status: **concept / design proposal**. The browser app is not built; this document is the design
+reference and specifies the whole shape as text: a German wizard with real browser file import, live
+closure, validation, diff and Blob downloads, one screen per wizard step (§4.1). An earlier operable
+mockup and its seven screen captures were removed from the repository; nothing below points at files
+that no longer exist.
 
-The **CLI half of this concept is implemented** (branch `ux/cli-improvements`): the guided summaries,
-the closing status line, the detail levels, the report modes, the previews and the onboarding listed
-in §2.2. The UI is therefore a *renderer for an existing contract*, not a new design — §2.2 is the
+The **CLI half of this concept is implemented** (shipped on `main`): the guided summaries, the
+closing status line, the detail levels, the report modes, the previews and the onboarding listed in
+§2.2. The UI is therefore a *renderer for an existing contract*, not a new design — §2.2 is the
 parity list to keep in sync whenever a CLI behaviour changes.
 
-The mockup parses XML in JavaScript on purpose. That is allowed here as a **preview tier** — see §2
-for the engine boundary that keeps the Python engine authoritative for the exported artifact and for
-CI. It is a usability probe, not the production frontend.
+Client-side XML parsing is allowed here only as a **preview tier** — see §2 for the engine boundary
+that keeps the Python engine authoritative for the exported artifact and for CI. A preview is a
+usability aid, never the production frontend.
 
 ---
 
@@ -78,7 +78,7 @@ What each tier may decide. The preview tier must never produce an artifact:
 | Root selector resolution | yes | yes |
 | Closure / retained set / reduction counts | yes, approximate (subset of rules) | yes, definitive |
 | Validation errors and warnings | yes, advisory | yes, blocking gate for export |
-| Semantic diff and impact | yes, current mockup rules | yes, `SemanticDiff` + `apply_impact` |
+| Semantic diff and impact | yes, a subset of the engine rules | yes, `SemanticDiff` + `apply_impact` |
 | Exported NodeSet, manifest, SHA-256 | **no** — downloads only after the authority run | yes |
 | Release note Markdown/HTML | no | yes (`render.markdown_text`, `render.html_text`) |
 | Result state (`Status:` line) and exit reason | advisory only | yes — `cli/main.py::_render_status` |
@@ -107,9 +107,9 @@ run must use the same words, the same detail level and the same verdict.
 
 | CLI behaviour | Where | UI counterpart |
 | --- | --- | --- |
-| Closing result line: `Status: PASSED` / `PASSED WITH WARNINGS` / `FAILED` / `REVIEW REQUIRED` / `BLOCKED` | every console command (`analyze`, `link`, `diff`, `validate`, `stats`, `explain`) | the gate line (§3) and the diff banner (§3.7) use exactly these five states, localized |
+| Closing result line: `Status: PASSED` / `PASSED WITH WARNINGS` / `FAILED` / `INDETERMINATE` / `REVIEW REQUIRED` / `BLOCKED` | every console command (`analyze`, `link`, `diff`, `validate`, `stats`, `explain`); `INDETERMINATE` is validate-only, `REVIEW REQUIRED`/`BLOCKED` the diff gate | the gate line (§3) and the diff banner (§3.7) use the same state words, localized |
 | Exit codes: legacy `1`; opt-in `--exit-codes-v2` → 0 success, 2 input/usage, 3 breaking, 4 advisory, 5 release verdict | `diff --exit-codes-v2` | the app shows the *reason*, not the number; a `serve`/WASM run returns the same five states |
-| Detail levels: `--quiet` = one result line; default = concise; `--verbose` = namespace report + dependency tree | `analyze`, `link` | single-line toast / default screen / collapsible detail pane — one tier each |
+| Detail levels: `--quiet` = one result line; `analyze --verbose` adds the namespace report + dependency tree; a global `--verbose` prints library log records on stderr for any command | `analyze`, `link`; the group option | single-line toast / default screen / collapsible detail pane — one tier each |
 | Report modes: `--summary-only` (console *and* JSON), `--show-values` reveals raw `<Value>` XML | `diff` | headline banner alone; instance values expand on request; JSON keeps full values |
 | Machine formats stay clean — `Status:` never appears in JSON, Markdown or HTML | `diff --json\|--markdown\|--html` | exported artifacts carry no UI chrome |
 | Progress: spinner only on an interactive terminal; plain lines when piped | `analyze`, `link` | per-file progress ("3/12 Dateien geparst"), never spinner-only (§5) |
@@ -124,7 +124,7 @@ run must use the same words, the same detail level and the same verdict.
 The UX review asked for a four-line final block — `Status` / `Operation` / `Artifacts` / `Next`. The
 CLI now ships all four: a headline block (the operation and its counters), the `wrote` artifact lines,
 a `Next` section, and a closing `Status:` line — on every console command. The UI renders the same
-four lines from the same parts and keeps the CLI's five state words:
+four lines from the same parts and keeps the CLI's closing state words:
 
 | Line | Source in the CLI | Rendered by the UI |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ recovery hint: "Kein Knoten passt zu 'Nope'" plus the two forms that do work —
 full `nsu=…;i=…` NodeId when a BrowseName is reused across namespaces (§2.2).
 
 ### 3.3 Step 3 — Roots
-Chip input with the selector grammar `browseName=`, `nodeid=`, `namespaceUri=`, `typeDefinition=`.
+Chip input with the selector grammar `browseName=`, `nodeid=`, `expandedNodeId=`, `namespaceUri=`, `typeDefinition=`.
 Each chip resolves against the merged namespace-Uri table and shows *gelöst* or a reason:
 *deutlich mehrere Knoten — mit NodeId auflösen*, *keine Übereinstimmung*, or
 *ns=-Index ist dokument-lokal — nodeid= mit nsu=… verwenden*. Document-local `ns=` is rejected as
@@ -205,9 +205,9 @@ other.
 * **Export mode** — merged single file vs split per namespace (applied in step 8).
 * **Policy preview** — the target is four numbers per run, as the review asked: nodes retained by a
   retain rule, nodes excluded, excluded nodes *repaired* because a mandatory dependency pulled them
-  back, and exclude rules that matched nothing. `RetentionEngine.policy_preview()` currently reports
-  the mode and `rules_matched` only (§12), so the rule rows show a hit count but not the repair or
-  no-match counts yet.
+  back, and exclude rules that matched nothing. `RetentionEngine.policy_preview()` reports
+  `added_by_custom`, `excluded`, `dropped` and `rules_matched`, so the rule rows show a hit count;
+  the repair and no-match counts are not computed yet (§12).
 
 ### 3.5 Step 5 — Analyse
 * **Stat tiles**: original → retained → removed → reduction %, external nodes as a separate
@@ -295,8 +295,8 @@ Touch rules:
 
 ### 4.1 Wireframes
 
-The rendered screens of the mockup are committed as `docs/UI-Mockup1.png` … `docs/UI-Mockup7.png`,
-one per wizard step; the ASCII sketches below are the layout contract they must keep.
+The earlier mockup shipped one rendered screen per wizard step; its PNGs were removed with it. The
+ASCII sketches below are the layout contract the implementation must keep.
 
 Phone (~360 px), step 2 Import:
 
@@ -354,7 +354,7 @@ not implementation details:
   elements; after the authority run, keep the semantic nodes and release the DOM (§5 roadmap).
 * **Parse off the main thread** — parsing and closure in a worker; a tens-of-MB UA base must not
   freeze the wizard.
-* **Bounded views** — graph ≤ 60 visible nodes in the mockup, ≤ 300 in production, namespace-scoped;
+* **Bounded views** — graph ≤ 60 visible nodes in the earlier mockup, ≤ 300 in production, namespace-scoped;
   lists paginated, warnings capped.
 * **Persist only configuration** — IndexedDB stores workspace configs, roots, modes, rules, baselines
   — never the imported XML; the user re-imports files, keeping memory and privacy bounded.
@@ -366,7 +366,7 @@ not implementation details:
 
 ## 6. Design system
 
-**Tokens (CSS custom properties, as used in the mockup):**
+**Tokens (CSS custom properties):**
 
 ```css
 --bg, --bg-elevated, --fg, --muted, --border
@@ -413,7 +413,7 @@ states, toast + inline form errors.
 
 ## 8. Internationalization
 
-German is the mockup's surface; production ships `en`/`de` with English default. OPC UA terms stay
+German is the design's surface language; production ships `en`/`de` with English default. OPC UA terms stay
 untranslated (BrowseName, NodeClass, ModellingRule). Strings live in a flat dictionary keyed by
 finding **rule id**, so a localized UI sentence, a localized release note and the CI message share one
 identity. Gate texts are short and imperative, and name the next action.
@@ -431,7 +431,7 @@ Two things must survive without the app:
    (a "Bericht laden" entry in step 1/7) to re-render findings offline after the CI job and after a
    hosted workspace expired. `--json --summary-only` is the small dashboard payload (header and
    counts only); the reload entry accepts either payload, and a summary-only one re-renders the banner
-   without findings. The mockup downloads JSON today but does not reload it yet — roadmap.
+   without findings. Report reload is not built yet — roadmap.
 
 ## 10. Suggested stack
 
@@ -450,21 +450,21 @@ Two things must survive without the app:
 
 | Phase | Scope | Notes |
 | --- | --- | --- |
-| P0 | Wizard shell + steps 1–4 and 5 with the JS preview tier | The browser mockup already proves the flow and the gate rules; the previews the chips and rule rows need already exist in the engine (§2.2). |
+| P0 | Wizard shell + steps 1–4 and 5 with the JS preview tier | The earlier browser mockup proved the flow and the gate rules; the previews the chips and rule rows need already exist in the engine (§2.2). |
 | P1 | Explain + Roots resolution parity, diagnosis panel | Highest user value: explains retention. `RootResolver.preview` and the concise config/explain errors are done CLI-side, so this is rendering, not design. |
-| P2 | Authority tier (WASM or `serve`) for validation, diff and export | Preview becomes advisory; artifact and CI verdict come from Python. The status line and the five exit states (§2.2) are the transport contract. |
+| P2 | Authority tier (WASM or `serve`) for validation, diff and export | Preview becomes advisory; artifact and CI verdict come from Python. The status line and its closing states (§2.2) are the transport contract. |
 | P3 | Diff screen: rule ids, impact, waive allow-list, renumbering, metadata deltas | Severity-first layout, namespace-grouped impact and value gating already shipped CLI-side; the roadmap items in `docs/semantic-diff.md` remain. |
 | P4 | Graph view (namespace-scoped, capped, layout off main thread) | Expensive; after scoping exists. |
 | P5 | Persistence (IndexedDB), baselines, JSON report reload, hosted mode | Multi-spec registry workflows and PR comments. |
 
-## 12. Known gaps of the current mockup (deliberate, not design flaws)
+## 12. Known gaps (deliberate, not design flaws)
 
 * Preview rules are a subset of the Python engine: no renumbering pairing, no version/`RequiredModel`
   metadata diff, no `<Extensions>`/RolePermissions comparison, impact by label not identifier.
 * Waives are shown but not persisted. The CLI has the file form (`diff --waiver-file waivers.json`,
-  `{rule, namespace?, node?, reason}`) and `--accept-breaking`; the mockup has neither, so the UI
+  `{rule, namespace?, node?, reason}`) and `--accept-breaking`; a preview build has neither, so the UI
   cannot produce a waiver file a reviewer can commit, and a *Brechend* confirmation is display-only.
-* No bundle/manifest import in step 7 — only single files today, even though the CLI compares a
+* No bundle/manifest import in step 7 — only single files in the preview tier, even though the CLI compares a
   split-export bundle (`manifest.json` or its directory) as the model it replaced.
 * Graph capped at 60 nodes, no neighbour expansion; no SHA-256 on artifacts.
 * German only; no report reload; parsing runs on the main thread.
@@ -474,8 +474,8 @@ Two things must survive without the app:
   warnings into failures — relevant for subset and external-model warnings (§3.5).
 * Root preview reports matches, not counts or overlaps: a bare `browseName=` that matches hundreds, or
   two roots covering the same subtree, is not surfaced (§3.3).
-* Policy preview gives mode and `rules_matched` only; the repaired-by-mandatory-dependency and
-  matched-nothing counts the screen promises are not computed (§3.4).
+* Policy preview reports `added_by_custom`, `excluded`, `dropped` and `rules_matched`; the
+  repaired-by-mandatory-dependency and matched-nothing counts the screen promises are not computed (§3.4).
 * HTML report navigation stops at jump links and namespace folding: no sticky severity summary, no
   namespace navigation, no copy-NodeId, no search/filter (§9).
 * No published config schema, no `config validate`, no `--print-effective-config`: `init` writes a
@@ -500,10 +500,8 @@ Two things must survive without the app:
 
 ## 14. Related documents
 
-* [Browser-driven mockup](ui-mockup-browser.html) — the operable reference for this concept
-* Mockup screens `UI-Mockup1.png` … `UI-Mockup7.png` — one per wizard step (§4.1)
 * [Semantic Diff — extended documentation & roadmap](semantic-diff.md)
-* [OPC 11030 v1.03.03](OPC-11030-v1.03.03.md) — the whitepaper the severities derive from; a finding
+* [OPC 11030 v1.03.03](spec/OPC-11030-v1.03.03.md) — the whitepaper the severities derive from; a finding
   cites its clause, so the diff screen can gate BREAKING and keep ADVISORY/INFO non-gating
 * [Architecture](architecture.md) — layer boundaries the UI must respect
 * [Usage Guide](usage-guide.md) — the CLI workflows the UI mirrors

@@ -114,8 +114,11 @@ Definition diffs (`_definition_changes`):
 Reference severity (`_reference_category`, judged by `verdict`):
 
 * `Organizes`, `HasDescription` → navigation only: information in either direction.
-* `HasSubtype`, `HasTypeDefinition`, `HasInterface`, `HasEncoding`, `GeneratesEvent` →
-  contract references: removing one breaks (§3.2.16, §3.2.14), adding one is information.
+* `HasEncoding`, `GeneratesEvent` → contract references: removing one breaks (§3.2.16, §3.2.14),
+  adding one is information (`reference_hard_added`).
+* `HasSubtype`, `HasTypeDefinition`, `HasInterface` → hierarchy references: they never produce a
+  reference add/remove finding at all (`_reference_category` skips them); the change surfaces as
+  `subtype_inserted` / `hierarchy_inserted`, which is advisory.
 * ownership references (`HasComponent`, `HasProperty`, …) → breaking when the *target* is an
   explicitly declared `Mandatory`/`MandatoryPlaceholder` declaration, in either direction
   (§3.2.1, §11.2.1, §3.2.16); an Optional target is information when added and breaking when
@@ -124,9 +127,16 @@ Reference severity (`_reference_category`, judged by `verdict`):
   argument (§5): information in both directions, because the call contract stays as it was.
 * `IsDeprecated` → judged by the deprecation rules (§14.2); members of a ConformanceUnit or
   Profile by the conformance rules (§12.1, §12.2).
-* any other/unknown reference name → breaking by default.
+* any other/unknown reference name → a removal is breaking by default (`reference_other_removed`);
+  an addition falls back to `reference_added` and is information, because no
+  `reference_other_added` rule exists.
 Removal of a whole node is breaking when the node is a type, an encoding, a placeholder, or
-an explicitly mandatory node (`_removal_base_verdict`). `_is_explicitly_mandatory` intentionally
+an explicitly mandatory node (`_removal_base_verdict` → `node_removed`,
+`BP-Declaration-Removed`); an ordinary optional InstanceDeclaration is *also* breaking
+(`node_removed_optional`, `BP-Declaration-Removed-Optional`), because a consumer that browsed it
+now finds nothing. A node of the OPC UA namespace is information (`node_removed_standard`,
+`BP-Declaration-Removed-Standard`) — it stays available through the base model.
+`_is_explicitly_mandatory` intentionally
 never treats OPC-UA-namespace nodes as mandatory, because Part 5 declares no modelling rules
 there.
 
@@ -278,13 +288,13 @@ The CI gate documented in README/usage guide:
 ```json
 {
   "schema_version": "1.0",
-  "old": "…", "new": "…",
+  "old": "…", "new": "…", "paper": "…", "validated": false,
   "summary": {"old_nodes": …, "new_nodes": …, "added_nodes": …, "removed_nodes": …,
               "modified_nodes": …, "renumbered_nodes": …, "breaking_changes": …,
               "advisory_changes": …, "advisory_nodes": …, "info_nodes": …,
               "namespace_changes": …, "identical": false, "waived_changes": …},
   "added_nodes": [ { "label", "node_id", "namespace", "namespace_uri", "node_class", "breaking",
-                     "severity", "rule_id", "impacted_nodes", "impacted_labels", "impact_count" } ],
+                     "severity", "verdicts", "impacted_nodes", "impacted_labels", "impact_count" } ],
   "removed_nodes": [ …same… ],
   "modified_nodes": [ { …, "changes": [ {"area","kind","subject","old","new","breaking","text",
                                         "severity","rule_id","rationale","clause"} ] } ],
@@ -326,7 +336,7 @@ always the exact number of distinct impacted identifiers.
 
 Gaps that the OPC UA best-practices whitepaper (OPC 11030) also asserts — forbidden additions,
 removal of optional nodes, namespace versioning, deprecation — are mapped clause by clause in
-[`OPC-11030-v1.03.03.md`](OPC-11030-v1.03.03.md) and closed by
+[`OPC-11030-v1.03.03.md`](spec/OPC-11030-v1.03.03.md) and closed by
 [`best-practices-implementation-plan.md`](best-practices-implementation-plan.md); a finding carries
 the `clause` it comes from, so the mapping lives in the report rather than in a separate document.
 
@@ -669,8 +679,10 @@ release comparison):
     fingerprints to skip unchanged namespaces before node-level comparison.
 14. **Grouped, scalable reports** *(partly implemented)*: the HTML report groups each node section
     by namespace inside a collapsible `<details>` block carrying the node count, so a release
-    spanning many namespaces stays readable. Still open: HTML anchors, Markdown release-note mode
-    (breaking first, non-breaking collapsed), CSV export and a `--summary-only` mode.
+    spanning many namespaces stays readable, and carries per-section anchors. `--summary-only`
+    trims every renderer (console, Markdown, HTML, JSON) to the summary and release-verdict
+    sections. Still open: a Markdown release-note mode (breaking first, non-breaking collapsed)
+    and CSV export.
 
 ### 7.4 Classification and CI usability
 
@@ -685,9 +697,12 @@ release comparison):
     break (§11.3). A reviewer who accepts a breaking release says so with `--accept-breaking`, which
     marks every breaking finding and prints the acknowledgement. A waiver never deletes a finding:
     the report, the JSON and the release verdict keep showing it, marked `waived`.
-17. **Exit-code semantics**: distinct codes for "no change" (0), "non-breaking change" (0 with
-    `--fail-on-change` → 1), "breaking" (1), "could not compare" (2) — so pipelines can tell
-    "identical" from "could not load".
+17. **Exit-code semantics**: `0` means nothing gated and `1` any failure — the stable v1 contract.
+    `--exit-codes-v2` is opt-in and distinguishes which gate fired: `2` input/usage (a missing input
+    path), `3` breaking, `4` advisory, `5` release verdict. A diff that cannot load its inputs exits
+    `1` (or `2` for a missing path under v2), so a pipeline can still tell "identical" (0) from "could
+    not load" (non-zero); the gates are `--fail-on-breaking`, `--fail-on-advisory` and the always-on
+    release verdict.
 18. **JSON schema version field** *(implemented)*: the payload states `"schema_version": "1.0"`
     and keys are additive only, so CI can pin the version it reads. Publishing a JSON schema CI can
     validate against remains open.
@@ -758,7 +773,7 @@ release comparison):
 | P1 | Impact by NodeId + context loading (§7.3.12) *(done)* | Impact numbers become trustworthy across specs. |
 | P2 | Scoping filters, grouped reports, performance (§7.3.11/13/14) *(scoping and the benchmark budget are done)* | Usability at registry scale. |
 | P2 | ServerUri, Extensions/RolePermissions, value-dependency diffs (§7.1.4–5) | Correctness for vendor/server-qualified models. |
-| P2 | `--exit-codes-v2` becomes the default at 1.0 (§7.4) | A wrapper that reads `1` must migrate; `--exit-codes-v1` stays through 1.x. |
+| P2 | `--exit-codes-v2` becomes the default at 1.0 (§7.4) | A wrapper that reads `1` must migrate; the legacy `1` default stays through 1.x (a `--exit-codes-v1` flag is planned, not implemented yet). |
 | P3 | CU/Profile *retention* policies, release fingerprints and aggregation, PR action (§7.5) | Longer-term roadmap on the existing seams. |
 
 ## 9. Related documents
@@ -769,7 +784,7 @@ release comparison):
 * [SECURITY](../SECURITY.md) — supported versions, the hostile-NodeSet threat model and how to report
 * [Usage Guide §6](usage-guide.md#6-compare-two-model-versions) — practical workflow
 * [Architecture](architecture.md) — layers, identity rule, extensibility seam
-* [OPC 11030 v1.03.03](OPC-11030-v1.03.03.md) — the best-practices whitepaper itself; every finding
+* [OPC 11030 v1.03.03](spec/OPC-11030-v1.03.03.md) — the best-practices whitepaper itself; every finding
   cites the clause it derives from (`rule_id` + `clause` in JSON)
 * [Best-practices implementation plan](best-practices-implementation-plan.md) — the work packages,
   rule-id registry, tests and open decisions for closing the alignment gaps

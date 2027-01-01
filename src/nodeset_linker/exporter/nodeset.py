@@ -211,9 +211,8 @@ class NodeSetExporter:
 
         Kept apart from :attr:`dropped`: a gated ``Value`` or ``InverseName`` is a
         source-document mistake of the *node class*, not an identifier whose target is
-        unshippable, so the raw exporter records these and :func:`export` never refuses
-        a write because of them. Only the raw exporter exposes the list — the safe
-        :func:`export` discards its exporter after writing.
+        unshippable. The raw exporter records these and :func:`export` refuses the write
+        when the list is non-empty, so a class-illegal attribute never disappears silently.
         """
         return list(self._omitted)
 

@@ -110,7 +110,7 @@ diffs two semantic models. `src/nodeset_linker/` is the only package; hatchling 
 
 ## Docs
 
-- `docs/OPC-11030-v1.03.03.md` is the shipped paper every clause citation refers to; rule rationales cite
+- `docs/spec/OPC-11030-v1.03.03.md` is the shipped paper every clause citation refers to; rule rationales cite
   its `§` numbers (e.g. §3.2.11, §11.3). `docs/best-practices-alignment.md` tracks clause ↔ rule coverage
   and `docs/semantic-diff.md` holds the open engineering gaps — update both when adding or re-severitizing
   a rule.

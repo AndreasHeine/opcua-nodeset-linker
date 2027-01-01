@@ -2,7 +2,7 @@
 
 This is the reconciliation artifact for [Best-Practices Implementation Plan](best-practices-implementation-plan.md).
 For every clause of *Best Practices for Companion Models* (OPC 11030 v1.03.03, vendored as
-[OPC-11030-v1.03.03.md](OPC-11030-v1.03.03.md)) it states what the code actually does and whether
+[OPC-11030-v1.03.03.md](spec/OPC-11030-v1.03.03.md)) it states what the code actually does and whether
 that is `aligned`, `stricter`, `looser`, or `not checked`.
 
 The two rule tables are the ground truth and this page is generated against them, never against
@@ -42,7 +42,7 @@ under "Changed". Every `not checked` and `looser` row below is a gap tracked in
 | §2.1.4 unique BrowsePaths, uniqueness once case is ignored, names not reused across namespaces | `BROWSE_PATH_CASE_COLLISION`, `TYPE_NAME_DUPLICATE_IN_NAMESPACE`, `BROWSE_NAME_USED_IN_TWO_NAMESPACES` | aligned |
 | §2.2 structure/union field names PascalCase and unique | `FIELD_NAME_NOT_PASCAL_CASE`, `FIELD_NAME_DUPLICATE`; a diff reports `BP-Duplicate-Member` (advisory) | aligned |
 | §2.3 enum and OptionSet value names PascalCase and unique | `ENUM_VALUE_NOT_PASCAL_CASE`, `ENUM_VALUE_NAME_DUPLICATE` | aligned |
-| §2.4 file name convention | `FILENAME_CONVENTION` → `BP-Filename-Convention`; a renamed file is `BP-Filename-Convention` in the diff too | aligned |
+| §2.4 file name convention | `FILENAME_CONVENTION` → `BP-Filename-Convention` (lint); the diff registry carries the same slug but no diff code path emits it, so a renamed file is only caught by the lint pass | aligned |
 | §2.5 NamespaceUri template, no %-escaped characters | `NAMESPACE_URI_TEMPLATE`, `NAMESPACE_URI_MISSING_TRAILING_SLASH`; in a diff `BP-NamespaceUri-Changed` is breaking, `BP-Namespace-Alias` is information | aligned |
 | §2.6 method argument names PascalCase and unique | `ARGUMENT_NAME_NOT_PASCAL_CASE`, `ARGUMENT_NAME_DUPLICATE` | aligned |
 
@@ -60,7 +60,7 @@ values in that table.
 | §3.2.2 optional added | `modelling_rule_relaxed` → `BP-ModellingRule-Relaxing`; `node_added` → `BP-Declaration-Added`; `reference_added`, `reference_optional_child_added`, `reference_soft_added`, `reference_hard_added` → `BP-Reference-Added` / `BP-Reference-OptionalChild-Added` / `BP-Reference-Navigation-Added` / `BP-Reference-Contract-Added`; `subtype_inserted`, `hierarchy_inserted` | info / advisory | aligned |
 | §3.2.3 interfaces | `interface_added` (advisory), `interface_removed` (breaking), `interface_mandatory_added` (breaking) | mixed | aligned |
 | §3.2.4 enum values | `enum_value_added` / `enum_value_changed` / `enum_value_removed` → `BP-EnumValue-*` | breaking | aligned |
-| §3.2.5 structure fields, `AllowSubTypes`, `MaxStringLength` | `field_added` / `field_changed` / `field_removed` / `field_renamed` → `BP-StructureField-*`; `member_metadata` → `BP-Member-Metadata`; `allow_sub_types_tightened` (breaking) / `allow_sub_types_relaxed` (info); `max_string_length_reduced` (breaking) / `max_string_length_raised` (info); a guessed rename is `BP-Field-Rename-Guess` (advisory) instead of a silent add+remove | mixed | aligned |
+| §3.2.5 structure fields, `AllowSubTypes`, `MaxStringLength` | `field_added` / `field_changed` / `field_removed` → `BP-StructureField-*`; `field_renamed` → `BP-Field-Renamed` (breaking); `member_metadata` → `BP-Member-Metadata`; `allow_sub_types_tightened` (breaking) / `allow_sub_types_relaxed` (info); `max_string_length_reduced` (breaking) / `max_string_length_raised` (info); a guessed rename is `BP-Field-Rename-Guess` (advisory) instead of a silent add+remove | mixed | aligned |
 | §3.2.6 union alternatives | `alternative_added` / `alternative_changed` / `alternative_removed` → `BP-UnionAlternative-*`; order-only moves → `BP-AlternativeOrder-Encoding` (advisory) | mixed | aligned |
 | §3.2.7 OptionSet bits | `option_set_bit_added` / `option_set_bit_changed` / `option_set_bit_removed` → `BP-OptionSetBit-*` | breaking | aligned |
 | §3.2.9 hierarchy moves and insertions | `hierarchy_move` → `BP-Hierarchy-Move` (breaking); `event_hierarchy_inserted` → `BP-EventHierarchy-Insertion` (breaking); `subtype_inserted`, `hierarchy_inserted` → advisory | mixed | aligned |
@@ -71,7 +71,7 @@ values in that table.
 | §3.2.14 symmetric reference types | `symmetric_changed` → `BP-ReferenceType-Symmetric-Immutable` | breaking | aligned |
 | §3.2.15 ReferenceType hierarchy | `rt_hierarchy_moved`, `rt_new_in_hierarchy` → `BP-RT-*` | breaking | aligned |
 | §3.2.16 removing nodes | `node_removed` → `BP-Declaration-Removed`; an optional declaration is still breaking (`BP-Declaration-Removed-Optional`); removal of a standard OPC UA declaration is information; reference removals per category (`BP-Reference-Contract-Removed`, `BP-Reference-MandatoryChild-Removed`, `BP-Reference-OptionalChild-Removed`, `BP-Reference-Removed`) | breaking / info | aligned |
-| §3.2.17 identifiers, names, node class, metadata attributes | `identifier_move` → `BP-NodeId-Immutable`, `browse_name`, `node_class`, `node_renamed`; documentation, DisplayName, Description, InverseName, categories, `IsAbstract`, value, extensions, RolePermissions, server-specific attributes are information or advisory; two documents declaring one identifier inconsistently are reported as `BP-Merge-Conflict` (advisory) naming both, and a renamed reference type is a finding on that declaration rather than a removal plus an addition on every node pointing at it | mixed | aligned |
+| §3.2.17 identifiers, names, node class, metadata attributes | `identifier_move` → `BP-NodeId-Immutable`, `browse_name`, `node_class`, `node_renamed`; documentation, DisplayName, Description, InverseName, categories, value, extensions, RolePermissions, server-specific attributes are information or advisory; `IsAbstract` is mixed — narrowing (a type became abstract) is breaking (`BP-IsAbstract-Narrowing`), relaxing is information (`BP-IsAbstract-Relaxing`); two documents declaring one identifier inconsistently are reported as `BP-Merge-Conflict` (advisory) naming both, and a renamed reference type is a finding on that declaration rather than a removal plus an addition on every node pointing at it | mixed | aligned |
 | §3.3 a breaking change in a namespace already published | `breaking_in_released_namespace` → `BP-BreakingInReleasedNamespace`, plus the release verdict (`--release-verdict`) | breaking | aligned |
 
 Two deliberate choices worth stating:
@@ -113,8 +113,10 @@ MandatoryPlaceholder). **aligned**.
 
 `cu_added` / `cu_removed` / `reference_cu_dependency_added` / `reference_cu_dependency_removed` →
 `BP-CU-Added`, `BP-CU-Removed`, `BP-CU-DependencyChanged`; `profile_added` / `profile_removed` →
-`BP-Profile-Added`, `BP-Profile-Removed`. Removals are advisory, additions are information: a
-consumer reads conformance declarations as documentation, not as a browse contract. **aligned**.
+`BP-Profile-Added`, `BP-Profile-Removed`. Adding a CU or Profile is information; removing one is
+advisory, and a changed member list (`reference_cu_dependency_added`/`_removed` →
+`BP-CU-DependencyChanged`) is advisory in both directions: a consumer reads conformance
+declarations as documentation, not as a browse contract. **aligned**.
 
 ## §13.3 NamespaceIndex in text
 
@@ -139,7 +141,8 @@ fields is reported. **aligned**.
 `DATATYPE_ENCODING_MISSING` (`OPC-UA-Datatype-Encoding-Missing`) advises a review when a custom
 structured datatype has no `HasEncoding` reference. `MODEL_VERSION_NOT_DECLARED`
 (`OPC-UA-ModelVersion-Missing`) asks authors to review a model-table entry without `ModelVersion`.
-Both are intentionally advisory, have no OPC 11030 clause citation, and do not assert whether a
+The two are deliberately non-blocking review hints — the encoding one advisory, the model-version
+one information — and have no OPC 11030 clause citation; neither asserts whether a
 specific NodeSet/specification version requires the metadata. They are not clause-alignment results
 or runtime-conformance guarantees.
 
@@ -155,7 +158,7 @@ These were the open items; each is tracked with its own entry in [Semantic Diff]
   spells and nothing resolves is a parse error rather than an invented default (§3.2.12);
 * tightening additions — a Mandatory component attach (§3.2.1, §11.2.1), a ReferenceType placed
   inside the hierarchy (§3.2.15), an inconsistent supertype (§3.2.10) and an Interface bringing
-  new mandatory declarations (§3.2.3) are breaking (gaps 4, 5, 22);
+  new mandatory declarations (§3.2.3) are breaking (gaps 5, 22);
 * one inconsistent re-declaration no longer aborts a diff: the merge keeps the first declaration
   and the report names both documents as an advisory `BP-Merge-Conflict` (gap 24, §3.2.17). A
   reduction still refuses it, because exporting a model that dropped a declaration publishes a
@@ -167,5 +170,7 @@ These were the open items; each is tracked with its own entry in [Semantic Diff]
   declares exits 1 rather than printing an empty report;
 
 What stays open in §5 is engineering, not a clause of the paper: impact cost and caching (gaps
-19, 26), a value-vs-datatype consistency rule (gap 11), pre-diff validation (gap 29), browse-name
-globs, CSV export and published JSON schema (gaps 25, 27, 30).
+19, 26), a value-vs-datatype consistency rule (gap 11), browse-name
+globs, CSV export and published JSON schema (gaps 25, 27, 30). Pre-diff validation is the
+exception: the opt-in `--validate` flag is implemented and every report carries an honesty marker,
+and only a default-on strictness remains open there (gap 29).
