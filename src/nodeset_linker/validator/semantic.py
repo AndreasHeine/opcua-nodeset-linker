@@ -3886,11 +3886,20 @@ class SemanticValidator:
             if not supported_rank or (
                 scalar is None and structured_type is None and builtin_complex_tag is None
             ):
+                if data_type_node is None and builtin_complex_tag is None:
+                    message = (
+                        "Value/DataType consistency is not checked because DataType "
+                        f"{data_type} is not available in this model"
+                    )
+                else:
+                    message = (
+                        "Value/DataType consistency is not checked for this structured, "
+                        "abstract, or non-scalar DataType"
+                    )
                 report.indeterminate.append(
                     Finding(
                         "VALUE_CHECK_INDETERMINATE",
-                        "Value/DataType consistency is not checked for this structured, "
-                        "abstract, or non-scalar DataType",
+                        message,
                         node.node_id,
                     )
                 )

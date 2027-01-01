@@ -5980,6 +5980,40 @@ class TestIndeterminateValueEvidence:
         )
         assert not any(f.code.startswith("VALUE_") for f in report.errors)
 
+    def test_value_check_message_names_the_unavailable_cause(self) -> None:
+        # The standalone companion-file case: a Value whose declared DataType is
+        # not loaded anywhere in the model cannot even have its shape inspected,
+        # so the finding must say the DataType is unavailable (and name it)
+        # instead of blaming an unsupported structure.  A DataType that is
+        # present but definition-less keeps the structured/abstract message.
+        variable = replace(
+            make_variable("Held", 1, data_type=node_id(20_999)),
+            value_xml='<Value><UInt32 xmlns="urn:test">1</UInt32></Value>',
+        )
+        report = validate_model(build_model([variable]))
+        unavailable = [
+            f
+            for f in report.indeterminate
+            if f.code == "VALUE_CHECK_INDETERMINATE"
+            and "not available in this model" in f.message
+        ]
+        assert len(unavailable) == 1
+        assert "i=20999" in unavailable[0].message
+
+        opaque = make_data_type("Opaque", 20_060)
+        present = replace(
+            make_variable("Held", 1, data_type=node_id(20_060)),
+            value_xml='<Value><UInt32 xmlns="urn:test">1</UInt32></Value>',
+        )
+        report = validate_model(build_model([opaque, present]))
+        unsupported = [
+            f
+            for f in report.indeterminate
+            if f.code == "VALUE_CHECK_INDETERMINATE"
+            and "structured, abstract, or non-scalar" in f.message
+        ]
+        assert len(unsupported) == 1
+
     def test_structured_optionset_bit_semantics_is_indeterminate(self) -> None:
         # A structured OptionSet Value is lexically and length-checked, but
         # which declared OptionSet values the bits select is not decoded —
