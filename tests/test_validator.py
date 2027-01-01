@@ -2735,6 +2735,518 @@ class TestValidation:
             finding.code == "UNION_ALTERNATIVE_DATATYPE_MISSING" for finding in report.errors
         )
 
+    def test_structure_definition_flags_need_a_table_f13_mapping(self) -> None:
+        optional_direct = StructureField("Maybe", node_id(12), is_optional=True)
+        optional_metadata = replace(
+            StructureField("MaybeTwo", node_id(12)),
+            metadata=FieldMetadata(is_optional=True),
+        )
+        subtyped = replace(
+            StructureField("Abstract", node_id(13)),
+            metadata=FieldMetadata(allow_sub_types=True),
+        )
+        combined = make_data_type(
+            "BadFlags",
+            20_060,
+            definition=Definition(kind="Structure", fields=(optional_direct, subtyped)),
+        )
+        report = validate_model(build_model([combined]))
+        assert any(f.code == "DATATYPE_DEFINITION_FLAGS_UNMAPPED" for f in report.errors)
+
+        # Table F.13 maps StructureWithOptionalFields and StructureWithSubtypedValues;
+        # each flag alone stays inside the mapping.
+        optional_only = make_data_type(
+            "OptionalOnly",
+            20_061,
+            definition=Definition(kind="Structure", fields=(optional_metadata,)),
+        )
+        report = validate_model(build_model([optional_only]))
+        assert not any(
+            f.code == "DATATYPE_DEFINITION_FLAGS_UNMAPPED" for f in report.errors
+        )
+
+        subtyped_only = make_data_type(
+            "SubtypedOnly",
+            20_062,
+            definition=Definition(kind="Structure", fields=(subtyped,)),
+        )
+        report = validate_model(build_model([subtyped_only]))
+        assert not any(
+            f.code == "DATATYPE_DEFINITION_FLAGS_UNMAPPED" for f in report.errors
+        )
+
+    def test_union_definition_cannot_mark_fields_optional(self) -> None:
+        optional_alternative = replace(
+            UnionAlternative("Maybe", node_id(12)), is_optional=True
+        )
+        union = make_data_type(
+            "OptionalUnion",
+            20_063,
+            definition=Definition(
+                kind="Union",
+                fields=(StructureField("Maybe", node_id(12), is_optional=True),),
+                union_alternatives=(optional_alternative,),
+            ),
+        )
+        report = validate_model(build_model([union]))
+        assert any(f.code == "DATATYPE_DEFINITION_FLAGS_UNMAPPED" for f in report.errors)
+
+        # The two mapped union rows keep IsOptional false; AllowSubTypes stays available
+        # (UnionWithSubtypedValues).
+        subtyped_union = make_data_type(
+            "SubtypedUnion",
+            20_064,
+            definition=Definition(
+                kind="Union",
+                fields=(StructureField("Abstract", node_id(13)),),
+                union_alternatives=(
+                    replace(
+                        UnionAlternative("Abstract", node_id(13)),
+                        metadata=FieldMetadata(allow_sub_types=True),
+                    ),
+                ),
+            ),
+        )
+        plain_union = make_data_type(
+            "PlainUnion",
+            20_065,
+            definition=Definition(
+                kind="Union",
+                fields=(StructureField("Number", node_id(6)),),
+                union_alternatives=(UnionAlternative("Number", node_id(6)),),
+            ),
+        )
+        report = validate_model(build_model([subtyped_union, plain_union]))
+        assert not any(
+            f.code == "DATATYPE_DEFINITION_FLAGS_UNMAPPED" for f in report.errors
+        )
+
+    def test_is_optional_forbidden_on_enum_union_optionset_members(self) -> None:
+        enum_node = make_data_type(
+            "State",
+            20_070,
+            definition=Definition(
+                kind="Enum",
+                enum_values=(
+                    EnumValue("Off", 0),
+                    EnumValue("On", 1, metadata=FieldMetadata(is_optional=True)),
+                ),
+            ),
+        )
+        option_set = make_data_type(
+            "Modes",
+            20_071,
+            definition=Definition(
+                kind="OptionSet",
+                option_set_values=(
+                    OptionSetValue("Fast", 1, metadata=FieldMetadata(is_optional=True)),
+                ),
+            ),
+        )
+        union = make_data_type(
+            "Payload",
+            20_072,
+            definition=Definition(
+                kind="Union",
+                union_alternatives=(
+                    UnionAlternative("Direct", node_id(12), is_optional=True),
+                    UnionAlternative(
+                        "Metadata", node_id(6), metadata=FieldMetadata(is_optional=True)
+                    ),
+                ),
+            ),
+        )
+        report = validate_model(build_model([enum_node, option_set, union]))
+        findings = [
+            f for f in report.errors if f.code == "DATATYPE_FIELD_OPTIONAL_FORBIDDEN"
+        ]
+        assert len(findings) == 4
+
+        # Structure fields may stay optional: Table F.13 maps StructureWithOptionalFields.
+        structure = make_data_type(
+            "OptionalData",
+            20_073,
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField("Maybe", node_id(12), is_optional=True),),
+            ),
+        )
+        report = validate_model(build_model([structure]))
+        assert not any(
+            f.code == "DATATYPE_FIELD_OPTIONAL_FORBIDDEN" for f in report.errors
+        )
+
+    def test_allow_subtypes_omitted_for_enum_optionset_members(self) -> None:
+        enum_node = make_data_type(
+            "State",
+            20_080,
+            definition=Definition(
+                kind="Enum",
+                enum_values=(
+                    EnumValue("On", 1, metadata=FieldMetadata(allow_sub_types=True)),
+                ),
+            ),
+        )
+        option_set = make_data_type(
+            "Modes",
+            20_081,
+            definition=Definition(
+                kind="OptionSet",
+                option_set_values=(
+                    OptionSetValue("Fast", 1, metadata=FieldMetadata(allow_sub_types=True)),
+                ),
+            ),
+        )
+        report = validate_model(build_model([enum_node, option_set]))
+        findings = [
+            f
+            for f in report.errors
+            if f.code == "DATATYPE_FIELD_ALLOW_SUBTYPES_FORBIDDEN"
+        ]
+        assert len(findings) == 2
+
+        # Table F.13 maps UnionWithSubtypedValues and StructureWithSubtypedValues, so
+        # neither union alternatives nor structure fields are covered by the prohibition.
+        union = make_data_type(
+            "Payload",
+            20_082,
+            definition=Definition(
+                kind="Union",
+                union_alternatives=(
+                    replace(
+                        UnionAlternative("Abstract", node_id(13)),
+                        metadata=FieldMetadata(allow_sub_types=True),
+                    ),
+                ),
+            ),
+        )
+        structure = make_data_type(
+            "Holder",
+            20_083,
+            definition=Definition(
+                kind="Structure",
+                fields=(
+                    replace(
+                        StructureField("Abstract", node_id(13)),
+                        metadata=FieldMetadata(allow_sub_types=True),
+                    ),
+                ),
+            ),
+        )
+        report = validate_model(build_model([union, structure]))
+        assert not any(
+            f.code == "DATATYPE_FIELD_ALLOW_SUBTYPES_FORBIDDEN" for f in report.errors
+        )
+
+    def test_optionset_subtype_must_repeat_base_bits(self) -> None:
+        base = make_data_type(
+            "BaseModes",
+            20_090,
+            refs=ref("HasSubtype", 12_755),
+            definition=Definition(
+                kind="OptionSet",
+                option_set_values=(
+                    OptionSetValue("Slow", 1),
+                    OptionSetValue("Fast", 2),
+                    OptionSetValue("Turbo", 4),
+                ),
+            ),
+        )
+        missing_bits = make_data_type(
+            "Missing",
+            20_091,
+            refs=ref("HasSubtype", 20_090),
+            definition=Definition(
+                kind="OptionSet",
+                option_set_values=(
+                    OptionSetValue("Slow", 1),
+                    OptionSetValue("Extra", 8),
+                ),
+            ),
+        )
+        report = validate_model(build_model([base, missing_bits]))
+        findings = [
+            f for f in report.errors if f.code == "OPTIONSET_SUBTYPE_VALUE_MISSING"
+        ]
+        assert len(findings) == 2  # bits 2 and 4 dropped
+        assert any("bit 2" in f.message for f in findings)
+        assert any("bit 4" in f.message for f in findings)
+
+        # §8.40 lets a subtype add bits and refine semantics; repeating every base bit
+        # is all the inclusion rule requires.
+        extended = make_data_type(
+            "Extended",
+            20_092,
+            refs=ref("HasSubtype", 20_090),
+            definition=Definition(
+                kind="OptionSet",
+                option_set_values=(
+                    OptionSetValue("Slow", 1),
+                    OptionSetValue("Fast", 2),
+                    OptionSetValue("Turbo", 4),
+                    OptionSetValue("Extra", 8),
+                ),
+            ),
+        )
+        report = validate_model(build_model([base, extended]))
+        assert not any(
+            f.code == "OPTIONSET_SUBTYPE_VALUE_MISSING" for f in report.errors
+        )
+
+    def test_optionset_subtype_external_base_is_indeterminate(self) -> None:
+        external_uri = "http://example.org/external/"
+        subtype = make_data_type(
+            "VendorModes",
+            20_093,
+            refs=(
+                Reference(
+                    reference_type=node_id(45),
+                    type_name="HasSubtype",
+                    target=node_id(12_755, external_uri),
+                    is_forward=False,
+                ),
+            ),
+            definition=Definition(
+                kind="OptionSet", option_set_values=(OptionSetValue("Slow", 1),)
+            ),
+        )
+        report = validate_model(
+            build_model([subtype]), external=frozenset({external_uri})
+        )
+        assert any(
+            f.code == "OPTIONSET_SUBTYPE_INDETERMINATE" for f in report.indeterminate
+        )
+
+    def test_optionset_subtype_ignores_non_optionset_bases(self) -> None:
+        values = (OptionSetValue("Slow", 1),)
+        no_definition = make_data_type("NoDefinition", 20_101)
+        child = make_data_type(
+            "Child",
+            20_100,
+            refs=ref("HasSubtype", 20_101),
+            definition=Definition(kind="OptionSet", option_set_values=values),
+        )
+        structure_base = make_data_type(
+            "PlainBase", 20_103, definition=Definition(kind="Structure")
+        )
+        child_structured = make_data_type(
+            "ChildStructured",
+            20_102,
+            refs=ref("HasSubtype", 20_103),
+            definition=Definition(kind="OptionSet", option_set_values=values),
+        )
+        object_base = make_object("Plain", 20_105)
+        child_object = make_data_type(
+            "ChildObject",
+            20_104,
+            refs=ref("HasSubtype", 20_105),
+            definition=Definition(kind="OptionSet", option_set_values=values),
+        )
+        report = validate_model(
+            build_model(
+                [
+                    no_definition,
+                    child,
+                    structure_base,
+                    child_structured,
+                    object_base,
+                    child_object,
+                ]
+            )
+        )
+        assert not any(
+            f.code == "OPTIONSET_SUBTYPE_VALUE_MISSING" for f in report.errors
+        )
+
+    def test_enum_subtype_restriction_starts_one_level_below_enumeration(self) -> None:
+        """§8.14 restricts only enums not directly inheriting from Enumeration.
+
+        The namespace-zero Enumeration DataType carries an empty Definition that parses
+        as a Structure, so the first level may define its own values; a deeper subtype
+        may only restrict.
+        """
+        enumeration = make_data_type(
+            "Enumeration", 900, definition=Definition(kind="Structure")
+        )
+        days = make_data_type(
+            "Days",
+            20_110,
+            refs=ref("HasSubtype", 900),
+            definition=Definition(
+                kind="Enum",
+                enum_values=(EnumValue("Mo", 0), EnumValue("Tu", 1)),
+            ),
+        )
+        report = validate_model(build_model([enumeration, days]))
+        assert not any(f.code.startswith("ENUM_SUBTYPE_") for f in report.errors)
+
+        workdays = make_data_type(
+            "Workdays",
+            20_111,
+            refs=ref("HasSubtype", 900),
+            definition=Definition(
+                kind="Enum",
+                enum_values=(
+                    EnumValue("Mo", 0),
+                    EnumValue("Tu", 1),
+                    EnumValue("We", 2),
+                    EnumValue("Th", 3),
+                    EnumValue("Fr", 4),
+                ),
+            ),
+        )
+        all_days = make_data_type(
+            "AllDays",
+            20_112,
+            refs=ref("HasSubtype", 20_111),
+            definition=Definition(
+                kind="Enum",
+                enum_values=(EnumValue("Mo", 0), EnumValue("Su", 6)),
+            ),
+        )
+        report = validate_model(build_model([enumeration, workdays, all_days]))
+        assert any(f.code == "ENUM_SUBTYPE_VALUE_ADDED" for f in report.errors)
+
+    def test_structure_subtype_extends_the_encoding_mask(self) -> None:
+        """§5.3.6: mask bits run over all optional fields, inherited fields first."""
+        base = make_data_type(
+            "BaseOptional",
+            20_120,
+            refs=ref("HasSubtype", 22),
+            definition=Definition(
+                kind="Structure",
+                fields=(
+                    StructureField("X", node_id(6), is_optional=True),
+                    StructureField("Y", node_id(6), is_optional=True),
+                ),
+            ),
+        )
+        subtype = make_data_type(
+            "SubOptional",
+            20_121,
+            refs=ref("HasSubtype", 20_120) + ref("HasEncoding", 20_122),
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField("Z", node_id(6), is_optional=True),),
+            ),
+        )
+        encoding = replace(
+            make_data_type("SubOptional_DefaultXml", 20_122), is_encoding=True
+        )
+        nodes = [
+            base,
+            subtype,
+            encoding,
+            make_data_type("Int32", 6),
+            make_data_type("Structure", 22),
+        ]
+        full = replace(
+            make_variable("Value", 1, data_type=node_id(20_121)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20122</Identifier></TypeId>"
+                "<Body><SubOptional><EncodingMask>7</EncodingMask>"
+                "<X>1</X><Y>2</Y><Z>3</Z>"
+                "</SubOptional></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20122", node_id(20_122)),),
+        )
+        # Bit 2 belongs to the subtype's field: the mask runs over inherited optional
+        # fields first, so setting only bit 2 encodes Z alone.
+        only_subtype_field = replace(
+            make_variable("Value", 2, data_type=node_id(20_121)),
+            value_xml=(
+                "<Value><ExtensionObject><TypeId><Identifier>i=20122</Identifier></TypeId>"
+                "<Body><SubOptional><EncodingMask>4</EncodingMask>"
+                "<Z>3</Z>"
+                "</SubOptional></Body></ExtensionObject></Value>"
+            ),
+            value_identifiers=(("i=20122", node_id(20_122)),),
+        )
+        report = validate_model(build_model([*nodes, full, only_subtype_field]))
+        assert not any(f.code.startswith("VALUE_") for f in report.errors), report.errors
+
+    def test_structure_encoding_mask_invalid_paths(self) -> None:
+        structure = make_data_type(
+            "OptionalData",
+            20_130,
+            refs=ref("HasSubtype", 22) + ref("HasEncoding", 20_131),
+            definition=Definition(
+                kind="Structure",
+                fields=(
+                    StructureField("X", node_id(6), is_optional=True),
+                    StructureField("Y", node_id(6), is_optional=True),
+                ),
+            ),
+        )
+        plain = make_data_type(
+            "PlainData",
+            20_132,
+            refs=ref("HasSubtype", 22) + ref("HasEncoding", 20_133),
+            definition=Definition(
+                kind="Structure",
+                fields=(StructureField("R", node_id(6)),),
+            ),
+        )
+        nodes = [
+            structure,
+            replace(make_data_type("OptionalData_DefaultXml", 20_131), is_encoding=True),
+            plain,
+            replace(make_data_type("PlainData_DefaultXml", 20_133), is_encoding=True),
+            make_data_type("Int32", 6),
+            make_data_type("Structure", 22),
+        ]
+
+        def body_variable(node_number: int, encoding_number: int, body: str) -> UAVariable:
+            return replace(
+                make_variable("Value", 1, data_type=node_id(node_number)),
+                value_xml=(
+                    "<Value><ExtensionObject>"
+                    f"<TypeId><Identifier>i={encoding_number}</Identifier></TypeId>"
+                    f"<Body>{body}</Body>"
+                    "</ExtensionObject></Value>"
+                ),
+                value_identifiers=((f"i={encoding_number}", node_id(encoding_number)),),
+            )
+
+        missing_mask = "<OptionalData><X>1</X></OptionalData>"
+        doubled_mask = (
+            "<OptionalData><EncodingMask>1</EncodingMask>"
+            "<EncodingMask>1</EncodingMask><X>1</X></OptionalData>"
+        )
+        text_mask = (
+            "<OptionalData><EncodingMask>abc</EncodingMask><X>1</X></OptionalData>"
+        )
+        oversized_mask = (
+            "<OptionalData><EncodingMask>18446744073709551616</EncodingMask>"
+            "<X>1</X></OptionalData>"
+        )
+        spare_bit = "<OptionalData><EncodingMask>8</EncodingMask><X>1</X></OptionalData>"
+        mask_without_optional = (
+            "<PlainData><EncodingMask>1</EncodingMask><R>1</R></PlainData>"
+        )
+        cases = [
+            (body_variable(20_130, 20_131, missing_mask), "exactly one"),
+            (body_variable(20_130, 20_131, doubled_mask), "exactly one"),
+            (body_variable(20_130, 20_131, text_mask), "not a UInt64"),
+            (body_variable(20_130, 20_131, oversized_mask), "not a UInt64"),
+            (body_variable(20_130, 20_131, spare_bit), "do not identify"),
+            (
+                body_variable(20_132, 20_133, mask_without_optional),
+                "only valid",
+            ),
+        ]
+        for variable, fragment in cases:
+            report = validate_model(build_model([*nodes, variable]))
+            findings = [
+                f
+                for f in report.errors
+                if f.code == "VALUE_STRUCTURE_ENCODING_MASK_INVALID"
+            ]
+            assert any(fragment in f.message for f in findings), (
+                fragment,
+                report.errors,
+            )
+
     def test_modelling_rule_on_type_is_rejected(self) -> None:
         type_node = replace(make_object_type("Type", 1), modelling_rule=ModellingRule.MANDATORY)
         report = validate_model(build_model([type_node]))
