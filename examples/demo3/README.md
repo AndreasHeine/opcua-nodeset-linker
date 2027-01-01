@@ -138,6 +138,9 @@ from the CLI. From the repository root, regenerate both demo3 and demo4 reports 
 .venv\Scripts\python.exe scripts\regenerate_demo_reports.py
 ```
 
+The demos diff without `--validate`, so the reports state that their inputs were not
+semantically validated.
+
 `tests/test_example_artifacts.py` checks that the committed Markdown and JSON match the current
 engine. Update the narrative in this README whenever regenerated results change.
 

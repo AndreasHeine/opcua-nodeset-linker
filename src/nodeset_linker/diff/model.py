@@ -550,6 +550,11 @@ class SemanticDiff:
     """Best-practices findings that never gate a release but should be read before one."""
     #: How many impacted nodes a report lists per entry; counts stay exact.
     impact_limit: int | None = DEFAULT_IMPACT_LIMIT
+    #: Whether both inputs passed semantic pre-validation (``diff --validate``) before
+    #: this comparison.  ``False`` means the report carries no validation statement at
+    #: all: every renderer marks that, so an identity claim from unvalidated inputs is
+    #: never silent (todo line 116).
+    validated: bool = False
 
     @property
     def is_empty(self) -> bool:
@@ -652,6 +657,7 @@ class SemanticDiff:
             "old": self.old_source,
             "new": self.new_source,
             "paper": PAPER,
+            "validated": self.validated,
             "summary": self.summary(),
             "added_nodes": [entry.as_json(impact_limit=limit) for entry in self.added],
             "removed_nodes": [entry.as_json(impact_limit=limit) for entry in self.removed],
@@ -683,7 +689,7 @@ def json_text(
     if summary_only:
         payload = {
             key: payload[key]
-            for key in ("schema_version", "old", "new", "paper", "summary")
+            for key in ("schema_version", "old", "new", "paper", "validated", "summary")
         }
     if release is not None:
         payload["release"] = release

@@ -33,6 +33,8 @@ TOP_LEVEL = frozenset(
         "namespace_changes",
         "breaking_changes",
         "advisory_changes",
+        # WP 116: the validation state of the inputs; always present, false without --validate.
+        "validated",
     }
 )
 SUMMARY = frozenset(

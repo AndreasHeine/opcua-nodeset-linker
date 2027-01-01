@@ -3,6 +3,8 @@
 - Old: `examples/demo4/original.xml`
 - New: `examples/demo4/modified.xml`
 
+> Inputs were not semantically validated; use --validate to enforce it.
+
 > Release review: 6 breaking finding(s) require review before reuse.
 
 ## Summary

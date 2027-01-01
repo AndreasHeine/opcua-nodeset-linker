@@ -127,7 +127,7 @@ class TestDiffBundles:
         old = write(tmp_path, "old.xml", BASE)
         new = write(tmp_path, "new.xml", BASE.replace("</UANodeSet>", ADDED_TYPE + "</UANodeSet>"))
         payload = diff_bundles(old, new, summary_only=True)
-        assert set(payload) == {"schema_version", "old", "new", "paper", "summary"}
+        assert set(payload) == {"schema_version", "old", "new", "paper", "validated", "summary"}
         assert payload["summary"]["added_nodes"] == 1
 
     def test_identifiers_are_spelled_as_xml_and_labels_are_humans(self, tmp_path: Path) -> None:

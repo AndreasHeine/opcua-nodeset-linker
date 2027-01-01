@@ -526,14 +526,19 @@ the `clause` it comes from, so the mapping lives in the report rather than in a 
     itself (§11.1), and answers whether each NamespaceUri may be reused (§3.3, §11.3). It does
     *not* store a previous model or fingerprint: every comparison still re-parses both full
     models, and there is no multi-release aggregation (v1.3 → v1.4 → v1.5) or history yet.
-29. **Diff does not validate** *(partly closed)*. Neither side is semantically validated before
-    comparison, so a malformed new model can still be diffed and read as identical. What is
-    closed: parsing is strict about identifiers a document spells out — a `DataType`,
-    `ParentNodeId`, `MethodDeclarationId` or an identifier inside a `<Value>` that neither the
-    `Aliases` table nor a standard OPC UA name resolves is a `ParseError`, not an invented
-    default, so a degraded model cannot silently compare equal. What stays open: a `<Reference>`
-    target that names nothing remains an unresolved vertex, and no validator runs before the
-    comparison (`--validate`, §7.4 item 19).
+29. **Diff does not validate** *(mostly closed; strict default deferred)*. Neither side is
+    semantically validated before comparison by default, so a malformed new model can still be
+    diffed and read as identical — but not *unmarked*: every report of a comparison that
+    did not run validation states so (console/Markdown/HTML header line, JSON `"validated":
+    false`), so an identity claim from unvalidated inputs is never silent. What is closed:
+    parsing is strict about identifiers a document spells out — a `DataType`, `ParentNodeId`,
+    `MethodDeclarationId` or an identifier inside a `<Value>` that neither the `Aliases` table
+    nor a standard OPC UA name resolves is a `ParseError`, not an invented default, so a
+    degraded model cannot silently compare equal. Opt-in `--validate` (§7.4 item 19) turns the
+    identity claim into an enforced one; a blocking strict default stays deferred — the
+    standalone companion example files each honestly fail validation without their companion
+    deps loaded, so a blocking default would break the single-file analysis workflow. What
+    stays open: a `<Reference>` target that names nothing remains an unresolved vertex.
 30. **JSON has no versioning** *(closed)*. The payload carries `"schema_version": "1.0"`, and
     keys are additive only — a consumer ignores keys it does not know and can pin the version.
     The split-export manifest got its own `schema_version` for the same reason. A published JSON
@@ -686,8 +691,13 @@ release comparison):
 18. **JSON schema version field** *(implemented)*: the payload states `"schema_version": "1.0"`
     and keys are additive only, so CI can pin the version it reads. Publishing a JSON schema CI can
     validate against remains open.
-19. **Optional pre-diff validation** (`--validate`): run the semantic validator on both models
-    first; a malformed new model is a clear failure, not a degraded "identical" result.
+19. **Optional pre-diff validation** (`--validate`) *(implemented, with the honesty marker)*:
+    run the semantic validator on both models first; a malformed new model is a clear failure,
+    not a degraded "identical" result. Without the flag every report states that its inputs
+    were not validated (header line in console/Markdown/HTML, JSON `"validated": false`), so
+    the unvalidated identity claim is marked rather than silent. A blocking strict default
+    stays deferred: standalone companion files honestly fail validation without their
+    companion deps, and a blocking default would break the single-file analysis workflow.
 
 ### 7.5 Linker-wide improvements and future features
 

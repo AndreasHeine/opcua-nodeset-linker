@@ -612,7 +612,8 @@ def _instance_finding_text(item: InstanceFinding) -> str:
     "--validate",
     "validate_inputs",
     is_flag=True,
-    help="Run semantic validation on both complete inputs before comparing them.",
+    help="Run semantic validation on both complete inputs before comparing them; a failed "
+    "input aborts the diff. Reports state when their inputs were not validated.",
 )
 @click.option(
     "--namespace",
@@ -699,8 +700,10 @@ def diff(
     model, so a namespace-split release compares as the model it replaced.
 
     ``--validate`` validates each complete input semantically before any namespace or node-class
-    scoping. It is opt-in so existing diff workflows retain their current behavior. It does not
-    perform XSD validation.
+    scoping; a failed input aborts the comparison with its findings. It is opt-in so existing
+    diff workflows retain their current behavior — every report of a comparison that did not run
+    validation then states so, so an identity claim is never unmarked. It does not perform XSD
+    validation.
 
     ``--namespace``, ``--exclude-namespace`` and ``--node-class`` scope the comparison. They
     filter *both* models, so a namespace or node class left out is simply not reported, and
@@ -783,6 +786,10 @@ def diff(
         new_source=new.as_posix(),
         reduced_export=reduced_export,
     )
+    # Validation ran before the comparison and aborted on any failed input, so this
+    # flag reaches the report only when both inputs passed; otherwise the report is
+    # marked as unvalidated.
+    result.validated = validate_inputs
     result.impact_limit = impact_limit
     if context_paths:
         for path in context_paths:
