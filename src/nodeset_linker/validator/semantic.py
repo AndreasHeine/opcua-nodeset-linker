@@ -736,8 +736,9 @@ class SemanticValidator:
                 report.errors.append(
                     Finding(
                         "METHOD_TYPE_DEFINITION_FORBIDDEN",
-                        f"Method {node.browse_name.name} shall use MethodDeclarationId rather "
-                        "than HasTypeDefinition",
+                        f"Method {node.browse_name.name} may not use HasTypeDefinition: the "
+                        "source must be an Object or Variable (Part 3 §7.13); "
+                        "MethodDeclarationId may be specified instead",
                         node.node_id,
                     )
                 )
@@ -891,8 +892,10 @@ class SemanticValidator:
     def _check_property_references(self, report: ValidationReport) -> None:
         """Properties are Variables and cannot source hierarchical references.
 
-        §5.6.2 names HasProperty/HasComponent explicitly; §7.3 extends the ban to
-        every HierarchicalReferences subtype, which the walk below enforces.  The
+        §5.6.3 states Properties "shall not be the SourceNode of any hierarchical
+        References", naming HasComponent and HasProperty; §5.6.2 repeats the
+        HasComponent restriction for Properties; §7.3 extends the ban to every
+        HierarchicalReferences subtype, which the walk below enforces.  The
         target rule follows HasProperty and its declared subtypes (§5.3.3.3(3)).
         """
         property_ids: set[ExpandedNodeId] = set()
