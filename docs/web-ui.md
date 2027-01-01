@@ -98,7 +98,10 @@ run_operation(request: AppRequest) -> AppResponse
 * `status` — CLI vocabulary only: `PASSED`, `PASSED WITH WARNINGS`, `FAILED`, `REVIEW REQUIRED`,
   `BLOCKED` (`cli/main.py::_render_status` is the source of these strings).
 * `operation` — `load`, `roots`, `reduce`, `validate`, `explain`, `diff`, `export`, `export_split`.
-* `summary` — statistics and counts, same fields the CLI prints.
+* `summary` — statistics and counts, same fields the CLI prints. The diff step additionally carries
+  `validated`: the wizard never pre-validates the two sides, so it is always `false` and the UI
+  renders the unvalidated caveat — an identity claim from unvalidated inputs is never silent, the
+  rule the CLI applies to diff reports (`diff/render.py::UNVALIDATED_NOTE`).
 * `findings` — validation and diff findings with rule ids and clause citations.
 * `artifacts` — exported file/manifest descriptors, byte size and SHA-256 when the engine produced them.
 * `next_actions` — what the wizard may do next, derived from gates, not from UI guesswork.

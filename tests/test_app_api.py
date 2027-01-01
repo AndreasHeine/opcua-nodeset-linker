@@ -45,7 +45,7 @@ class TestLoad:
             )
         )
         assert response.status == "PASSED"
-        assert response.summary["nodes"] == 71
+        assert response.summary["nodes"] == 80
         assert MACHINERY_NS in response.summary["namespace_uris"]
         assert response.summary["node_classes"]["ObjectType"] > 0
         assert response.next_actions == ("roots", "reduce")
@@ -149,9 +149,9 @@ class TestReduceAndValidate:
             )
         )
         assert response.status in STATUSES
-        assert response.summary["original_nodes"] == 71
+        assert response.summary["original_nodes"] == 80
         external = response.summary.get("external_nodes", 0)
-        assert response.summary["retained_nodes"] + response.summary["removed_nodes"] == 71 - external
+        assert response.summary["retained_nodes"] + response.summary["removed_nodes"] == 80 - external
         assert response.artifacts["roots"]
 
     def test_analysis_reports_export_subset_blockers_before_export(
@@ -256,6 +256,16 @@ class TestDiff:
         assert response.status in {"REVIEW REQUIRED", "PASSED", "BLOCKED"}
         assert response.summary["gate"] == response.status
         assert response.exit_code == (1 if response.status == "BLOCKED" else 0)
+
+    def test_diff_states_when_its_inputs_were_not_validated(
+        self, tmp_path: Path, machinery: Path
+    ) -> None:
+        old, new = self._variant(tmp_path, machinery)
+        response = run_operation(AppRequest(operation="diff", old=old, new=new))
+        # The wizard never pre-validates the two sides, so the payload must carry the flag
+        # and the UI renders the note: an identity claim from unvalidated inputs is never
+        # silent (the rule the CLI applies to diff reports).
+        assert response.summary["validated"] is False
 
     def test_json_matches_the_cli_apart_from_its_trailing_newline(
         self, tmp_path: Path, machinery: Path

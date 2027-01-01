@@ -117,6 +117,8 @@ export const en: Messages = {
   "diff.gate": "Release verdict: {status}",
   "diff.waive": "Waive advisories by rule id",
   "diff.notWaivable": "Breaking findings are not waivable.",
+  "diff.unvalidated":
+    "Inputs were not semantically validated before this comparison.",
 
   "export.run": "Write the reduced NodeSet",
   "export.split": "Download split model as ZIP",
@@ -255,6 +257,8 @@ export const de: Messages = {
   "diff.gate": "Release-Urteil: {status}",
   "diff.waive": "Hinweise per Regel-id erlassen",
   "diff.notWaivable": "Breaking-Befunde sind nicht erlassbar.",
+  "diff.unvalidated":
+    "Die Eingaben wurden vor diesem Vergleich nicht semantisch validiert.",
 
   "export.run": "Reduzierten NodeSet schreiben",
   "export.split": "Aufgeteiltes Modell als ZIP herunterladen",

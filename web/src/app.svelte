@@ -327,6 +327,9 @@
               {#if result !== undefined}
                 <StatusLine status={result.status} locale={locale} />
                 <p>{t("diff.gate", { status: String(result.summary.gate ?? result.status) })}</p>
+                {#if result.summary.validated === false}
+                  <p class="subtitle" role="note">{t("diff.unvalidated")}</p>
+                {/if}
                 <Findings findings={result.findings} bind:page={findingPage} locale={locale} />
               {/if}
             {:else}

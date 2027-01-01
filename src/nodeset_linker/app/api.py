@@ -518,6 +518,9 @@ def _diff(request: AppRequest) -> AppResponse:
     summary["gate"] = gate.status
     summary["reason"] = gate.reason
     summary["waived"] = report.diff.waived_findings()
+    # The wizard never pre-validates the two sides, so this stays False; the UI must say so
+    # (the CLI's rule that an identity claim from unvalidated inputs is never silent).
+    summary["validated"] = report.diff.validated
     return AppResponse(
         operation="diff",
         status=gate.status,  # type: ignore[arg-type]
