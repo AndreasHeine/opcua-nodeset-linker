@@ -25,6 +25,7 @@ from tests.conftest import (
 )
 
 from nodeset_linker.cli.main import main
+from nodeset_linker.cli.render import console_markup
 from nodeset_linker.diff import (
     PAPER,
     Severity,
@@ -461,7 +462,7 @@ class TestIdentityNotXml:
     def test_namespace_index_reassignment_is_no_change(self, tmp_path) -> None:
         _, _, diff = diff_texts(tmp_path, BASE, reindex_namespace(BASE))
         assert diff.is_empty
-        assert console_text(diff) == "No semantic differences found."
+        assert console_text(diff).endswith("No semantic differences found.")
 
     def test_namespace_index_reassignment_inside_value_is_no_change(self, tmp_path) -> None:
         uri = "urn:example:ValueModel"
@@ -658,8 +659,9 @@ class TestOutputFormats:
         assert payload["removed_nodes"][0]["label"] == "LegacyMachineType"
         assert payload["breaking_changes"][0]["reason"] == "ObjectType removed"
         # The severity model only adds keys; nothing a previous consumer read is gone.
-        assert set(payload) - legacy_keys == {"paper", "advisory_changes", "schema_version"}
+        assert set(payload) - legacy_keys == {"paper", "advisory_changes", "schema_version", "validated"}
         assert payload["paper"] == PAPER
+        assert payload["validated"] is False
         breaking = payload["breaking_changes"][0]
         assert breaking["severity"] == "breaking"
         assert breaking["rule_id"] == "BP-Declaration-Removed"
@@ -669,6 +671,43 @@ class TestOutputFormats:
         assert payload["removed_nodes"][0]["verdicts"][0]["rule_id"] == "BP-Declaration-Removed"
         assert payload["summary"]["advisory_nodes"] == 0
         assert payload["summary"]["info_nodes"] == 0
+
+    def test_renderers_mark_unvalidated_identity_claims(self) -> None:
+        diff = SemanticDiff(old_source="old.xml", new_source="new.xml")
+
+        console = console_text(diff)
+        assert console.startswith("Inputs were not semantically validated")
+        assert "No semantic differences found." in console
+
+        markdown = markdown_text(diff)
+        assert markdown.startswith("> Inputs were not semantically validated")
+        assert "No semantic differences found." in markdown
+
+        page = html_text(diff)
+        assert "Inputs were not semantically validated" in page
+
+        # A validated report carries no marker — the JSON field records the fact instead.
+        diff.validated = True
+        assert console_text(diff) == "No semantic differences found."
+        assert markdown_text(diff) == "No semantic differences found."
+        assert "Inputs were not semantically validated" not in html_text(diff)
+
+    def test_validated_report_with_content_carries_no_marker(self, tmp_path) -> None:
+        _, _, diff = diff_texts(
+            tmp_path, BASE.replace("</UANodeSet>", REMOVED_TYPE + "</UANodeSet>"), BASE
+        )
+        diff.validated = True
+
+        console = console_text(diff)
+        assert "Inputs were not semantically validated" not in console
+        assert "LegacyMachineType" in console
+        markup = console_markup(diff)
+        assert "Inputs were not semantically validated" not in markup
+        assert "LegacyMachineType" in markup
+        markdown = markdown_text(diff)
+        assert "Inputs were not semantically validated" not in markdown
+        page = html_text(diff)
+        assert "Inputs were not semantically validated" not in page
 
     def test_json_verdicts_on_every_entry(self, tmp_path) -> None:
         _, _, diff = diff_texts(
@@ -766,9 +805,17 @@ class TestOutputFormats:
 
     def test_empty_report(self, tmp_path) -> None:
         _, _, diff = diff_texts(tmp_path, BASE, BASE)
-        assert console_text(diff) == "No semantic differences found."
-        assert markdown_text(diff) == "No semantic differences found."
-        assert "<p>No semantic differences found.</p>" in html_text(diff)
+        # The empty claim carries the unvalidated marker in every format (todo line 116);
+        # the marking itself is pinned in TestOutputFormats.test_renderers_mark_unvalidated_identity_claims.
+        console = console_text(diff)
+        assert console.endswith("No semantic differences found.")
+        assert "Inputs were not semantically validated" in console
+        markdown = markdown_text(diff)
+        assert markdown.endswith("No semantic differences found.")
+        assert "Inputs were not semantically validated" in markdown
+        page = html_text(diff)
+        assert "<p>No semantic differences found.</p>" in page
+        assert "Inputs were not semantically validated" in page
 
     def test_breaking_only_report(self, tmp_path) -> None:
         _, _, diff = diff_texts(tmp_path, BASE.replace("</UANodeSet>", REMOVED_TYPE + "</UANodeSet>"), BASE)
@@ -903,6 +950,51 @@ class TestCli:
 
         assert result.exit_code == 0, result.output
         assert "No semantic differences found." in result.output
+        # The opt-in contract stays — but the identity claim is no longer unmarked:
+        # the report states that validation never ran (todo line 116).
+        assert "Inputs were not semantically validated" in result.output
+
+    def test_unvalidated_diff_report_marks_the_missing_validation(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE.replace("</UANodeSet>", ADDED_TYPE + "</UANodeSet>"))
+
+        console = CliRunner().invoke(main, ["diff", str(old), str(new)])
+        assert console.exit_code == 0, console.output
+        assert "Inputs were not semantically validated" in console.output
+
+        payload = json.loads(
+            CliRunner().invoke(main, ["diff", str(old), str(new), "--json"]).output
+        )
+        assert payload["validated"] is False
+
+    def test_validated_diff_report_records_the_validation(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", BASE)
+
+        # --validate renders the validation summary before the report, so the JSON
+        # document starts at the first brace.
+        validated_run = CliRunner().invoke(
+            main, ["diff", str(old), str(new), "--validate", "--json"]
+        )
+        assert validated_run.exit_code == 0, validated_run.output
+        payload = json.loads(validated_run.output[validated_run.output.index("{") :])
+        assert payload["validated"] is True
+
+        console = CliRunner().invoke(main, ["diff", str(old), str(new), "--validate"])
+        assert console.exit_code == 0, console.output
+        assert "No semantic differences found." in console.output
+        assert "Inputs were not semantically validated" not in console.output
+
+    def test_identical_unvalidated_diff_is_marked_not_silent(self, tmp_path) -> None:
+        old = write(tmp_path, "old.xml", BASE)
+        new = write(tmp_path, "new.xml", reindex_namespace(BASE))
+
+        result = CliRunner().invoke(main, ["diff", str(old), str(new)])
+
+        assert result.exit_code == 0, result.output
+        assert "No semantic differences found." in result.output
+        assert "Inputs were not semantically validated" in result.output
+
     def test_v2_exit_codes_distinguish_usage_from_breaking(self, tmp_path) -> None:
         old = write(tmp_path, "old.xml", BASE)
         new = write(tmp_path, "new.xml", BASE.replace(

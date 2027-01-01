@@ -166,6 +166,9 @@ nodeset-linker diff examples\demo4\original.xml examples\demo4\modified.xml --im
 $LASTEXITCODE
 ```
 
+The demos diff without `--validate`, so the reports state that their inputs were not
+semantically validated.
+
 The last diff command prints a gate message to stderr and returns **1**, as expected for a
 breaking change.
 

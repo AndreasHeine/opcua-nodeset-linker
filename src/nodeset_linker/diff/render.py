@@ -34,6 +34,10 @@ EntryT = TypeVar("EntryT", NodeEntry, NodeModification, RenumberedNode)
 
 ARROW = "→"
 
+#: Header note for reports whose inputs were not semantically validated: an identity
+#: claim from unvalidated inputs is always marked, never silent (todo line 116).
+UNVALIDATED_NOTE = "Inputs were not semantically validated; use --validate to enforce it."
+
 
 @dataclass(frozen=True, slots=True)
 class Entry:
@@ -78,8 +82,13 @@ def console_text(
         summary_only=summary_only,
     )
     if not sections:
-        return "No semantic differences found."
+        if diff.validated:
+            return "No semantic differences found."
+        return f"{UNVALIDATED_NOTE}\n\nNo semantic differences found."
     lines: list[str] = []
+    if not diff.validated:
+        lines.append(UNVALIDATED_NOTE)
+        lines.append("")
     for section in sections:
         lines.append(section.title)
         lines.extend(f"  {line}" for line in section.plain)
@@ -113,11 +122,16 @@ def markdown_text(
         summary_only=summary_only,
     )
     if not sections:
-        return "No semantic differences found."
+        if diff.validated:
+            return "No semantic differences found."
+        return f"> {UNVALIDATED_NOTE}\n\nNo semantic differences found."
     lines = ["# Semantic diff", ""]
     if diff.old_source or diff.new_source:
         lines.append(f"- Old: `{diff.old_source}`")
         lines.append(f"- New: `{diff.new_source}`")
+        lines.append("")
+    if not diff.validated:
+        lines.append(f"> {UNVALIDATED_NOTE}")
         lines.append("")
     breaking_count = len(diff.breaking) + len(diff.breaking_namespaces)
     if breaking_count:
@@ -173,12 +187,17 @@ def html_text(
         "<h1>Semantic diff</h1>",
     ]
     if not sections:
+        if not diff.validated:
+            parts.append(f"<p>{html.escape(UNVALIDATED_NOTE)}</p>")
         parts.append("<p>No semantic differences found.</p>")
-    elif diff.old_source or diff.new_source:
-        parts.append(
-            f"<p>Old: <code>{html.escape(diff.old_source)}</code>"
-            f" &nbsp; New: <code>{html.escape(diff.new_source)}</code></p>"
-        )
+    else:
+        if diff.old_source or diff.new_source:
+            parts.append(
+                f"<p>Old: <code>{html.escape(diff.old_source)}</code>"
+                f" &nbsp; New: <code>{html.escape(diff.new_source)}</code></p>"
+            )
+        if not diff.validated:
+            parts.append(f"<p>{html.escape(UNVALIDATED_NOTE)}</p>")
     if len(sections) > 1:
         links = " | ".join(
             f'<a href="#{_anchor(section.title)}">{html.escape(section.title)}</a>'

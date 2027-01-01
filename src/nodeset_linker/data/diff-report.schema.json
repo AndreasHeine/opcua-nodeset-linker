@@ -22,6 +22,7 @@
     "old": {"type": "string"},
     "new": {"type": "string"},
     "paper": {"type": "string"},
+    "validated": {"type": "boolean"},
     "summary": {
       "type": "object",
       "required": [

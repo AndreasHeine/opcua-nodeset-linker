@@ -3,6 +3,7 @@
   "old": "examples/demo4/original.xml",
   "new": "examples/demo4/modified.xml",
   "paper": "OPC 11030 v1.03.03 \u2014 Best Practices for Companion Models",
+  "validated": false,
   "summary": {
     "old_nodes": 1110,
     "new_nodes": 1109,

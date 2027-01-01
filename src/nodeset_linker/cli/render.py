@@ -17,7 +17,7 @@ from rich.panel import Panel
 
 from nodeset_linker.diff.model import SemanticDiff
 from nodeset_linker.diff.release import ReleaseVerdict
-from nodeset_linker.diff.render import report_sections
+from nodeset_linker.diff.render import UNVALIDATED_NOTE, report_sections
 from nodeset_linker.diff.waivers import WaiverOutcome
 
 #: The single console every command renders through.
@@ -65,8 +65,13 @@ def console_markup(
         summary_only=summary_only,
     )
     if not sections:
-        return "No semantic differences found."
+        if diff.validated:
+            return "No semantic differences found."
+        return f"{escape(UNVALIDATED_NOTE)}\n\nNo semantic differences found."
     lines: list[str] = []
+    if not diff.validated:
+        lines.append(escape(UNVALIDATED_NOTE))
+        lines.append("")
     for section in sections:
         lines.append(f"[bold]{escape(section.title)}[/]")
         colour = CONSOLE_COLOURS.get(section.title)
