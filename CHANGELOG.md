@@ -9,6 +9,86 @@ Rule ids are `BP-*` slugs that never encode a clause number of one paper revisio
 `§` numbers refer to OPC 11030 *Best Practices for Companion Models* v1.03.03, whose source
 text ships in `docs/spec/OPC-11030-v1.03.03.md`.
 
+## Unreleased
+
+Merged work since `1.0.0-beta.1`, collected here until the next release. The batch is the
+Phase 0–3 conformance program: the validator grew from its core semantic checks into a
+normative semantic validator — statically decidable rules of OPC 10000-3/-5/-6 with a
+frozen-edition model and honest `INDETERMINATE` states — and diff reports now say whether
+their inputs were validated. The diagnostic inventory stands at 236 finding codes, each
+traced to a clause and a pinning test by `docs/requirement-matrix.md`.
+
+### Added
+
+- **Normative semantic validator** — `validate` now enforces the statically decidable rules
+  of OPC 10000-3/-5/-6 against the frozen editions (Part 3/5/6 1.05.06–1.05.07), not just the
+  core checks. New rule families:
+  - **Reference-class constraint matrix** (Part 3 §7) — source/target NodeClass rules keyed on
+    the resolved namespace-zero identifier, so a vendor ReferenceType that merely shares a
+    standard name stays unpoliced: Organizes, HasModellingRule, HasTypeDefinition, HasEncoding,
+    GeneratesEvent/AlwaysGeneratesEvent, HasNotifier, HasInterface (BaseInterfaceType lineage),
+    HasAddIn, IsDeprecated and AssociatedWith, plus the hierarchical self-reference ban (§7.3)
+    and the Property-as-source ban over every HierarchicalReferences subtype (§5.6.2/§7.3).
+  - **Event-source contract** (§7.17/§7.18) — HasEventSource/HasNotifier source classes, the
+    SubscribeToEvents bit for Object/View sources, the ObjectType/InstanceDeclaration exception,
+    and a ban on event-source cycles over vendor ReferenceTypes whose HasSubtype closure reaches
+    i=36.
+  - **Constraint inheritance** (§5.3.3.3(3)) — a vendor subtype of a policed standard ReferenceType
+    inherits the standard rule through its nearest namespace-zero ancestor; a lineage that cannot
+    finish is reported `SUBTYPE_CONSTRAINT_INDETERMINATE` instead of passing silently.
+  - **DataTypeRefinement / SubtypeRestriction family** (§7.22–§7.30) — source/target class and
+    cardinality rules, BrowseName duplication, and a value/structure bridge that matches
+    refinement fields against the *inherited* structure field set: the identical-DataType rule
+    (§7.24/§7.28), field matching (§7.25), optionality (§7.26/§7.27), the bound-DataType subtype
+    rule (§7.29) and the §7.22 exposure schema.
+  - **DataTypeDefinition flags** (Part 6 F.12–F.14) — `IsUnion` and the per-field `IsOptional` /
+    `AllowSubTypes` flags must map to one of the five mapped definition kinds, and an OptionSet
+    subtype must repeat or refine every bit of the supertype's OptionSetValues (§8.40).
+  - **Edition model** — strict / compatibility / legacy profiles. `MODEL_VERSION_SYNTAX` is
+    profile-aware (an older `ModelVersion` form is an error only under the pinned target
+    profile), and `MODEL_VERSION_BEYOND_FROZEN_TARGET` reports a stated version newer than the
+    frozen core (1.5.7 / OPC 10000-6 1.05.07) as indeterminate under `--strict`.
+- **`INDETERMINATE` is a first-class validation state** — validation ends in PASS / FAIL /
+  WARNING / INDETERMINATE, and every unsupported or statically undecidable Value/argument shape
+  is pinned to a named indeterminate code (e.g. `VALUE_OPTIONSET_SEMANTICS_INDETERMINATE`,
+  `METHOD_ARGUMENT_DATATYPE_INDETERMINATE`) instead of passing silently; `--strict` gates
+  indeterminate checks as failures.
+- **Requirement matrix with a freshness gate** — `docs/requirement-matrix.md` traces every
+  finding code to its clause, scope/default/non-applicability rationale and pinning tests;
+  `tests/test_requirement_matrix.py` AST-extracts the codes from the validator and fails the
+  suite when a code has no matrix row, so the inventory cannot silently drift.
+
+### Fixed
+
+- **Unvalidated diffs no longer pass as identically clean without a marker** — `diff --validate`
+  validates each input semantically before comparison, and the report now records that fact: the
+  JSON payload gains an additive `"validated"` key and all four renderers mark a report whose
+  inputs were *not* validated, so a malformed model can no longer diff as "No semantic
+  differences found" with no indication. A blocking strict default was rejected on corpus
+  evidence — all 11 standalone example files honestly fail single-file semantic validation — so
+  the honest closure is the marker and `--validate` stays opt-in. The committed demo3/demo4
+  artifacts were regenerated (purely additive).
+
+### Changed
+
+- **`validate` reports more** — the expanded validator emits many more findings than
+  `1.0.0-beta.1`'s core checks. On the beta line a verdict's behaviour may still move, but
+  finding codes, report buckets and the requirement matrix keep the inventory stable and
+  traceable.
+- Documentation synchronized with the implementation across README and `docs/` (verified numbers
+  and transcripts, rule ids, the exit-code contract, the XSD hash, the paper path); the
+  exporter's `omitted` docstring now matches the code, which refuses a write on class-illegal
+  attributes.
+
+### Scope
+
+The validator judges static semantic structure against the frozen OPC UA editions; it does not
+certify OPC UA runtime or server conformance, and it is not Companion Specification certification.
+The Phase-4 independent domain review remains a documented gate, and the open gaps in
+[docs/semantic-diff.md](docs/semantic-diff.md) §5 stay open. As on the beta line, finding codes,
+JSON keys and library signatures stay frozen while a verdict's behaviour may still move;
+`--exit-codes-v2` remains opt-in and becomes the default at `1.0.0`.
+
 ## 1.0.0-beta.1 — 2026-12-18
 
 The beta line's second release turns the diff from documents the tool itself produces toward
