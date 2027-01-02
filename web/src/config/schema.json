@@ -1,0 +1,158 @@
+{
+  "$defs": {
+    "CustomRulesConfig": {
+      "additionalProperties": false,
+      "description": "``retain:`` / ``exclude:`` sections of a custom policy.",
+      "properties": {
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "retain": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Retain",
+          "type": "array"
+        }
+      },
+      "title": "CustomRulesConfig",
+      "type": "object"
+    },
+    "ExportConfig": {
+      "additionalProperties": false,
+      "description": "Choose one serialization strategy without changing retention.",
+      "properties": {
+        "directory": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Directory"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
+        },
+        "mode": {
+          "default": "merged",
+          "enum": [
+            "merged",
+            "split"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "title": "ExportConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Top-level configuration of one linking run.",
+  "properties": {
+    "custom": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CustomRulesConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "export": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExportConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "external": {
+      "items": {
+        "type": "string"
+      },
+      "title": "External",
+      "type": "array"
+    },
+    "mark_namespace_subsets": {
+      "default": true,
+      "title": "Mark Namespace Subsets",
+      "type": "boolean"
+    },
+    "mode": {
+      "default": "STRICT",
+      "enum": [
+        "STRICT",
+        "OPTIONAL_AWARE",
+        "RUNTIME",
+        "CUSTOM"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "nodesets": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Nodesets",
+      "type": "array"
+    },
+    "output": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Output"
+    },
+    "roots": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Roots",
+      "type": "array"
+    },
+    "validate_before_export": {
+      "default": true,
+      "title": "Validate Before Export",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "nodesets",
+    "roots"
+  ],
+  "title": "LinkerConfig",
+  "type": "object"
+}

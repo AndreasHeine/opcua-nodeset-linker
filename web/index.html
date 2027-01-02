@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>OPC UA NodeSet Linker — browser workspace</title>
+    <!--
+      No network at runtime: every asset comes from this origin.  `wasm-unsafe-eval` is the only
+      exception because Pyodide's Emscripten build compiles the WASM module; no remote source, no
+      inline script, no eval of strings.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    />
+    <link rel="stylesheet" href="/src/styles/tokens.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#wizard">Skip to the wizard</a>
+    <div id="app"></div>
+    <noscript>
+      <p>This workspace needs JavaScript. The engine runs in a Web Worker on this device.</p>
+    </noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

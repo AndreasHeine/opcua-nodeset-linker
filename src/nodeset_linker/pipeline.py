@@ -40,6 +40,8 @@ class LinkResult:
     model: SemanticModel
     graph: SemanticGraph
     closure: Closure
+    #: Navigation-repaired model used for the actual export; ``model`` remains the loaded source.
+    export_model: SemanticModel | None = None
     retained: set[ExpandedNodeId] = field(default_factory=set)
     statistics: Statistics | None = None
     dependency_report: DependencyReportData | None = None
@@ -198,6 +200,7 @@ class LinkerPipeline:
             model=model,
             graph=graph,
             closure=effective,
+            export_model=export_model,
             retained=retained,
             statistics=statistics,
             dependency_report=dependency_report,
