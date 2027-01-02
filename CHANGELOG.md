@@ -9,10 +9,9 @@ Rule ids are `BP-*` slugs that never encode a clause number of one paper revisio
 `§` numbers refer to OPC 11030 *Best Practices for Companion Models* v1.03.03, whose source
 text ships in `docs/spec/OPC-11030-v1.03.03.md`.
 
-## Unreleased
+## 1.0.0-beta.2 — 2027-01-02
 
-Merged work since `1.0.0-beta.1`, collected here until the next release. The batch is the
-Phase 0–3 conformance program: the validator grew from its core semantic checks into a
+The beta line's third release grows the validator from its core semantic checks into a
 normative semantic validator — statically decidable rules of OPC 10000-3/-5/-6 with a
 frozen-edition model and honest `INDETERMINATE` states — and diff reports now say whether
 their inputs were validated. The diagnostic inventory stands at 236 finding codes, each
